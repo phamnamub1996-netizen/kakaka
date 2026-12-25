@@ -1,11 +1,13 @@
-<div align="center">
+# VinClub mobile UI
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+`npm install`, rồi `npm run dev` để phát triển hoặc `npm run build` để tạo `dist/index.html` (một file, mở trực tiếp được).
 
-  <h1>Built with AI Studio</h2>
+- Nội dung (tên, số dư, ảnh banner, chức năng, tin tức): `src/data/content.js`
+- Tài khoản và hạng: `member` trong `src/data/content.js`; màu và ảnh thẻ từng hạng: `src/data/tiers.js`
+- Trang Cá nhân: `src/components/ProfilePage.tsx`; các trang con: `src/components/profile/`
+- Dữ liệu mẫu của trang con: `src/data/account.ts`; trạng thái dùng chung: `src/hooks/useAccount.ts`
+- Màu và font: `@theme` trong `src/index.css`
+- Điều hướng: `handleAction` trong `src/App.jsx`
+- Chat thật: truyền `onSend(text) => Promise<string>` cho `ChatSheet`
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+Khi chỉnh sửa: giữ nguyên bố cục, cấu trúc DOM và logic hiện có, chỉ thay đổi phần được yêu cầu.

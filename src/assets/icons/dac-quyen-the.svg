@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <linearGradient id="tileBg" x1="12" y1="8" x2="108" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7fcfd" />
+      <stop offset="100%" stop-color="#e3f4f7" />
+    </linearGradient>
+    <linearGradient id="tileStroke" x1="14" y1="14" x2="106" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#077d8e" />
+      <stop offset="100%" stop-color="#083a56" />
+    </linearGradient>
+    <linearGradient id="goldAccent" x1="48" y1="30" x2="72" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d4aa4f" />
+      <stop offset="100%" stop-color="#9e7422" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="116" height="116" rx="22" fill="url(#tileBg)" />
+
+  <!-- Subtle topographic corner arcs matching VinClub home tiles -->
+  <g stroke="#077d8e" stroke-opacity="0.16" stroke-width="1.2" fill="none">
+    <path d="M72 4 C78 24, 96 42, 116 48" />
+    <path d="M82 4 C87 20, 100 33, 116 38" />
+    <path d="M92 4 C96 15, 105 24, 116 28" />
+    <path d="M62 4 C70 28, 92 50, 116 58" />
+  </g>
+
+  <!-- Open monograph book silhouette -->
+  <path
+    d="M24 44 C24 40.7 26.7 38 30 38 H47 C53.4 38 58 41.2 60 46 C62 41.2 66.6 38 73 38 H90 C93.3 38 96 40.7 96 44 V82 C96 84.8 93.8 87 91 87 H71.5 C66.2 87 62.2 89.2 60 92.4 C57.8 89.2 53.8 87 48.5 87 H29 C26.2 87 24 84.8 24 82 Z"
+    fill="#ffffff"
+    fill-opacity="0.72"
+    stroke="url(#tileStroke)"
+    stroke-width="2.8"
+    stroke-linejoin="round"
+  />
+  <!-- Book spine -->
+  <path d="M60 46 V91" stroke="url(#tileStroke)" stroke-width="2.4" stroke-linecap="round" />
+
+  <!-- Left page editorial lines -->
+  <line x1="33" y1="53" x2="50" y2="53" stroke="#077d8e" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="33" y1="62" x2="48" y2="62" stroke="#083a56" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round" />
+  <line x1="33" y1="71" x2="46" y2="71" stroke="#083a56" stroke-opacity="0.4" stroke-width="2.2" stroke-linecap="round" />
+
+  <!-- Right page card emblem -->
+  <rect x="69" y="51" width="19" height="13" rx="2.8" fill="#e6f5f7" stroke="#077d8e" stroke-width="2" />
+  <line x1="73" y1="58" x2="80" y2="58" stroke="#083a56" stroke-width="1.8" stroke-linecap="round" />
+  <line x1="69" y1="71" x2="86" y2="71" stroke="#083a56" stroke-opacity="0.45" stroke-width="2.2" stroke-linecap="round" />
+
+  <!-- Subtle gold bookmark ribbon -->
+  <path
+    d="M55 24 H65 V36 L60 32.2 L55 36 Z"
+    fill="url(#goldAccent)"
+    stroke="#8a641c"
+    stroke-width="1.2"
+    stroke-linejoin="round"
+  />
+</svg>

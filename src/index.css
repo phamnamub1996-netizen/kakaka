@@ -1,0 +1,155 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-serif: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-aurora-sans: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-aurora-display: 'Bricolage Grotesque', 'Be Vietnam Pro', system-ui, sans-serif;
+  --color-canvas: #edf8fa;
+  --color-ivory: #edf8fa;
+  --color-brand: #077d8e;
+  --color-brand-deep: #083a56;
+  --color-aqua: #0bb8c4;
+  --color-aqua-bright: #16d5d6;
+  --color-gold: #b58934;
+  --color-gold-deep: #8c6419;
+  --color-gold-soft: #f5efe0;
+  --color-mint: #d7f3f6;
+  --color-ink: #07293c;
+  --color-muted: #466a78;
+}
+
+@layer base {
+  html, body {
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+}
+
+@utility bg-aurora-light {
+  background: linear-gradient(180deg, #C9F1FF 0%, #F3FBFF 40%, #FFFFFF 62%, #FFE1EC 100%);
+}
+
+@utility bg-ocean-gradient {
+  background: linear-gradient(155deg, #083a56 0%, #06697f 44%, #099eb0 78%, #14cfd4 100%);
+}
+
+@utility bg-ocean-cta {
+  background: linear-gradient(135deg, #083a56 0%, #077d8e 56%, #0bb8c4 100%);
+}
+
+@utility bg-ocean-bar {
+  background: linear-gradient(90deg, #083a56 0%, #077d8e 42%, #0bb8c4 78%, #16d5d6 100%);
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(16px); }
+}
+@utility animate-rise { animation: rise 0.22s ease-out; }
+
+@keyframes bookTurnNext {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bookTurnPrev {
+  from { opacity: 0; transform: translateX(-18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@utility animate-book-next { animation: bookTurnNext 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@utility animate-book-prev { animation: bookTurnPrev 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.55) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1) rotate(45deg); }
+}
+@utility animate-twinkle {
+  animation: twinkle 2.6s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+}
+
+@keyframes vinclubAuraBloom {
+  0% { opacity: 0; transform: scale(0.72); }
+  45% { opacity: 0.95; transform: scale(1.04); }
+  100% { opacity: 0.75; transform: scale(1); }
+}
+
+@keyframes vinclubLogoReveal {
+  0% {
+    opacity: 0;
+    clip-path: inset(0% 0% 100% 0%);
+    transform: scale(1.1);
+    filter: brightness(0.45) contrast(1.15);
+  }
+  28% {
+    opacity: 0.85;
+    clip-path: inset(0% 0% 52% 0%);
+    transform: scale(1.055);
+    filter: brightness(0.88) contrast(1.1);
+  }
+  72% {
+    opacity: 1;
+    clip-path: inset(0% 0% 0% 0%);
+    transform: scale(1.012);
+    filter: brightness(1.08) contrast(1.04);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0% 0% 0% 0%);
+    transform: scale(1);
+    filter: brightness(1) contrast(1);
+  }
+}
+
+@keyframes vinclubSheenSweep {
+  0% { opacity: 0; transform: translateX(-140%) skewX(-22deg); }
+  25% { opacity: 0.55; }
+  70% { opacity: 0.4; }
+  100% { opacity: 0; transform: translateX(180%) skewX(-22deg); }
+}
+
+@keyframes vinclubLineDraw {
+  0% { opacity: 0; transform: scaleX(0); }
+  100% { opacity: 1; transform: scaleX(1); }
+}
+
+@keyframes vinclubSubtitleRise {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@utility animate-vinclub-aura {
+  animation: vinclubAuraBloom 2.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@utility animate-vinclub-logo {
+  animation: vinclubLogoReveal 2.05s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
+}
+@utility animate-vinclub-sheen {
+  animation: vinclubSheenSweep 1.35s cubic-bezier(0.22, 1, 0.36, 1) 1.25s both;
+}
+@utility animate-vinclub-line {
+  animation: vinclubLineDraw 0.85s cubic-bezier(0.16, 1, 0.3, 1) 1.6s both;
+}
+@keyframes vinclubProgressBar {
+  0% { transform: scaleX(0); opacity: 0.45; }
+  100% { transform: scaleX(1); opacity: 1; }
+}
+
+@utility animate-vinclub-subtitle {
+  animation: vinclubSubtitleRise 0.75s cubic-bezier(0.16, 1, 0.3, 1) 1.8s both;
+}
+@utility animate-vinclub-progress {
+  animation: vinclubProgressBar 2.75s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

@@ -1,0 +1,866 @@
+import {
+  Component,
+  useEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import {
+  ArrowDownRight,
+  Check,
+  Layers,
+  Move3d,
+  RotateCw,
+  X,
+} from 'lucide-react';
+import {
+  CARD_3D_CONFIG,
+  CARD_3D_TIER_ORDER,
+  formatSampleCardNumber,
+  getCard3DTheme,
+  type Card3DTierTheme,
+} from '../data/card3dConfig';
+import { formatVnd } from '../lib/format';
+import type { CardTier, Member } from '../types';
+
+export interface VinClubCard3DInteractiveProps {
+  member: Pick<Member, 'name' | 'tier' | 'memberCode'>;
+  /** Hạng thẻ đang hiển thị (mặc định là member.tier). */
+  displayTier?: CardTier;
+  /** Lợi nhuận lũy kế hiển thị gọn 1 dòng ở mặt sau thẻ. */
+  cumulativeProfit?: number;
+  /** Đánh dấu rõ khi lợi nhuận đang là dữ liệu mô phỏng. */
+  isProfitSimulated?: boolean;
+  /** Mở/cuộn nhanh tới mục Lịch sử lợi nhuận gói đầu tư. */
+  onJumpToProfitHistory?: () => void;
+  /** Nhãn cho nút cuộn/mở nhanh ở mặt sau thẻ. */
+  profitJumpLabel?: string;
+  /** Cho phép hiển thị nút bật/tắt 2D tĩnh đi kèm ngay dưới thẻ (nhúng inline). */
+  compactControls?: boolean;
+  /** Cho phép mở modal xem thẻ 3D đầy đủ (khi nhúng trong WalletSheet). */
+  onOpenFullModal?: () => void;
+}
+
+interface VinClubCard3DSheetProps {
+  open: boolean;
+  member: Pick<Member, 'name' | 'tier' | 'memberCode'>;
+  cumulativeProfit?: number;
+  isProfitSimulated?: boolean;
+  onJumpToProfitHistory?: () => void;
+  onClose: () => void;
+}
+
+interface CardFaceProps {
+  theme: Card3DTierTheme;
+  memberName: string;
+  memberCode: string;
+  isCurrentTier: boolean;
+  glareX: number;
+  glareY: number;
+  enableSpecular: boolean;
+}
+
+interface CardBackFaceProps {
+  theme: Card3DTierTheme;
+  memberCode: string;
+  cumulativeProfit?: number;
+  isProfitSimulated?: boolean;
+  onJumpToProfitHistory?: () => void;
+  profitJumpLabel?: string;
+}
+
+interface BoundaryProps {
+  fallback: ReactNode;
+  children: ReactNode;
+}
+
+interface BoundaryState {
+  hasError: boolean;
+}
+
+/** Rào chắn lỗi 3D: nếu render 3D gặp lỗi trình duyệt, tự chuyển sang thẻ 2D/CSS sạch. */
+class Card3DErrorBoundary extends Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): BoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Dự phòng an toàn bằng fallback 2D/CSS.
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
+
+function useCard3DCapability() {
+  const [systemReducedMotion, setSystemReducedMotion] = useState(false);
+  const [supports3D, setSupports3D] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncMotion = () => setSystemReducedMotion(mq.matches);
+    syncMotion();
+
+    const can3D =
+      typeof CSS !== 'undefined' &&
+      typeof CSS.supports === 'function' &&
+      CSS.supports('transform-style', 'preserve-3d');
+    setSupports3D(can3D);
+
+    mq.addEventListener?.('change', syncMotion);
+    return () => mq.removeEventListener?.('change', syncMotion);
+  }, []);
+
+  return { systemReducedMotion, supports3D };
+}
+
+/** Mặt trước thẻ VinClub giữ nguyên ảnh & màu thẻ gốc (Member / Gold / Platinum / Diamond) kèm lớp ánh phản xạ 3D. */
+function CardFrontFace({
+  theme,
+  memberName,
+  memberCode,
+  isCurrentTier,
+  glareX,
+  glareY,
+  enableSpecular,
+}: CardFaceProps) {
+  const isDark = theme.id === 'diamond';
+
+  return (
+    <div
+      className="relative flex size-full flex-col justify-between overflow-hidden rounded-[22px] p-4 select-none sm:p-5"
+      style={{
+        background: theme.frontGradient,
+        color: theme.textColor,
+        boxShadow: `inset 0 0 0 1px ${theme.rimColor}, 0 22px 44px -16px ${theme.shadowColor}`,
+      }}
+    >
+      {/* Ảnh thẻ gốc theo đúng 4 hạng Member / Gold / Platinum / Diamond */}
+      <img
+        src={theme.fullArt}
+        alt={`Thẻ VinClub hạng ${theme.label}`}
+        draggable={false}
+        className="pointer-events-none absolute inset-0 size-full object-cover"
+      />
+
+      {/* Lớp phủ chân thẻ cùng tông màu gốc giúp chữ tên chủ thẻ luôn sắc nét */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[22px]"
+        style={{
+          background: `linear-gradient(10deg, ${theme.scrim}ea 0%, ${theme.scrim}99 28%, transparent 56%)`,
+          boxShadow: `inset 0 0 0 1px ${theme.rimColor}`,
+        }}
+      />
+
+      {/* Ánh phản xạ động theo thao tác nghiêng/con trỏ */}
+      {enableSpecular && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 transition-opacity duration-200"
+            style={{
+              background: `radial-gradient(circle at ${glareX}% ${glareY}%, ${theme.sheenColor} 0%, ${theme.accentGlow} 26%, transparent 62%)`,
+              mixBlendMode: isDark ? 'screen' : 'soft-light',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-12 opacity-40"
+            style={{
+              background: `linear-gradient(${110 + (glareX - 50) * 0.65}deg, transparent 36%, ${theme.sheenColor} 50%, transparent 64%)`,
+            }}
+          />
+        </>
+      )}
+
+      {/* Góc phải trên giữ thoáng để không đè logo VINCLUB gốc góc trái trên */}
+      <div className="relative flex items-start justify-end">
+        {isCurrentTier && (
+          <span
+            className="rounded-md px-2 py-0.5 text-[10.5px] font-bold backdrop-blur-xs"
+            style={{
+              backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.52)',
+              color: theme.textColor,
+              boxShadow: `inset 0 0 0 1px ${theme.rimColor}`,
+            }}
+          >
+            Hạng hiện tại
+          </span>
+        )}
+      </div>
+
+      {/* Hàng cuối: Số thẻ + tên chủ thẻ + mã hội viên */}
+      <div className="relative space-y-1.5">
+        <p className="font-mono text-[13px] font-semibold tracking-[0.12em] tabular-nums sm:text-[14.5px]">
+          {formatSampleCardNumber(memberCode)}
+        </p>
+        <div className="flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-normal" style={{ color: theme.mutedTextColor }}>
+              Chủ thẻ · {theme.label}
+            </p>
+            <p className="truncate text-[14px] font-extrabold tracking-tight sm:text-[15px]">
+              {memberName}
+            </p>
+          </div>
+          <div className="shrink-0 text-right">
+            <p className="text-[10px] font-normal" style={{ color: theme.mutedTextColor }}>
+              Mã hội viên
+            </p>
+            <p className="text-[12px] font-bold tabular-nums">{memberCode}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Mặt sau thẻ VinClub: dải từ + lợi nhuận lũy kế + nút cuộn/mở nhanh tới Lịch sử lợi nhuận + tóm tắt quyền lợi. */
+function CardBackFace({
+  theme,
+  memberCode,
+  cumulativeProfit,
+  isProfitSimulated,
+  onJumpToProfitHistory,
+  profitJumpLabel = 'Lịch sử lợi nhuận',
+}: CardBackFaceProps) {
+  const hasProfitSummary = typeof cumulativeProfit === 'number';
+
+  return (
+    <div
+      className="relative flex size-full flex-col justify-between overflow-hidden rounded-[22px] text-white select-none"
+      style={{
+        background: theme.backGradient,
+        boxShadow: `inset 0 0 0 1px ${theme.rimColor}, 0 22px 44px -16px ${theme.shadowColor}`,
+      }}
+    >
+      {/* Dải từ trên mặt sau */}
+      <div className="mt-3 flex h-7 w-full shrink-0 items-center justify-between bg-black/55 px-4 sm:mt-3.5 sm:px-5">
+        <span className="text-[11px] font-semibold text-white/85">
+          VinClub · {theme.label}
+        </span>
+        <span className="font-mono text-[10.5px] text-white/80 tabular-nums">{memberCode}</span>
+      </div>
+
+      {/* 1 dòng lợi nhuận lũy kế ngắn gọn + nút cuộn/mở nhanh tới mục Lịch sử lợi nhuận */}
+      {hasProfitSummary && (
+        <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/8 px-3 py-1.5 sm:mx-5">
+          <div className="min-w-0">
+            <p className="truncate text-[10.5px] text-white/75">
+              Lợi nhuận lũy kế{isProfitSimulated ? ' (mô phỏng)' : ''}
+            </p>
+            <p className="truncate text-[12.5px] font-bold text-[#7df0c4] tabular-nums">
+              +{formatVnd(cumulativeProfit)}
+            </p>
+          </div>
+          {onJumpToProfitHistory && (
+            <button
+              type="button"
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onJumpToProfitHistory();
+              }}
+              className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-white/16 px-2.5 text-[11px] font-semibold whitespace-nowrap text-white transition hover:bg-white/25 active:scale-95"
+            >
+              <span>{profitJumpLabel}</span>
+              <ArrowDownRight size={13} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Tóm tắt quyền lợi */}
+      <div className="min-h-0 flex-1 overflow-hidden px-4 py-2 sm:px-5">
+        <p className="text-[11px] font-bold" style={{ color: theme.accentColor }}>
+          Quyền lợi hạng {theme.label}
+        </p>
+        <ul className="mt-1 space-y-1">
+          {theme.backBenefits.slice(0, hasProfitSummary ? 3 : 4).map((benefit) => (
+            <li key={benefit} className="flex items-start gap-1.5 text-[11px] leading-snug font-normal text-white/90 sm:text-[11.5px]">
+              <Check
+                size={12}
+                strokeWidth={2.4}
+                className="mt-0.5 shrink-0"
+                style={{ color: theme.accentColor }}
+                aria-hidden="true"
+              />
+              <span className="line-clamp-1">{benefit}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {/* Dòng chân thẻ */}
+      <div className="flex shrink-0 items-center justify-between border-t border-white/12 px-4 py-1.5 text-[10.5px] text-white/65 sm:px-5">
+        <span className="font-light">VinClub Privilege Card</span>
+        <span className="font-bold text-white/90">{theme.label}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Fallback 2D/CSS sạch khi người dùng bật Giảm chuyển động hoặc không hỗ trợ/lỗi 3D. */
+function Card2DFallback({
+  theme,
+  memberName,
+  memberCode,
+  isCurrentTier,
+  flipped,
+  cumulativeProfit,
+  isProfitSimulated,
+  onJumpToProfitHistory,
+  profitJumpLabel,
+}: {
+  theme: Card3DTierTheme;
+  memberName: string;
+  memberCode: string;
+  isCurrentTier: boolean;
+  flipped: boolean;
+  cumulativeProfit?: number;
+  isProfitSimulated?: boolean;
+  onJumpToProfitHistory?: () => void;
+  profitJumpLabel?: string;
+}) {
+  return (
+    <div className="mx-auto aspect-[8/5] w-full max-w-[380px]">
+      {flipped ? (
+        <CardBackFace
+          theme={theme}
+          memberCode={memberCode}
+          cumulativeProfit={cumulativeProfit}
+          isProfitSimulated={isProfitSimulated}
+          onJumpToProfitHistory={onJumpToProfitHistory}
+          profitJumpLabel={profitJumpLabel}
+        />
+      ) : (
+        <CardFrontFace
+          theme={theme}
+          memberName={memberName}
+          memberCode={memberCode}
+          isCurrentTier={isCurrentTier}
+          glareX={32}
+          glareY={28}
+          enableSpecular={false}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Sân khấu thẻ 3D tương tác: nghiêng theo con trỏ/vuốt và lật mặt sau mượt mà. */
+function InteractiveCard3DStage({
+  theme,
+  memberName,
+  memberCode,
+  isCurrentTier,
+  flipped,
+  onToggleFlip,
+  cumulativeProfit,
+  isProfitSimulated,
+  onJumpToProfitHistory,
+  profitJumpLabel,
+}: {
+  theme: Card3DTierTheme;
+  memberName: string;
+  memberCode: string;
+  isCurrentTier: boolean;
+  flipped: boolean;
+  onToggleFlip: () => void;
+  cumulativeProfit?: number;
+  isProfitSimulated?: boolean;
+  onJumpToProfitHistory?: () => void;
+  profitJumpLabel?: string;
+}) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const dragOriginRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 30, gy: 24, active: false });
+
+  const updateTiltFromPoint = (clientX: number, clientY: number) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const nx = Math.max(-1, Math.min(1, ((clientX - rect.left) / rect.width) * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, ((clientY - rect.top) / rect.height) * 2 - 1));
+
+    setTilt({
+      rx: Number((-ny * 13).toFixed(2)),
+      ry: Number((nx * 16).toFixed(2)),
+      gx: Math.round(((nx + 1) / 2) * 100),
+      gy: Math.round(((ny + 1) / 2) * 100),
+      active: true,
+    });
+  };
+
+  const resetTilt = () => {
+    setTilt({ rx: 0, ry: 0, gx: 30, gy: 24, active: false });
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragOriginRef.current = { x: event.clientX, y: event.clientY, moved: false };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    updateTiltFromPoint(event.clientX, event.clientY);
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragOriginRef.current) {
+      const dx = Math.abs(event.clientX - dragOriginRef.current.x);
+      const dy = Math.abs(event.clientY - dragOriginRef.current.y);
+      if (dx > 8 || dy > 8) {
+        dragOriginRef.current.moved = true;
+      }
+      updateTiltFromPoint(event.clientX, event.clientY);
+      return;
+    }
+    if (event.pointerType === 'mouse') {
+      updateTiltFromPoint(event.clientX, event.clientY);
+    }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const origin = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (origin && !origin.moved) {
+      onToggleFlip();
+    }
+    resetTilt();
+  };
+
+  const totalRotateY = (flipped ? 180 : 0) + (flipped ? -tilt.ry : tilt.ry);
+  const totalRotateX = tilt.rx;
+
+  return (
+    <div
+      ref={stageRef}
+      role="button"
+      tabIndex={0}
+      aria-pressed={flipped}
+      aria-label={
+        flipped
+          ? `Mặt sau thẻ ${theme.label}. Bấm để quay lại mặt trước`
+          : `Mặt trước thẻ ${theme.label}. Rê hoặc vuốt để nghiêng 3D, bấm để lật mặt sau xem lợi nhuận và quyền lợi`
+      }
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={() => {
+        dragOriginRef.current = null;
+        resetTilt();
+      }}
+      onPointerLeave={() => {
+        if (!dragOriginRef.current) resetTilt();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onToggleFlip();
+        }
+      }}
+      className="mx-auto aspect-[8/5] w-full max-w-[380px] cursor-grab touch-none outline-none active:cursor-grabbing"
+      style={{ perspective: '1100px' }}
+    >
+      <div
+        className="relative size-full will-change-transform"
+        style={{
+          transformStyle: 'preserve-3d',
+          transform: `rotateX(${totalRotateX}deg) rotateY(${totalRotateY}deg)`,
+          transition: tilt.active
+            ? 'transform 90ms ease-out'
+            : 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        {/* Mặt trước */}
+        <div
+          className="absolute inset-0"
+          style={{
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+          }}
+        >
+          <CardFrontFace
+            theme={theme}
+            memberName={memberName}
+            memberCode={memberCode}
+            isCurrentTier={isCurrentTier}
+            glareX={tilt.gx}
+            glareY={tilt.gy}
+            enableSpecular
+          />
+        </div>
+
+        {/* Mặt sau */}
+        <div
+          className="absolute inset-0"
+          style={{
+            transform: 'rotateY(180deg)',
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+          }}
+        >
+          <CardBackFace
+            theme={theme}
+            memberCode={memberCode}
+            cumulativeProfit={cumulativeProfit}
+            isProfitSimulated={isProfitSimulated}
+            onJumpToProfitHistory={onJumpToProfitHistory}
+            profitJumpLabel={profitJumpLabel}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Thẻ VinClub 3D tái sử dụng (nhúng trực tiếp trong "Thẻ của tôi" hoặc modal):
+ * giữ nguyên hiệu ứng nghiêng/lật 3D, màu/ảnh gốc Member / Gold / Platinum / Diamond và fallback 2D/CSS.
+ */
+export function VinClubCard3DInteractive({
+  member,
+  displayTier,
+  cumulativeProfit,
+  isProfitSimulated,
+  onJumpToProfitHistory,
+  profitJumpLabel = 'Xem lịch sử',
+  compactControls = true,
+  onOpenFullModal,
+}: VinClubCard3DInteractiveProps) {
+  const [flipped, setFlipped] = useState(false);
+  const [prefer2D, setPrefer2D] = useState(false);
+  const { systemReducedMotion, supports3D } = useCard3DCapability();
+
+  const resolvedTier = displayTier ?? member.tier;
+  const theme = getCard3DTheme(resolvedTier);
+  const isCurrentTier = resolvedTier === member.tier;
+  const use2DFallback = systemReducedMotion || !supports3D || prefer2D;
+
+  const fallbackNode = (
+    <Card2DFallback
+      theme={theme}
+      memberName={member.name}
+      memberCode={member.memberCode}
+      isCurrentTier={isCurrentTier}
+      flipped={flipped}
+      cumulativeProfit={cumulativeProfit}
+      isProfitSimulated={isProfitSimulated}
+      onJumpToProfitHistory={onJumpToProfitHistory}
+      profitJumpLabel={profitJumpLabel}
+    />
+  );
+
+  return (
+    <div className="space-y-2.5">
+      {use2DFallback ? (
+        fallbackNode
+      ) : (
+        <Card3DErrorBoundary fallback={fallbackNode}>
+          <InteractiveCard3DStage
+            theme={theme}
+            memberName={member.name}
+            memberCode={member.memberCode}
+            isCurrentTier={isCurrentTier}
+            flipped={flipped}
+            onToggleFlip={() => setFlipped((prev) => !prev)}
+            cumulativeProfit={cumulativeProfit}
+            isProfitSimulated={isProfitSimulated}
+            onJumpToProfitHistory={onJumpToProfitHistory}
+            profitJumpLabel={profitJumpLabel}
+          />
+        </Card3DErrorBoundary>
+      )}
+
+      {compactControls && (
+        <div className="mx-auto flex max-w-[380px] flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setFlipped((prev) => !prev)}
+            className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-[12px] font-semibold whitespace-nowrap text-brand-deep shadow-xs ring-1 ring-brand/15 transition hover:bg-mint/35 active:scale-[0.98]"
+          >
+            <RotateCw size={13.5} strokeWidth={2} aria-hidden="true" />
+            <span>{flipped ? 'Mặt trước thẻ' : 'Lật mặt sau xem lợi nhuận'}</span>
+          </button>
+
+          {!systemReducedMotion && supports3D && (
+            <button
+              type="button"
+              aria-pressed={prefer2D}
+              onClick={() => setPrefer2D((prev) => !prev)}
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-3 text-[12px] font-semibold whitespace-nowrap text-muted shadow-xs ring-1 ring-brand/12 transition hover:text-brand-deep active:scale-[0.98]"
+            >
+              {prefer2D ? (
+                <>
+                  <Move3d size={13.5} aria-hidden="true" />
+                  <span>Bật 3D</span>
+                </>
+              ) : (
+                <>
+                  <Layers size={13.5} aria-hidden="true" />
+                  <span>2D</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {onOpenFullModal && (
+            <button
+              type="button"
+              onClick={onOpenFullModal}
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-brand-deep px-3 text-[12px] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98]"
+            >
+              <Move3d size={13.5} aria-hidden="true" />
+              <span>4 hạng thẻ</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function VinClubCard3DSheet({
+  open,
+  member,
+  cumulativeProfit,
+  isProfitSimulated,
+  onJumpToProfitHistory,
+  onClose,
+}: VinClubCard3DSheetProps) {
+  const [selectedTier, setSelectedTier] = useState<CardTier>(member.tier);
+  const [flipped, setFlipped] = useState(false);
+  const [prefer2D, setPrefer2D] = useState(false);
+  const { systemReducedMotion, supports3D } = useCard3DCapability();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedTier(member.tier);
+    setFlipped(false);
+  }, [open, member.tier]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const prev = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      prev?.focus();
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const theme = getCard3DTheme(selectedTier);
+  const isCurrentTier = selectedTier === member.tier;
+  const use2DFallback = systemReducedMotion || !supports3D || prefer2D;
+
+  const fallbackNode = (
+    <Card2DFallback
+      theme={theme}
+      memberName={member.name}
+      memberCode={member.memberCode}
+      isCurrentTier={isCurrentTier}
+      flipped={flipped}
+      cumulativeProfit={cumulativeProfit}
+      isProfitSimulated={isProfitSimulated}
+      onJumpToProfitHistory={onJumpToProfitHistory}
+      profitJumpLabel="Lịch sử lợi nhuận"
+    />
+  );
+
+  return (
+    <div
+      className="absolute inset-0 z-[75] flex items-end justify-center bg-[#061826]/60 backdrop-blur-[3px] sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Xem thẻ VinClub 3D"
+        tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
+        className="no-scrollbar max-h-[90dvh] w-full animate-rise overflow-y-auto rounded-t-3xl bg-[#f7fafb] px-4 pt-3.5 pb-6 text-ink shadow-2xl outline-none sm:max-w-lg sm:rounded-3xl sm:px-6 sm:py-5"
+      >
+        {/* Đầu modal */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[12px] font-medium text-brand">
+              Thẻ hội viên VinClub
+            </p>
+            <h2 className="truncate font-display text-[20px] font-extrabold tracking-[-0.02em] text-brand-deep">
+              {theme.fullTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label="Đóng cửa sổ thẻ 3D"
+            onClick={onClose}
+            className="-mr-1.5 grid size-11 shrink-0 place-items-center rounded-full text-brand-deep transition hover:bg-brand/10 active:scale-95"
+          >
+            <X size={21} strokeWidth={1.9} />
+          </button>
+        </div>
+
+        {/* Bộ chọn 4 hạng thẻ giữ nguyên danh sách gốc: Member / Gold / Platinum / Diamond */}
+        <div
+          role="tablist"
+          aria-label="Chọn hạng thẻ Member, Gold, Platinum, Diamond"
+          className="mt-3 grid grid-cols-4 gap-1.5 rounded-2xl border border-brand/12 bg-white p-1"
+        >
+          {CARD_3D_TIER_ORDER.map((tierId) => {
+            const item = CARD_3D_CONFIG[tierId];
+            const active = tierId === selectedTier;
+            return (
+              <button
+                key={tierId}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedTier(tierId)}
+                className={`min-h-[40px] rounded-xl px-1.5 py-1.5 text-center text-[12px] font-semibold whitespace-nowrap transition ${
+                  active
+                    ? 'bg-brand-deep text-white shadow-xs'
+                    : 'text-muted hover:bg-canvas hover:text-brand-deep'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Sân khấu thẻ 3D hoặc Fallback 2D/CSS */}
+        <div className="mt-4">
+          {use2DFallback ? (
+            fallbackNode
+          ) : (
+            <Card3DErrorBoundary fallback={fallbackNode}>
+              <InteractiveCard3DStage
+                theme={theme}
+                memberName={member.name}
+                memberCode={member.memberCode}
+                isCurrentTier={isCurrentTier}
+                flipped={flipped}
+                onToggleFlip={() => setFlipped((prev) => !prev)}
+                cumulativeProfit={cumulativeProfit}
+                isProfitSimulated={isProfitSimulated}
+                onJumpToProfitHistory={onJumpToProfitHistory}
+                profitJumpLabel="Lịch sử lợi nhuận"
+              />
+            </Card3DErrorBoundary>
+          )}
+        </div>
+
+        {/* Thanh điều khiển: lật mặt thẻ + chế độ 3D/2D */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setFlipped((prev) => !prev)}
+            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-brand-deep px-4 text-[13.5px] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98]"
+          >
+            <RotateCw size={15} strokeWidth={2} aria-hidden="true" />
+            <span>{flipped ? 'Quay lại mặt trước' : 'Lật mặt sau xem lợi nhuận & quyền lợi'}</span>
+          </button>
+
+          {!systemReducedMotion && supports3D && (
+            <button
+              type="button"
+              aria-pressed={prefer2D}
+              onClick={() => setPrefer2D((prev) => !prev)}
+              className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-brand/18 bg-white px-3.5 text-[12.5px] font-semibold whitespace-nowrap text-brand-deep transition hover:bg-mint/35 active:scale-[0.98]"
+            >
+              {prefer2D ? (
+                <>
+                  <Move3d size={15} aria-hidden="true" />
+                  <span>Bật 3D</span>
+                </>
+              ) : (
+                <>
+                  <Layers size={15} aria-hidden="true" />
+                  <span>Chế độ 2D</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        <p className="mt-2.5 text-center text-[12px] text-muted">
+          {use2DFallback
+            ? systemReducedMotion
+              ? 'Đang dùng chế độ 2D tĩnh theo tùy chọn Giảm chuyển động của thiết bị.'
+              : !supports3D
+                ? 'Thiết bị không hỗ trợ 3D CSS, đang hiển thị bản 2D sắc nét.'
+                : 'Đang hiển thị bản 2D tĩnh — bấm nút phía trên để lật hai mặt thẻ.'
+            : 'Vuốt hoặc rê con trỏ trên thẻ để nghiêng ánh phản xạ 3D · Chạm thẻ để lật mặt sau.'}
+        </p>
+
+        {/* Thông tin điểm & tiến độ mẫu tách rời khỏi số dư/Firestore */}
+        <section className="mt-4 rounded-2xl border border-brand/12 bg-white p-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <div>
+              <p className="text-[12px] font-semibold text-brand-deep">
+                Tiến độ mẫu · {theme.label}
+              </p>
+              <p className="mt-0.5 text-[13px] font-normal text-muted">{theme.tagline}</p>
+            </div>
+            <span className="shrink-0 text-[15px] font-bold text-brand-deep tabular-nums">
+              {theme.sampleProgressPercent}%
+            </span>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-valuenow={theme.sampleProgressPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`Tiến độ mẫu hạng ${theme.label}`}
+            className="mt-3 h-2 w-full overflow-hidden rounded-full"
+            style={{ background: theme.progressTrack }}
+          >
+            <div
+              className="h-full rounded-full transition-[width] duration-300"
+              style={{
+                width: `${theme.sampleProgressPercent}%`,
+                background: theme.progressFill,
+              }}
+            />
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums">
+            <span className="font-semibold text-ink">
+              {theme.samplePoints.toLocaleString('vi-VN')} /{' '}
+              {theme.sampleTargetPoints.toLocaleString('vi-VN')} đ (mẫu)
+            </span>
+            <span className="text-muted">
+              {theme.sampleNextTierName ? `Mốc tiếp: ${theme.sampleNextTierName}` : 'Bậc tối cao'}
+            </span>
+          </div>
+          <p className="mt-1 text-[12px] text-muted">{theme.sampleProgressNote}</p>
+        </section>
+      </div>
+    </div>
+  );
+}

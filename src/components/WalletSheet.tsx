@@ -1,0 +1,143 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SingleUserDailyInterestResult } from '../services/dailyInterestService';
+import {
+  buildProfitHistorySummary,
+  fetchUidScopedWalletSnapshot,
+  type UidScopedWalletSnapshot,
+} from '../services/profitHistoryService';
+import type {
+  InterestLogRecord,
+  InvestmentBrand,
+  InvestmentProject,
+  InvestmentRecord,
+  Member,
+} from '../types';
+import ProfitHistorySection from './ProfitHistorySection';
+import Sheet from './Sheet';
+import { VinClubCard3DInteractive } from './VinClubCard3DSheet';
+
+interface WalletSheetProps {
+  open: boolean;
+  onClose: () => void;
+  member: Pick<Member, 'name' | 'tier' | 'memberCode'>;
+  activeUserId?: string;
+  availableBalance?: number;
+  lockedProjectBalance?: number;
+  totalProfitAccumulated?: number;
+  lastInterestDate?: string | null;
+  interestLogs?: InterestLogRecord[];
+  isFirebaseSyncedUser?: boolean;
+  onRunMyDailyInterest?: () => Promise<SingleUserDailyInterestResult>;
+  scrollToProfitToken?: number;
+  projects?: InvestmentProject[];
+  investments?: InvestmentRecord[];
+  projectStatuses?: Record<string, boolean>;
+  onSelectBrand?: (brand: InvestmentBrand) => void;
+  onOpenContracts?: () => void;
+  onInspectCard?: () => void;
+}
+
+/** Ngăn kéo Thẻ của tôi trên trang chủ: Thẻ VinClub 3D & Bảng lịch sử lợi nhuận. */
+export default function WalletSheet({
+  open,
+  onClose,
+  member,
+  activeUserId,
+  totalProfitAccumulated = 0,
+  interestLogs = [],
+  isFirebaseSyncedUser = false,
+  scrollToProfitToken = 0,
+  investments = [],
+  onSelectBrand,
+  onOpenContracts,
+  onInspectCard,
+}: WalletSheetProps) {
+  const [walletSnap, setWalletSnap] = useState<UidScopedWalletSnapshot | null>(null);
+  const [profitHighlighted, setProfitHighlighted] = useState(false);
+  const profitSectionRef = useRef<HTMLElement | null>(null);
+
+  const scrollToProfitHistory = useCallback(() => {
+    window.setTimeout(() => {
+      profitSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setProfitHighlighted(true);
+    }, 60);
+  }, []);
+
+  useEffect(() => {
+    if (!profitHighlighted) return undefined;
+    const timer = window.setTimeout(() => setProfitHighlighted(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [profitHighlighted]);
+
+  useEffect(() => {
+    if (!open || scrollToProfitToken === 0) return;
+    scrollToProfitHistory();
+  }, [open, scrollToProfitToken, scrollToProfitHistory]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    fetchUidScopedWalletSnapshot(activeUserId).then((snap) => {
+      if (!active) return;
+      setWalletSnap(snap);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, activeUserId]);
+
+  const uidScoped = Boolean(isFirebaseSyncedUser || walletSnap?.uidScoped);
+
+  const effectiveInvestments = useMemo(() => {
+    if (investments.length > 0) return investments;
+    if (walletSnap && walletSnap.investments.length > 0) return walletSnap.investments;
+    return investments;
+  }, [investments, walletSnap]);
+
+  const effectiveInterestLogs = useMemo(() => {
+    if (interestLogs.length > 0) return interestLogs;
+    if (walletSnap && walletSnap.interestLogs.length > 0) return walletSnap.interestLogs;
+    return interestLogs;
+  }, [interestLogs, walletSnap]);
+
+  const effectiveTotalProfit = useMemo(
+    () => Math.max(totalProfitAccumulated, walletSnap?.totalProfitAccumulated ?? 0),
+    [totalProfitAccumulated, walletSnap],
+  );
+
+  const profitSummary = useMemo(
+    () =>
+      buildProfitHistorySummary(effectiveInvestments, {
+        uidScoped,
+        interestLogs: effectiveInterestLogs,
+        totalProfitAccumulated: effectiveTotalProfit,
+      }),
+    [effectiveInvestments, uidScoped, effectiveInterestLogs, effectiveTotalProfit],
+  );
+
+  if (!open) return null;
+
+  return (
+    <Sheet title="Thẻ của tôi" onClose={onClose}>
+      <div className="mt-2 flex flex-col gap-4 pb-2">
+        <VinClubCard3DInteractive
+          member={member}
+          cumulativeProfit={profitSummary.totalCumulativeProfit}
+          isProfitSimulated={false}
+          onJumpToProfitHistory={scrollToProfitHistory}
+          profitJumpLabel="Lịch sử lợi nhuận"
+          onOpenFullModal={onInspectCard}
+        />
+
+        {/* Dải 3 KPI & Bảng lịch sử lợi nhuận ngay dưới thẻ 3D */}
+        <ProfitHistorySection
+          summary={profitSummary}
+          sectionRef={profitSectionRef}
+          highlighted={profitHighlighted}
+          onSelectBrand={onSelectBrand}
+          onOpenContracts={onOpenContracts}
+        />
+      </div>
+    </Sheet>
+  );
+}

@@ -1,0 +1,268 @@
+export type CardTier = 'member' | 'gold' | 'platinum' | 'diamond';
+
+export interface Member {
+  name: string;
+  avatarUrl: string | null;
+  tier: CardTier;
+  memberCode: string;
+  balance: string;
+  vouchers: number;
+  unread: string;
+}
+
+export interface PersonalInfo {
+  birthday: string;
+  gender: string;
+  phone: string;
+  cccd?: string;
+  email: string;
+  address: string;
+  province?: string;
+  occupation?: string;
+}
+
+export interface LinkedCard {
+  id: string;
+  bank: string;
+  bankId?: string;
+  bankCode?: string;
+  bankLogo?: string;
+  holderName?: string;
+  type: string;
+  last4: string;
+  isDefault: boolean;
+}
+
+export interface Voucher {
+  id: string;
+  title: string;
+  brand: string;
+  image: string;
+  code: string;
+  expires: string;
+  quantity: number;
+}
+
+export interface Gift extends Omit<Voucher, 'quantity'> {
+  cost: number;
+}
+
+export type PointTxKind = 'deposit' | 'withdraw' | 'other';
+export type PointTxStatus = 'completed' | 'pending' | 'failed';
+
+/** points dương là tích (nạp), âm là tiêu (rút). date dạng YYYY-MM-DD. */
+export interface PointEntry {
+  id: string;
+  title: string;
+  date: string;
+  time?: string;
+  points: number;
+  kind?: PointTxKind;
+  status?: PointTxStatus;
+  txCode?: string;
+  vndAmount?: number;
+  channel?: string;
+  note?: string;
+  receiptImage?: string;
+}
+
+export type KycStatus = 'unverified' | 'pending' | 'verified';
+
+export interface KycState {
+  status: KycStatus;
+  frontImage: string | null;
+  backImage: string | null;
+  submittedAt: number | null;
+  approvedAt: number | null;
+  rejectReason?: string | null;
+}
+
+export type SignatureMode = 'draw' | 'text';
+export type SignatureInk = '#111827' | '#0A2E8A';
+export type SignatureFont = 'Dancing Script' | 'Great Vibes';
+
+export interface SignatureData {
+  dataUrl: string;
+  mode: SignatureMode;
+  color: SignatureInk;
+  font?: SignatureFont;
+  typedText?: string;
+  updatedAt: number;
+}
+
+export type InvestmentBrand = 'Vinhomes' | 'VinFast' | 'Vinpearl' | 'Quỹ VinGroup';
+export type PaymentMethodType = 'vpoint' | 'wallet' | 'bank';
+
+export interface InvestmentProject {
+  id: string;
+  brand: InvestmentBrand;
+  name: string;
+  location: string;
+  scaleText: string;
+  image: string;
+  panoramaImage?: string;
+  badge: string;
+  profitRate: string;
+  profitRateNum?: number;
+  durationText: string;
+  durationDays: number;
+  minInvestmentText: string;
+  minInvestmentRaw: number;
+  maxInvestmentRaw: number;
+  projectValuation: string;
+  paymentTerms: string;
+  description: string;
+  progressPercent: number;
+  isOpen?: boolean;
+  sortOrder?: number;
+  /** UTC epoch ms thời điểm hẹn mở dự án */
+  scheduledOpenAt?: number | null;
+  /** UTC epoch ms thời điểm gói bắt đầu mở */
+  openedAt?: number | null;
+  /** UTC epoch ms thời điểm tự động đóng (openedAt + 30 phút) */
+  autoCloseAt?: number | null;
+  /** Tự động gửi thông báo kèm ảnh khi mở hoặc khi tự đóng sau 30 phút */
+  autoNotifyOnToggle?: boolean;
+  /** Khóa chống trùng khi hệ thống tự động gửi thông báo */
+  lastAutoEventKey?: string;
+}
+
+export interface InvestmentProjectInput {
+  brand: InvestmentBrand;
+  name: string;
+  location: string;
+  scaleText: string;
+  profitRateNum: number;
+  durationDays: number;
+  minInvestmentRaw: number;
+  maxInvestmentRaw?: number;
+  isOpen: boolean;
+  description: string;
+  image: string;
+  panoramaImage?: string;
+  progressPercent?: number;
+  paymentTerms?: string;
+  projectValuation?: string;
+  badge?: string;
+}
+
+export interface InvestmentRecord {
+  id: string;
+  contractCode: string;
+  reconciliationCode: string;
+  brand: InvestmentBrand;
+  projectId: string;
+  projectName: string;
+  image: string;
+  amount: number;
+  expectedProfit: number;
+  profitRateStr: string;
+  durationText: string;
+  paymentMethod: PaymentMethodType;
+  paymentTerms: string;
+  startDate: string;
+  maturityDate: string;
+  signedAt: number;
+  settledAt?: number | null;
+  status: 'active' | 'completed';
+  reconciliationStatus: 'reconciled' | 'pending';
+  signatureImage?: string;
+}
+
+export interface CskhChatImage {
+  id: string;
+  url: string;
+  name: string;
+}
+
+export interface CskhChatMessage {
+  id: string;
+  userId: string;
+  from: 'user' | 'admin';
+  senderName: string;
+  text: string;
+  images?: CskhChatImage[];
+  timestamp: number;
+  timeLabel: string;
+}
+
+export type DirectMessageKind = 'notification' | 'inbox';
+export type ProjectNotificationEventType =
+  | 'project_open'
+  | 'project_closing_soon'
+  | 'project_closed'
+  | 'general';
+
+export interface DirectInboxMessage {
+  id: string;
+  kind: DirectMessageKind;
+  targetUserId: 'all' | string;
+  targetUserName?: string;
+  title: string;
+  body: string;
+  sender: string;
+  createdAt: number;
+  date: string;
+  time: string;
+  readByUserIds: string[];
+  image?: string;
+  eventType?: ProjectNotificationEventType;
+  projectId?: string;
+  projectName?: string;
+}
+
+export interface InterestLogRecord {
+  id: string;
+  userId: string;
+  idempotencyKey: string;
+  /** Ngày chốt lãi YYYY-MM-DD theo múi giờ Asia/Ho_Chi_Minh */
+  date: string;
+  tier: CardTier;
+  /** Số dư khả dụng dùng để tính lãi (không gồm vốn khóa gói dự án) */
+  baseBalance: number;
+  /** Tỷ lệ lãi ngày theo hạng thẻ (0.2 | 0.4 | 0.8 | 1.2) */
+  rate: number;
+  /** Số tiền lãi làm tròn xuống VNĐ */
+  amount: number;
+  status: 'paid' | 'skipped';
+  triggeredBy?: 'cron' | 'admin' | 'member_sync';
+  scheduledAt?: string;
+  createdAt: number;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  fullName: string;
+  username: string;
+  phone: string;
+  passwordMask?: string;
+  passwordHash?: string | null;
+  referralCode?: string;
+  registeredAt: string;
+  memberCode: string;
+  avatarUrl: string | null;
+  points: number;
+  tier?: CardTier;
+  /** Số dư khả dụng (VNĐ) — tách biệt hoàn toàn với vốn khóa ở gói dự án */
+  availableBalance?: number;
+  /** Tổng vốn gốc đang khóa trong các hợp đồng đầu tư đang hoạt động */
+  lockedProjectBalance?: number;
+  /** Tổng lợi nhuận/lãi lũy kế đã ghi nhận (VNĐ) */
+  totalProfitAccumulated?: number;
+  /** Ngày chốt lãi gần nhất (YYYY-MM-DD theo Asia/Ho_Chi_Minh) */
+  lastInterestDate?: string | null;
+  /** Bật/tắt tự động tính lãi lúc 09:00 mỗi ngày (do Quản trị viên kiểm soát) */
+  dailyInterestEnabled?: boolean;
+  info: PersonalInfo;
+  infoLocked: boolean;
+  hasWithdrawPin: boolean;
+  withdrawPinHash?: string | null;
+  kyc: KycState;
+  cards: LinkedCard[];
+  vouchers: Voucher[];
+  history: PointEntry[];
+  investments: InvestmentRecord[];
+  interestLogs?: InterestLogRecord[];
+  signature: SignatureData | null;
+  signedContractIds: string[];
+}

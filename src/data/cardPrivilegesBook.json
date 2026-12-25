@@ -1,0 +1,283 @@
+{
+  "meta": {
+    "bookTitle": "Cẩm nang",
+    "bookSubtitle": "Đặc quyền hội viên VinClub",
+    "editionNote": "Ấn bản biên tập · 4 chương đọc nhanh",
+    "readingGuide": "Lật ngang từng chương hoặc chọn nhanh tại mục lục phía trên."
+  },
+  "chapters": [
+    {
+      "id": "ch-1-today",
+      "number": 1,
+      "roman": "Chương I",
+      "shortTitle": "Thẻ hôm nay",
+      "title": "Thẻ của bạn hôm nay",
+      "readingMinutes": 2,
+      "oneLineSummary": "Mọi số dư tích lũy VNĐ và hoạt động trong hệ sinh thái đều quy về một tấm thẻ duy nhất, tự động kích hoạt đặc quyền tương xứng mỗi ngày.",
+      "illustrationKey": "card-today",
+      "figureLabel": "Hình 01",
+      "illustrationCaption": "Thẻ hội viên VinClub tự động đồng bộ hạng theo tổng giá trị tích lũy VNĐ và lịch sử gắn kết của chủ thẻ.",
+      "introParagraphs": [
+        "Thay vì nhớ hàng chục mã ưu đãi rời rạc, hạng thẻ VinClub đóng vai trò như một chiếc chìa khóa chung cho toàn bộ hệ sinh thái — từ nghỉ dưỡng Vinpearl, chăm sóc sức khỏe Vinmec đến di chuyển cùng VinFast.",
+        "Điểm gắn kết của bạn được ghi nhận minh bạch bằng số dư tích lũy VNĐ kết hợp với hồ sơ định danh và mức độ đồng hành qua các dịch vụ. Chỉ cần chạm mốc tiếp theo, hạng thẻ và toàn bộ quyền lợi mới sẽ tự động mở khóa."
+      ],
+      "tierMeaning": {
+        "member": {
+          "headline": "Khởi đầu thuận tiện cho mọi trải nghiệm thường nhật",
+          "everydayMeaning": "Hạng Member giúp bạn làm quen với hệ sinh thái không cần phí duy trì: ưu đãi trực tiếp khi đặt phòng nghỉ dưỡng, vé vui chơi cuối tuần và giảm 20% gói khám tại Vinmec.",
+          "practicalHighlights": [
+            "Nhận ngay lãi suất tham chiếu 0,2% trên giá trị tích lũy hiện hành.",
+            "Ưu đãi cơ bản 5% phòng nghỉ Vinpearl và 10% vé tiêu chuẩn VinKE & Thủy cung.",
+            "Giảm 20% chi phí gói khám sức khỏe định kỳ tại hệ thống Vinmec."
+          ]
+        },
+        "gold": {
+          "headline": "Mở rộng đặc quyền cho cả gia đình",
+          "everydayMeaning": "Ở hạng Gold, tấm thẻ bắt đầu tạo ra khoản tiết kiệm rõ rệt cho những quyết định lớn: học phí Vinschool cho con, chi phí điều trị tại Vinmec và ưu đãi tài chính khi tìm mua căn hộ Vinhomes.",
+          "practicalHighlights": [
+            "Giá trị chào mừng 50.000.000 VNĐ (theo điều kiện kích hoạt) cùng lãi suất tham chiếu 0,4%.",
+            "Giảm 10% giá phòng tốt nhất tại Vinpearl kèm quà sinh nhật 1.000.000 VNĐ.",
+            "Giảm 20% học phí Vinschool trong 3 năm đầu và giảm 10% chi phí điều trị Vinmec."
+          ]
+        },
+        "platinum": {
+          "headline": "Đẳng cấp ưu tiên xuyên suốt từ lưu trú đến di chuyển",
+          "everydayMeaning": "Platinum là bước chuyển từ ưu đãi phổ thông sang dịch vụ ưu tiên: miễn phí khám tại Vinmec, giảm 25% ẩm thực 5 sao và ưu đãi trực tiếp 10% khi sở hữu xe ô tô điện VinFast.",
+          "practicalHighlights": [
+            "Giá trị chào mừng 150.000.000 VNĐ cùng lãi suất tham chiếu 0,8%.",
+            "Miễn phí khám bệnh tại Vinmec và giảm 20% chi phí điều trị chuyên sâu.",
+            "Giảm 30% học phí Vinschool trong 5 năm đầu và ưu đãi 10% khi mua xe VinFast."
+          ]
+        },
+        "diamond": {
+          "headline": "Đặc quyền cá nhân hóa ở mức cao nhất hệ sinh thái",
+          "everydayMeaning": "Diamond dành cho hội viên đồng hành sâu rộng nhất — nơi mọi nhu cầu từ bác sĩ riêng thăm khám tại nhà, ẩm thực & Spa 5 sao đến ưu đãi bất động sản 20% đều được chăm sóc riêng biệt.",
+          "practicalHighlights": [
+            "Giá trị chào mừng 300.000.000 VNĐ cùng lãi suất tham chiếu 1,2%.",
+            "Bác sĩ riêng Vinmec thăm khám tư vấn tại nhà miễn phí; giảm 30% chi phí điều trị.",
+            "Quà sinh nhật 8.000.000 VNĐ, giảm 30% Spa & ẩm thực Vinpearl và giảm 15% mua xe VinFast."
+          ]
+        }
+      }
+    },
+    {
+      "id": "ch-2-upgrade",
+      "number": 2,
+      "roman": "Chương II",
+      "shortTitle": "So sánh bậc",
+      "title": "Bước nhảy khi nâng cấp",
+      "readingMinutes": 3,
+      "oneLineSummary": "Mỗi bậc nâng hạng không chỉ cộng thêm phần trăm giảm giá, mà còn mở ra các nhóm quyền lợi hoàn toàn mới về giáo dục, y tế chuyên sâu và di chuyển.",
+      "illustrationKey": "tier-upgrade",
+      "figureLabel": "Hình 02",
+      "illustrationCaption": "Bốn bậc thẻ tạo thành lộ trình nâng cấp rõ ràng, trong đó cột “Hạng của bạn” đánh dấu vị trí hiện tại.",
+      "introParagraphs": [
+        "Khi nhìn đặt cạnh nhau theo từng nhu cầu thực tế, sự khác biệt giữa bốn hạng thẻ trở nên rất dễ nhận ra: từ ưu đãi khám bệnh lẻ ở Member sang miễn phí khám ở Platinum và bác sĩ riêng tại nhà ở Diamond.",
+        "Bạn có thể đối chiếu nhanh cột “Hạng của bạn” với bậc liền kề ngay bên phải để ước lượng lợi ích nhận thêm trước khi lên kế hoạch tích lũy."
+      ],
+      "comparisonRows": [
+        {
+          "id": "threshold",
+          "criterion": "Mốc tích lũy VNĐ",
+          "member": "0 – dưới 1.000.000.000 đ",
+          "gold": "1.000.000.000 – dưới 3.000.000.000 đ",
+          "platinum": "3.000.000.000 – dưới 8.000.000.000 đ",
+          "diamond": "Từ 8.000.000.000 đ trở lên"
+        },
+        {
+          "id": "welcome",
+          "criterion": "Chào mừng & lãi suất",
+          "member": "Đăng ký miễn phí · 0,2%",
+          "gold": "50 triệu VNĐ · 0,4%",
+          "platinum": "150 triệu VNĐ · 0,8%",
+          "diamond": "300 triệu VNĐ · 1,2%"
+        },
+        {
+          "id": "vinpearl",
+          "criterion": "Nghỉ dưỡng Vinpearl",
+          "member": "Giảm 5% phòng · 2% vui chơi",
+          "gold": "Giảm 10% phòng · Quà SN 1 triệu",
+          "platinum": "Giảm 25% ẩm thực 5 sao · Quà SN 3 triệu",
+          "diamond": "Giảm 30% ẩm thực & Spa · Quà SN 8 triệu"
+        },
+        {
+          "id": "vinmec",
+          "criterion": "Y tế Vinmec",
+          "member": "Giảm 20% gói khám",
+          "gold": "Giảm 20% khám · 10% điều trị",
+          "platinum": "Miễn phí khám · Giảm 20% điều trị",
+          "diamond": "Bác sĩ riêng tại nhà · Giảm 30% điều trị"
+        },
+        {
+          "id": "vinschool",
+          "criterion": "Giáo dục Vinschool",
+          "member": "Ưu đãi theo từng đợt",
+          "gold": "Giảm 20% học phí (3 năm đầu)",
+          "platinum": "Giảm 30% học phí (5 năm đầu)",
+          "diamond": "Giảm 40% học phí (5 năm đầu)"
+        },
+        {
+          "id": "vinhomes",
+          "criterion": "Bất động sản Vinhomes",
+          "member": "Cập nhật mở bán sớm",
+          "gold": "Ưu đãi tham khảo 5%",
+          "platinum": "Ưu đãi tham khảo 13%",
+          "diamond": "Ưu đãi tham khảo 20%"
+        },
+        {
+          "id": "vinfast",
+          "criterion": "Di chuyển VinFast",
+          "member": "Ưu đãi sạc theo chiến dịch",
+          "gold": "Ưu tiên đặt lịch bảo dưỡng",
+          "platinum": "Giảm 10% mua xe ô tô",
+          "diamond": "Giảm 15% mua xe toàn quốc"
+        }
+      ],
+      "upgradeNote": "Tỷ lệ và giá trị ưu đãi áp dụng theo chính sách hiện hành của từng đơn vị thành viên tại thời điểm sử dụng dịch vụ."
+    },
+    {
+      "id": "ch-3-tenure",
+      "number": 3,
+      "roman": "Chương III",
+      "shortTitle": "Gắn kết dài lâu",
+      "title": "Lợi ích gắn kết lâu dài",
+      "readingMinutes": 3,
+      "oneLineSummary": "Càng đồng hành bền bỉ qua các mốc 3, 6, 12 và 36 tháng, hội viên càng nhận được lớp bảo vệ giữ hạng êm ái và phần thưởng thâm niên cộng dồn.",
+      "illustrationKey": "tenure-milestones",
+      "figureLabel": "Hình 03",
+      "illustrationCaption": "Bốn cột mốc thời gian 3, 6, 12 và 36 tháng ghi nhận hành trình gắn bó liên tục cùng phần thưởng tăng dần.",
+      "introParagraphs": [
+        "Đặc quyền thẻ VinClub không chỉ đo bằng một thời điểm nạp số dư, mà còn ghi nhận sự tin tưởng theo năm tháng. Hệ thống tự động cộng điểm thâm niên cho các tài khoản duy trì hoạt động đều đặn.",
+        "Nhờ cơ chế giữ hạng có vùng đệm, bạn không bị gián đoạn quyền lợi ngay cả khi số dư tạm thời biến động giữa các kế hoạch chi tiêu lớn."
+      ],
+      "milestones": [
+        {
+          "months": 3,
+          "label": "Mốc 3 tháng",
+          "title": "Kích hoạt nhịp gắn kết đầu tiên",
+          "summary": "Hoàn tất định danh CCCD và duy trì hoạt động ổn định trong quý đầu giúp mở khóa kho voucher định kỳ.",
+          "reward": "Tặng thêm bộ voucher nghỉ dưỡng & di chuyển hàng quý cùng ưu tiên xác thực giao dịch nhanh."
+        },
+        {
+          "months": 6,
+          "label": "Mốc 6 tháng",
+          "title": "Mở rộng ưu tiên đặt chỗ sớm",
+          "summary": "Nửa năm đồng hành mang lại quyền truy cập sớm vào các đợt ưu đãi theo mùa tại Vinpearl và chuỗi giải trí.",
+          "reward": "Quyền đặt trước 48 giờ các gói nghỉ dưỡng mùa lễ và cộng thêm lượt quay ưu đãi định kỳ."
+        },
+        {
+          "months": 12,
+          "label": "Mốc 12 tháng",
+          "title": "Chu kỳ tri ân trọn năm & giữ hạng êm ái",
+          "summary": "Tròn một năm giữ hạng liên tục, hội viên bước vào chu kỳ xét hạng ưu tiên với đặc quyền sinh nhật đầy đủ nhất.",
+          "reward": "Kích hoạt vùng đệm bảo lưu hạng 90 ngày và nhận trọn bộ quà sinh nhật theo bậc thẻ (tới 8.000.000 VNĐ)."
+        },
+        {
+          "months": 36,
+          "label": "Mốc 36 tháng",
+          "title": "Hội viên thâm niên 3 năm",
+          "summary": "Ba năm đồng hành liên tiếp ghi nhận vị thế hội viên cốt lõi với kênh chăm sóc riêng và lời mời sự kiện giới hạn.",
+          "reward": "Ưu tiên nâng hạng phòng tự động khi còn suất trống, hỗ trợ chuyên viên riêng và quà tri ân thâm niên hằng năm."
+        }
+      ],
+      "retentionMechanism": {
+        "title": "Cơ chế giữ hạng minh bạch",
+        "summary": "Thiết kế để bảo vệ trải nghiệm của hội viên lâu năm mà không gây áp lực ngắn hạn.",
+        "points": [
+          "Chu kỳ đánh giá hạng định kỳ mỗi 12 tháng tính từ ngày đạt bậc mới, giúp bạn chủ động tận hưởng quyền lợi suốt cả năm.",
+          "Vùng đệm bảo lưu 90 ngày: nếu số dư tạm giảm dưới ngưỡng bậc do rút chi tiêu, hệ thống gửi nhắc nhẹ và giữ nguyên hạng trong 3 tháng để bạn bổ sung.",
+          "Duy trì ít nhất một giao dịch hoặc sử dụng ưu đãi hệ sinh thái mỗi quý giúp lịch sử thâm niên luôn được nối tiếp liên tục."
+        ]
+      },
+      "tenureRewards": {
+        "title": "Thưởng thâm niên tích lũy",
+        "summary": "Phần thưởng tri ân cộng thêm độc lập với các ưu đãi sẵn có của bậc thẻ.",
+        "points": [
+          "Gói quà sinh nhật gửi thẳng vào kho ưu đãi trong tháng sinh, hiệu lực linh hoạt 3 tháng để bạn tự chọn lịch dùng.",
+          "Ưu tiên suất đặt lịch sớm trong các dịp lễ Tết tại Vinpearl, VinWonders và khung giờ khám tại Vinmec.",
+          "Mời tham dự các buổi giới thiệu dự án, lái thử xe VinFast phiên bản mới và đêm tiệc tri ân hội viên thân thiết."
+        ]
+      }
+    },
+    {
+      "id": "ch-4-handbook",
+      "number": 4,
+      "roman": "Chương IV",
+      "shortTitle": "Cẩm nang dùng",
+      "title": "Cẩm nang áp dụng",
+      "readingMinutes": 2,
+      "oneLineSummary": "Áp dụng quyền lợi thẻ trong 4 tình huống đời thực — lưu trú, di chuyển, đặt chỗ và hỗ trợ — chỉ bằng mã hội viên trên ứng dụng.",
+      "illustrationKey": "handbook-scenarios",
+      "figureLabel": "Hình 04",
+      "illustrationCaption": "Bốn tình huống áp dụng trực tiếp tại điểm dịch vụ: xuất trình mã hội viên hoặc đặt qua trợ lý CSKH.",
+      "introParagraphs": [
+        "Đọc hiểu quyền lợi chỉ thực sự trọn vẹn khi bạn biết dùng đúng lúc. Dưới đây là 4 kịch bản phổ biến nhất cùng thao tác gọn nhẹ để nhận đúng ưu đãi ngay tại quầy hoặc trực tuyến."
+      ],
+      "scenarios": [
+        {
+          "id": "stay",
+          "domain": "Lưu trú",
+          "iconKey": "stay",
+          "title": "Kỳ nghỉ cuối tuần tại Vinpearl",
+          "situation": "Gia đình lên kế hoạch nghỉ dưỡng 2 đêm và muốn áp dụng giảm giá phòng kèm nâng hạng phòng.",
+          "howToUse": "Mở mục Ưu đãi đặc quyền để lấy mã theo hạng thẻ, sau đó cung cấp Mã hội viên (VC-...) khi xác nhận đặt phòng hoặc nhận phòng tại lễ tân.",
+          "tip": "Hội viên Gold trở lên nhớ kiểm tra voucher sinh nhật trong kho quà để trừ thêm trực tiếp vào hóa đơn lưu trú.",
+          "actionLabel": "Mở kho ưu đãi",
+          "actionTarget": "offers"
+        },
+        {
+          "id": "mobility",
+          "domain": "Di chuyển",
+          "iconKey": "mobility",
+          "title": "Sạc pin, bảo dưỡng & mua xe VinFast",
+          "situation": "Bạn cần dùng lượt sạc miễn phí, đặt lịch bảo dưỡng định kỳ hoặc tra cứu mức giảm khi mua xe mới.",
+          "howToUse": "Kiểm tra voucher VinFast đang sẵn có trong tài khoản, hoặc liên hệ trợ lý CSKH để cấp giấy xác nhận hạng thẻ trước khi ký hợp đồng mua xe.",
+          "tip": "Từ hạng Platinum (giảm 10%) và Diamond (giảm 15%), xác nhận hạng trực tuyến giúp rút gọn thời gian duyệt ưu đãi tại showroom.",
+          "actionLabel": "Hỏi ưu đãi VinFast",
+          "actionTarget": "chat",
+          "chatPreset": "Tôi muốn kiểm tra quyền lợi di chuyển & ưu đãi VinFast theo hạng thẻ hiện tại của mình."
+        },
+        {
+          "id": "booking",
+          "domain": "Đặt chỗ",
+          "iconKey": "booking",
+          "title": "Đặt bàn ẩm thực 5 sao & lịch khám Vinmec",
+          "situation": "Bạn muốn đặt bàn tối cuối tuần cho nhóm gia đình hoặc đặt khung giờ khám sức khỏe sớm không phải chờ lâu.",
+          "howToUse": "Đặt trước qua tổng đài hoặc khung chat CSKH kèm mã hội viên để hệ thống tự động áp dụng mức giảm ẩm thực (25–30%) hoặc miễn phí khám.",
+          "tip": "Nên xác nhận đặt chỗ trước 24–48 giờ vào cuối tuần để ưu tiên giữ khung giờ đẹp và suất nâng hạng.",
+          "actionLabel": "Nhờ CSKH đặt chỗ",
+          "actionTarget": "chat",
+          "chatPreset": "Nhờ trợ lý CSKH hỗ trợ đặt chỗ sử dụng đặc quyền thẻ (ẩm thực Vinpearl / khám Vinmec)."
+        },
+        {
+          "id": "support",
+          "domain": "Hỗ trợ",
+          "iconKey": "support",
+          "title": "Hỗ trợ 24/7, nâng hạng & tra soát hồ sơ",
+          "situation": "Bạn cần tư vấn lộ trình nạp thêm để lên hạng mới, kiểm tra tiến độ duyệt CCCD hoặc hỗ trợ khẩn khi đi công tác.",
+          "howToUse": "Nhắn trực tiếp trong mục Trợ lý CSKH ngay trên ứng dụng — hệ thống tự nhận diện hạng thẻ và ưu tiên tuyến xử lý tương ứng.",
+          "tip": "Hoàn tất định danh CCCD sớm giúp mọi yêu cầu đổi quà, nâng hạng và hỗ trợ khẩn được duyệt tự động nhanh hơn.",
+          "actionLabel": "Kết nối CSKH ngay",
+          "actionTarget": "chat",
+          "chatPreset": "Tôi cần tư vấn chi tiết về lộ trình nâng hạng thẻ và cách kích hoạt đặc quyền hội viên."
+        }
+      ],
+      "closingCta": {
+        "heading": "Sẵn sàng khai thác trọn vẹn tấm thẻ của bạn",
+        "body": "Bắt đầu ngay từ kho ưu đãi đang mở cho hạng hiện tại, hoặc nạp thêm số dư để rút ngắn khoảng cách lên bậc đặc quyền tiếp theo.",
+        "primary": {
+          "label": "Khám phá Ưu đãi đặc quyền",
+          "action": "offers"
+        },
+        "secondary": {
+          "label": "Nạp tiền tích lũy nâng hạng",
+          "action": "topup"
+        },
+        "tertiary": {
+          "label": "Nhắn trợ lý CSKH 24/7",
+          "action": "chat"
+        }
+      }
+    }
+  ]
+}

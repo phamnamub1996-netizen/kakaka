@@ -1,0 +1,604 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { APIProvider } from '@vis.gl/react-google-maps';
+import { ArrowRight, X } from 'lucide-react';
+import HeroBanner from './components/HeroBanner.jsx';
+import MemberCard from './components/MemberCard.jsx';
+import FeatureGrid from './components/FeatureGrid.jsx';
+import NewsCarousel from './components/NewsCarousel.jsx';
+import BottomNav from './components/BottomNav.jsx';
+import DraggableCskhFab from './components/DraggableCskhFab.jsx';
+import CskhPage from './components/CskhPage';
+import WalletSheet from './components/WalletSheet';
+import VinClubCard3DSheet from './components/VinClubCard3DSheet';
+import ProfilePage from './components/ProfilePage';
+import AboutPage from './components/AboutPage';
+import ExclusiveOffersPage from './components/ExclusiveOffersPage';
+import LuckyWheelPage from './components/LuckyWheelPage';
+import FundPage from './components/FundPage';
+import CardPrivilegesBookPage from './components/CardPrivilegesBookPage';
+import NotificationsPage from './components/NotificationsPage';
+import InboxPage from './components/InboxPage';
+import TopUpPage from './components/profile/TopUpPage';
+import WithdrawPage from './components/profile/WithdrawPage';
+import EcosystemInvestmentPage from './components/EcosystemInvestmentPage';
+import VinhomesProjectsPage from './components/VinhomesProjectsPage';
+import AdminPortal from './components/AdminPortal';
+import AuthPortal from './components/AuthPortal';
+import { useAccount } from './hooks/useAccount';
+import { PROJECT_EVENT_META } from './lib/projectSchedule';
+import { buildProfitHistorySummary } from './services/profitHistoryService';
+import { features, heroSlides, news } from './data/content.js';
+
+export default function App() {
+  const [toast, setToast] = useState(null);
+  const account = useAccount();
+  const { member } = account;
+  const [tab, setTab] = useState('home');
+  const [homeView, setHomeView] = useState(null);
+  const [profileView, setProfileView] = useState(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatPreset, setChatPreset] = useState(null);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletProfitScrollToken, setWalletProfitScrollToken] = useState(0);
+  const [card3dOpen, setCard3dOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.location.search.includes('admin=1') || window.location.hash === '#admin'),
+  );
+  const [dismissedPopupIds, setDismissedPopupIds] = useState([]);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  const prevKycStatusRef = useRef(account.kyc.status);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  const activeProjectPopup = useMemo(() => {
+    if (adminOpen || !account.isAuthenticated) return null;
+    return (
+      account.directMessages.find(
+        (m) =>
+          m.kind === 'notification' &&
+          (m.eventType === 'project_open' ||
+            m.eventType === 'project_closing_soon' ||
+            m.eventType === 'project_closed') &&
+          !m.readByUserIds.includes(account.activeUserId) &&
+          !dismissedPopupIds.includes(m.id),
+      ) ?? null
+    );
+  }, [account.directMessages, account.activeUserId, account.isAuthenticated, adminOpen, dismissedPopupIds]);
+
+  const cardProfitSummary = useMemo(
+    () =>
+      buildProfitHistorySummary(account.investments, {
+        uidScoped: account.isFirebaseSyncedUser,
+        interestLogs: account.interestLogs,
+        totalProfitAccumulated: account.totalProfitAccumulated,
+      }),
+    [
+      account.investments,
+      account.isFirebaseSyncedUser,
+      account.interestLogs,
+      account.totalProfitAccumulated,
+    ],
+  );
+
+  const navigateToProjectById = (projectId) => {
+    const matched = account.projects.find((p) => p.id === projectId);
+    setTab('home');
+    if (matched?.brand === 'VinFast') {
+      setHomeView('vinfast');
+    } else if (matched?.brand === 'Vinpearl') {
+      setHomeView('vinpearl');
+    } else if (matched?.brand === 'Quỹ VinGroup') {
+      setHomeView('fund');
+    } else {
+      setHomeView('vinhomes');
+    }
+  };
+
+  useEffect(() => {
+    if (prevKycStatusRef.current === 'pending' && account.kyc.status === 'verified') {
+      setToast({ id: Date.now(), text: 'Hồ sơ định danh CCCD đã được duyệt thành công' });
+    } else if (prevKycStatusRef.current === 'pending' && account.kyc.status === 'unverified') {
+      setToast({ id: Date.now(), text: 'Hồ sơ CCCD cần bổ sung lại. Xem lý do tại Định danh CCCD.' });
+    }
+    prevKycStatusRef.current = account.kyc.status;
+  }, [account.kyc.status]);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 2000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const notify = (text) => setToast({ id: Date.now(), text });
+  const handleLogout = () => {
+    setAdminOpen(false);
+    setWalletOpen(false);
+    setCard3dOpen(false);
+    setChatOpen(false);
+    setProfileView(null);
+    setHomeView(null);
+    setTab('home');
+    void account.logoutAccount();
+    notify('Đã đăng xuất khỏi tài khoản');
+  };
+  const openChat = (initialText) => {
+    if (typeof initialText === 'string' && initialText.trim()) {
+      setChatPreset({ id: Date.now(), text: initialText.trim() });
+    }
+    setChatOpen(true);
+  };
+  // Bấm lại tab đang mở sẽ đưa về trang gốc của tab.
+  const selectTab = (id) => {
+    setTab(id);
+    setProfileView(null);
+    setHomeView(null);
+  };
+  const openWallet = () => setWalletOpen(true);
+
+  return (
+    <APIProvider
+      apiKey={import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? ''}
+      language="vi"
+      region="VN"
+      libraries={['places', 'marker']}
+    >
+      <div className="relative h-dvh w-full overflow-hidden bg-canvas font-sans text-ink">
+        {mapsQuotaExceeded && (
+          <div className="sticky top-0 z-[95] border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900 shadow-sm md:text-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-amber-950 underline hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
+        <div className="relative h-full w-full overflow-hidden">
+        {!account.isAuthenticated && !adminOpen ? (
+          <AuthPortal
+            onLogin={account.loginWithCredentials}
+            onRegister={account.registerWithCredentials}
+            onGoogleSignIn={account.signInWithGoogle}
+            onOpenSupport={openChat}
+            onAuthSuccess={(message, meta) => {
+              setTab('home');
+              setHomeView(null);
+              setProfileView(null);
+              if (meta?.isAdmin) {
+                setAdminOpen(true);
+              }
+              notify(message);
+            }}
+          />
+        ) : (
+        <div inert={chatOpen || walletOpen || card3dOpen || adminOpen} className="absolute inset-0">
+          {tab === 'home' ? (
+            <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-y-auto scroll-smooth pb-24">
+              <HeroBanner
+                slides={heroSlides}
+                unread={account.unreadNotificationCount > 0 ? String(account.unreadNotificationCount) : '0'}
+                unreadMail={account.unreadInboxCount > 0 ? String(account.unreadInboxCount) : '0'}
+                onAction={(label) => {
+                  if (label === 'Thông báo') {
+                    setHomeView('notifications');
+                  } else if (label === 'Hộp thư' || label === 'Hòm thư') {
+                    setHomeView('inbox');
+                  }
+                }}
+              />
+              <MemberCard
+                member={member}
+                defaultHidden={account.settings.hideBalanceByDefault}
+                onAction={(label) => {
+                  if (label === 'Nạp tiền') setHomeView('topup');
+                  else if (label === 'Rút tiền') setHomeView('withdraw');
+                }}
+                onNotify={notify}
+                onInspectCard={() => setCard3dOpen(true)}
+              />
+              <FeatureGrid
+                features={features}
+                onAction={(label) => {
+                  if (label === 'Về chúng tôi') setHomeView('about');
+                  else if (label === 'Ưu đãi đặc quyền') setHomeView('offers');
+                  else if (label === 'Vòng quay may mắn') setHomeView('wheel');
+                  else if (label === 'Quỹ Vingroup') setHomeView('fund');
+                  else if (label === 'Cẩm nang' || label === 'Đặc quyền thẻ' || label === 'Chứng khoán') setHomeView('card-privileges');
+                  else if (label === 'Vinhomes') setHomeView('vinhomes');
+                  else if (label === 'VinFast') setHomeView('vinfast');
+                  else if (label === 'Vinpearl') setHomeView('vinpearl');
+                }}
+              />
+              <NewsCarousel
+                items={news}
+                onOpenBrand={(brand) => {
+                  if (brand === 'VinFast') setHomeView('vinfast');
+                  else if (brand === 'Vinhomes') setHomeView('vinhomes');
+                  else if (brand === 'Vinpearl') setHomeView('vinpearl');
+                  else setHomeView('fund');
+                }}
+                onOpenChat={openChat}
+              />
+            </main>
+          ) : (
+            <ProfilePage
+              account={account}
+              view={profileView}
+              onViewChange={setProfileView}
+              onNotify={notify}
+              onOpenChat={openChat}
+              onInspectCard={() => setCard3dOpen(true)}
+              onOpenAdmin={() => setAdminOpen(true)}
+              onLogout={handleLogout}
+            />
+          )}
+          <BottomNav
+            active={tab}
+            onSelect={selectTab}
+            onWallet={openWallet}
+            walletOpen={walletOpen}
+            cardTier={member.tier}
+          />
+          {/* Trang Cá nhân đã có mục CSKH riêng nên không cần nút nổi che danh sách. */}
+          {tab === 'home' && homeView === 'about' && (
+            <AboutPage
+              member={member}
+              onBack={() => setHomeView(null)}
+              onOpenPrivileges={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('privileges');
+              }}
+              onOpenChat={openChat}
+              onEcosystemAction={(label) => {
+                if (label === 'Vinhomes') setHomeView('vinhomes');
+                else if (label === 'VinFast') setHomeView('vinfast');
+                else if (label === 'Vinpearl') setHomeView('vinpearl');
+                else if (label === 'Quỹ Vingroup' || label === 'Quỹ VinGroup') setHomeView('fund');
+              }}
+            />
+          )}
+          {tab === 'home' && homeView === 'vinhomes' && (
+            <VinhomesProjectsPage
+              account={account}
+              onBack={() => setHomeView(null)}
+              onOpenContracts={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('contracts');
+              }}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'home' && (homeView === 'vinfast' || homeView === 'vinpearl') && (
+            <EcosystemInvestmentPage
+              brand={homeView === 'vinfast' ? 'VinFast' : 'Vinpearl'}
+              account={account}
+              onBack={() => setHomeView(null)}
+              onOpenContracts={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('contracts');
+              }}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'home' && homeView === 'offers' && (
+            <ExclusiveOffersPage
+              account={account}
+              onBack={() => setHomeView(null)}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'home' && homeView === 'wheel' && (
+            <LuckyWheelPage
+              account={account}
+              onBack={() => setHomeView(null)}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'home' && homeView === 'topup' && (
+            <TopUpPage
+              points={account.points}
+              onRequestTopUp={(message, meta) => {
+                if (meta) {
+                  account.recordDepositRequest(
+                    meta.amount,
+                    meta.txCode,
+                    meta.receiptImage,
+                  );
+                }
+                openChat(message);
+              }}
+              onBack={() => setHomeView(null)}
+            />
+          )}
+          {tab === 'home' && homeView === 'withdraw' && (
+            <WithdrawPage
+              points={account.points}
+              cards={account.cards}
+              hasWithdrawPin={account.hasWithdrawPin}
+              hasWithdrawPinHash={account.hasWithdrawPinHash}
+              onVerifyPin={account.verifyWithdrawPin}
+              onConfirmWithdraw={(vndAmount, bankName, last4, txCode) =>
+                account.withdrawPoints(vndAmount, bankName, last4, txCode)
+              }
+              onLinkCard={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('link-card');
+              }}
+              onOpenHistory={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('history');
+              }}
+              onNotify={notify}
+              onBack={() => setHomeView(null)}
+            />
+          )}
+          {tab === 'home' && homeView === 'fund' && (
+            <FundPage
+              account={account}
+              onBack={() => setHomeView(null)}
+              onOpenContracts={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('contracts');
+              }}
+              onOpenBrand={(targetBrand) => {
+                setHomeView(
+                  targetBrand === 'Vinhomes'
+                    ? 'vinhomes'
+                    : targetBrand === 'VinFast'
+                      ? 'vinfast'
+                      : 'vinpearl',
+                );
+              }}
+              onNotify={notify}
+            />
+          )}
+          {tab === 'home' && homeView === 'card-privileges' && (
+            <CardPrivilegesBookPage
+              account={account}
+              onBack={() => setHomeView(null)}
+              onOpenOffers={() => setHomeView('offers')}
+              onOpenTopUp={() => setHomeView('topup')}
+              onOpenChat={openChat}
+              onOpenContracts={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('contracts');
+              }}
+            />
+          )}
+          {tab === 'home' && homeView === 'notifications' && (
+            <NotificationsPage
+              activeUserId={account.activeUserId}
+              messages={account.directMessages}
+              onMarkRead={account.markDirectMessageRead}
+              onMarkAllRead={() => {
+                account.markAllDirectMessagesRead('notification');
+                notify('Đã đánh dấu đọc tất cả thông báo');
+              }}
+              onOpenProject={(pid) => navigateToProjectById(pid)}
+              onBack={() => setHomeView(null)}
+            />
+          )}
+          {tab === 'home' && homeView === 'inbox' && (
+            <InboxPage
+              activeUserId={account.activeUserId}
+              messages={account.directMessages}
+              onMarkRead={account.markDirectMessageRead}
+              onMarkAllRead={() => {
+                account.markAllDirectMessagesRead('inbox');
+                notify('Đã đánh dấu đọc tất cả thư');
+              }}
+              onOpenProject={(pid) => navigateToProjectById(pid)}
+              onBack={() => setHomeView(null)}
+            />
+          )}
+          {tab === 'home' && homeView === null && <DraggableCskhFab onOpen={openChat} />}
+        </div>
+        )}
+
+        {activeProjectPopup && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeProjectPopup.title}
+            className="fixed inset-0 z-[82] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+            onClick={() => {
+              account.markDirectMessageRead(activeProjectPopup.id);
+              setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+            }}
+          >
+            <div
+              className="w-full max-w-sm animate-rise overflow-hidden rounded-3xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {activeProjectPopup.image && (
+                <div className="relative aspect-video w-full bg-[#083a56]">
+                  <img
+                    src={activeProjectPopup.image}
+                    alt={activeProjectPopup.title}
+                    className="h-full w-full object-cover"
+                  />
+                  {activeProjectPopup.eventType && (
+                    <span
+                      className={`absolute top-3 left-3 rounded-md border px-2.5 py-0.5 text-[11px] font-bold shadow-sm ${
+                        PROJECT_EVENT_META[activeProjectPopup.eventType].badgeBg
+                      } ${PROJECT_EVENT_META[activeProjectPopup.eventType].badgeText} ${
+                        PROJECT_EVENT_META[activeProjectPopup.eventType].borderColor
+                      }`}
+                    >
+                      {PROJECT_EVENT_META[activeProjectPopup.eventType].shortLabel}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Đóng thông báo"
+                    onClick={() => {
+                      account.markDirectMessageRead(activeProjectPopup.id);
+                      setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+                    }}
+                    className="absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-black/45 text-white hover:bg-black/65"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              )}
+
+              <div className="p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[12px] font-semibold text-brand">
+                    {activeProjectPopup.projectName || 'Thông báo dự án VinClub'}
+                  </p>
+                  {!activeProjectPopup.image && (
+                    <button
+                      type="button"
+                      aria-label="Đóng thông báo"
+                      onClick={() => {
+                        account.markDirectMessageRead(activeProjectPopup.id);
+                        setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+                      }}
+                      className="grid size-7 place-items-center rounded-full text-muted hover:bg-canvas"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+                <h2 className="mt-1 text-[16px] leading-snug font-bold text-ink">
+                  {activeProjectPopup.title}
+                </h2>
+                <p className="mt-1.5 max-h-32 overflow-y-auto text-[13px] leading-relaxed text-muted">
+                  {activeProjectPopup.body}
+                </p>
+
+                <div className="mt-4 flex gap-2">
+                  {activeProjectPopup.projectId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pid = activeProjectPopup.projectId;
+                        account.markDirectMessageRead(activeProjectPopup.id);
+                        setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+                        navigateToProjectById(pid);
+                      }}
+                      className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-ocean-cta text-[13.5px] font-semibold text-white transition active:scale-[0.98]"
+                    >
+                      <span>Xem dự án ngay</span>
+                      <ArrowRight size={15} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      account.markDirectMessageRead(activeProjectPopup.id);
+                      setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+                    }}
+                    className={`h-11 rounded-xl text-[13.5px] font-semibold transition active:scale-[0.98] ${
+                      activeProjectPopup.projectId
+                        ? 'border border-brand/20 bg-white px-4 text-brand-deep'
+                        : 'w-full bg-brand text-white'
+                    }`}
+                  >
+                    Đóng
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div role="status" className="pointer-events-none absolute inset-x-6 bottom-32 z-[90] flex justify-center">
+          {toast && (
+            <span key={toast.id} className="animate-rise rounded-2xl bg-ink/90 px-4 py-2.5 text-center text-sm text-white shadow-lg">
+              {toast.text}
+            </span>
+          )}
+        </div>
+        <CskhPage
+          open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          initialMessage={chatPreset}
+          onConsumeInitialMessage={() => setChatPreset(null)}
+          liveMessages={account.cskhMessages}
+          onSendLiveMessage={({ text, images }) => account.sendCskhMessage(text, images)}
+        />
+        <WalletSheet
+          open={walletOpen}
+          onClose={() => setWalletOpen(false)}
+          member={member}
+          activeUserId={account.activeUserId}
+          availableBalance={account.availableBalance}
+          lockedProjectBalance={account.lockedProjectBalance}
+          totalProfitAccumulated={account.totalProfitAccumulated}
+          lastInterestDate={account.lastInterestDate}
+          interestLogs={account.interestLogs}
+          isFirebaseSyncedUser={account.isFirebaseSyncedUser}
+          onRunMyDailyInterest={account.settleMyDailyInterest}
+          scrollToProfitToken={walletProfitScrollToken}
+          projects={account.projects}
+          investments={account.investments}
+          projectStatuses={account.projectStatuses}
+          onSelectBrand={(brand) => {
+            setWalletOpen(false);
+            setTab('home');
+            setHomeView(
+              brand === 'Vinhomes'
+                ? 'vinhomes'
+                : brand === 'VinFast'
+                  ? 'vinfast'
+                  : brand === 'Quỹ VinGroup'
+                    ? 'fund'
+                    : 'vinpearl',
+            );
+          }}
+          onOpenContracts={() => {
+            setWalletOpen(false);
+            setHomeView(null);
+            setTab('profile');
+            setProfileView('contracts');
+          }}
+          onInspectCard={() => setCard3dOpen(true)}
+        />
+
+        <VinClubCard3DSheet
+          open={card3dOpen}
+          member={member}
+          cumulativeProfit={cardProfitSummary.totalCumulativeProfit}
+          isProfitSimulated={cardProfitSummary.isSimulated}
+          onJumpToProfitHistory={() => {
+            setCard3dOpen(false);
+            setWalletOpen(true);
+            setWalletProfitScrollToken((n) => n + 1);
+          }}
+          onClose={() => setCard3dOpen(false)}
+        />
+
+        <AdminPortal
+          open={adminOpen}
+          account={account}
+          onClose={() => setAdminOpen(false)}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
+        </div>
+      </div>
+    </APIProvider>
+  );
+}

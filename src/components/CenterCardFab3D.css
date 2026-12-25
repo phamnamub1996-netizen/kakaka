@@ -1,0 +1,183 @@
+/* Nút thẻ 3D: đĩa bên dưới đứng yên hoàn toàn, chỉ phần thẻ tách rời phía trên lơ lửng và xoay vòng 360° đổi màu theo hạng. */
+.card3d {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.card3d-stage {
+  perspective: 520px;
+}
+
+.card3d-tilt,
+.card3d-float,
+.card3d-spin {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.card3d-tilt {
+  transition: transform 0.35s ease-out;
+}
+
+.card3d-float {
+  animation: card3d-float 3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.card3d-spin {
+  transform: rotateX(7deg) rotateY(0deg);
+  animation: card3d-spin 5.8s linear infinite;
+  will-change: transform;
+}
+
+.card3d-face {
+  position: absolute;
+  inset: 0;
+  padding: 2px 3px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.card3d-face--back {
+  transform: rotateY(180deg);
+}
+
+.card3d-front-shell,
+.card3d-back-shell {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  overflow: hidden;
+}
+
+.card3d-front-sheen {
+  position: absolute;
+  inset: -20%;
+  background: linear-gradient(
+    118deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.48) 50%,
+    transparent 66%
+  );
+  pointer-events: none;
+}
+
+.card3d-front-wing {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 30px;
+  height: 30px;
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+.card3d-front-brand {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  font-size: 6.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.card3d-front-chip {
+  position: absolute;
+  top: 16px;
+  left: 6px;
+  width: 10px;
+  height: 7px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+}
+
+.card3d-front-tier {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+  font-size: 6px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  opacity: 0.9;
+}
+
+.card3d-back-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7px;
+  height: 6px;
+  background: rgba(5, 14, 22, 0.78);
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.card3d-back-brand {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  font-size: 6.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.card3d-back-tier {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+  font-size: 5.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+@media (hover: hover) {
+  .card3d:hover .card3d-tilt {
+    transform: translateY(-3px) rotateX(6deg) scale(1.06);
+  }
+}
+
+.card3d:active .card3d-tilt {
+  transform: scale(0.94);
+}
+
+/* Ngăn kéo ví đang mở: tạm dừng chuyển động của thẻ phía trên. */
+.card3d[data-active='true'] .card3d-float,
+.card3d[data-active='true'] .card3d-spin {
+  animation-play-state: paused;
+}
+
+@keyframes card3d-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4.5px);
+  }
+}
+
+@keyframes card3d-spin {
+  0% {
+    transform: rotateX(7deg) rotateY(0deg);
+  }
+  100% {
+    transform: rotateX(7deg) rotateY(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card3d-float,
+  .card3d-spin {
+    animation: none;
+    transform: none;
+  }
+  .card3d-tilt {
+    transition: none;
+  }
+}

@@ -1,0 +1,481 @@
+import { useEffect, useState } from 'react';
+import {
+  BadgeCheck, Bell, Check, ChevronRight, Copy, CreditCard, Crown, FileBadge, FilePenLine, Gem, Headset, History,
+  LogOut, Mail, Move3d, Settings, ShieldCheck, Ticket, UserRound, type LucideIcon,
+} from 'lucide-react';
+import { getTier } from '../data/tiers.js';
+
+const THEME_WAVE_ART = '/assets/aistudio/0B1E7CB3-9131-453B-8E4D-CC8333EAD6C7_4205455e.jpeg';
+import { copyText } from '../lib/copyText.js';
+import TierBadge from './TierBadge.jsx';
+import { initials } from '../lib/format';
+import type { Account } from '../hooks/useAccount';
+import NotificationsPage from './NotificationsPage';
+import InboxPage from './InboxPage';
+import ContractsPage from './profile/ContractsPage';
+import HistoryPage from './profile/HistoryPage';
+import KycPage from './profile/KycPage';
+import LinkCardPage from './profile/LinkCardPage';
+import PersonalInfoPage from './profile/PersonalInfoPage';
+import PrivilegesPage from './profile/PrivilegesPage';
+import SettingsPage from './profile/SettingsPage';
+import SignaturePage from './profile/SignaturePage';
+import TopUpPage from './profile/TopUpPage';
+import VouchersPage from './profile/VouchersPage';
+import WalletPage from './profile/WalletPage';
+import WithdrawPage from './profile/WithdrawPage';
+
+export type ProfileView =
+  | 'info'
+  | 'kyc'
+  | 'wallet'
+  | 'link-card'
+  | 'topup'
+  | 'withdraw'
+  | 'signature'
+  | 'contracts'
+  | 'notifications'
+  | 'inbox'
+  | 'settings'
+  | 'privileges'
+  | 'vouchers'
+  | 'history';
+
+interface ProfilePageProps {
+  account: Account;
+  view: ProfileView | null;
+  onViewChange: (view: ProfileView | null) => void;
+  onNotify: (text: string) => void;
+  onOpenChat: (initialText?: string) => void;
+  onInspectCard?: () => void;
+  onOpenAdmin?: () => void;
+  onLogout?: () => void;
+}
+
+interface MenuItem {
+  label: string;
+  icon: LucideIcon;
+  onSelect?: () => void;
+  completed?: boolean;
+  danger?: boolean;
+}
+
+const headerButton =
+  'relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15 focus-visible:outline-white';
+
+function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
+  return (
+    <section className="rounded-2xl bg-white px-3 pt-3 pb-1 shadow-sm">
+      <h2 className="text-[13.5px] font-bold tracking-tight text-brand-deep">{title}</h2>
+      <ul className="divide-y divide-brand/10">
+        {items.map(({ label, icon: Icon, onSelect, completed, danger }) => (
+          <li key={label}>
+            <button
+              type="button"
+              onClick={onSelect}
+              className={`flex h-11 w-full items-center gap-3 rounded-lg text-left text-[15px] transition-colors active:bg-mint ${
+                danger ? 'text-red-600' : ''
+              }`}
+            >
+              <Icon size={20} strokeWidth={1.75} className={danger ? '' : 'text-brand'} />
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {completed && (
+                <BadgeCheck
+                  size={19}
+                  strokeWidth={1.9}
+                  role="img"
+                  aria-label="Đã hoàn thành"
+                  className="shrink-0 fill-emerald-600 text-white"
+                />
+              )}
+              {!danger && <ChevronRight size={18} strokeWidth={1.75} className="text-brand" />}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export default function ProfilePage({
+  account,
+  view,
+  onViewChange,
+  onNotify,
+  onOpenChat,
+  onInspectCard,
+  onOpenAdmin,
+  onLogout,
+}: ProfilePageProps) {
+  const { member } = account;
+  const tier = getTier(member.tier);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopy = async () => {
+    const ok = await copyText(member.memberCode);
+    setCopied(ok);
+    onNotify(ok ? 'Đã sao chép mã thành viên' : 'Không sao chép được. Hãy cho phép truy cập bộ nhớ tạm.');
+  };
+
+  const stats = [
+    { label: 'Số dư khả dụng', value: member.balance },
+    { label: 'Ưu đãi của tôi', value: `${member.vouchers} voucher` },
+    { label: 'Hạng thành viên', value: tier.status },
+  ];
+
+  const sections: { title: string; items: MenuItem[] }[] = [
+    {
+      title: 'Quản lý tài khoản',
+      items: [
+        {
+          label: 'Thông tin cá nhân',
+          icon: UserRound,
+          completed: account.infoLocked || account.kyc.status === 'verified',
+          onSelect: () => onViewChange('info'),
+        },
+        {
+          label: 'Ví & Thẻ ngân hàng liên kết',
+          icon: CreditCard,
+          completed: account.hasWithdrawPin,
+          onSelect: () => onViewChange('wallet'),
+        },
+        {
+          label: 'Chữ ký điện tử',
+          icon: FilePenLine,
+          completed: Boolean(account.signature),
+          onSelect: () => onViewChange('signature'),
+        },
+        { label: 'Hợp đồng dự án', icon: FileBadge, onSelect: () => onViewChange('contracts') },
+      ],
+    },
+    {
+      title: 'Quyền lợi & Ưu đãi',
+      items: [
+        { label: `Ưu đãi đặc quyền ${tier.label}`, icon: Crown, onSelect: () => onViewChange('privileges') },
+        { label: 'Kho Voucher & Đổi quà', icon: Ticket, onSelect: () => onViewChange('vouchers') },
+        { label: 'Lịch sử giao dịch VNĐ', icon: History, onSelect: () => onViewChange('history') },
+      ],
+    },
+    {
+      title: 'Hỗ trợ & Cài đặt',
+      items: [
+        {
+          label:
+            account.unreadInboxCount > 0
+              ? `Hòm thư VinClub (${account.unreadInboxCount} mới)`
+              : 'Hòm thư VinClub',
+          icon: Mail,
+          onSelect: () => onViewChange('inbox'),
+        },
+        { label: 'Trung tâm trợ giúp & CSKH 24/7', icon: Headset, onSelect: onOpenChat },
+        ...(account.isAdminAccess && onOpenAdmin
+          ? [{ label: 'Mở trang Quản trị viên', icon: ShieldCheck, onSelect: onOpenAdmin }]
+          : []),
+        ...(onLogout
+          ? [{ label: 'Đăng xuất tài khoản', icon: LogOut, danger: true, onSelect: onLogout }]
+          : []),
+      ],
+    },
+  ];
+
+  const back = () => onViewChange(null);
+
+  return (
+    <>
+      <main inert={view !== null} className="no-scrollbar h-full overflow-y-auto scroll-smooth pb-24">
+        <div className="relative overflow-hidden bg-ocean-gradient px-4 pt-5 pb-12 text-white">
+          <img src={THEME_WAVE_ART} alt="" draggable={false} className="absolute inset-0 size-full object-cover object-center opacity-90" />
+          <div className="absolute inset-0 bg-linear-to-b from-[#083a56]/60 via-[#06697f]/30 to-[#0bb8c4]/20" />
+
+          <header className="relative mx-auto flex h-12 w-full max-w-4xl items-center justify-end sm:px-2">
+            <h1 className="absolute inset-x-24 text-center text-lg font-semibold">Cá nhân</h1>
+            <div className="-mr-2 flex">
+              <button type="button" aria-label="Cài đặt" onClick={() => onViewChange('settings')} className={headerButton}>
+                <Settings size={23} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                aria-label={
+                  account.unreadNotificationCount > 0
+                    ? `Thông báo, ${account.unreadNotificationCount} chưa đọc`
+                    : 'Thông báo'
+                }
+                onClick={() => onViewChange('notifications')}
+                className={headerButton}
+              >
+                <Bell size={23} strokeWidth={1.75} />
+                {account.unreadNotificationCount > 0 && (
+                  <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
+                    {account.unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </header>
+
+          <section
+            aria-label="Thẻ hội viên"
+            onClick={() => onInspectCard?.()}
+            className={`relative mx-auto mt-3 flex min-h-[192px] w-full max-w-lg flex-col justify-between overflow-hidden rounded-2xl p-3.5 shadow-lg shadow-black/25 sm:min-h-[216px] sm:p-5 ${
+              onInspectCard ? 'cursor-pointer' : ''
+            }`}
+            style={{ color: tier.ink, backgroundColor: tier.scrim }}
+          >
+            <img src={tier.art} alt="" draggable={false} className="absolute inset-0 size-full object-cover object-right" />
+            {/* Lớp phủ cùng tông thẻ, đậm ở phía chữ để chữ đọc rõ khi chạm cánh chim. */}
+            <div
+              className="absolute inset-0 rounded-2xl"
+              style={{
+                background: `linear-gradient(12deg, ${tier.scrim}e6, ${tier.scrim}b3 38%, transparent 62%)`,
+                boxShadow: `inset 0 0 0 1px ${tier.rim}`,
+              }}
+            />
+
+            <div className="relative flex items-start justify-between gap-2">
+              <span className="relative grid size-15 place-items-center rounded-full bg-[#eef4f8] text-xl font-semibold text-brand-deep ring-2 ring-white/80">
+                {member.avatarUrl ? (
+                  <img src={member.avatarUrl} alt="" className="size-full rounded-full object-cover" />
+                ) : (
+                  initials(member.name)
+                )}
+                <BadgeCheck
+                  size={20}
+                  strokeWidth={1.75}
+                  role="img"
+                  aria-label="Đã xác thực"
+                  className="absolute -right-1 -bottom-0.5 fill-[#0891b2] text-white"
+                />
+              </span>
+
+              {onInspectCard && (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onInspectCard();
+                  }}
+                  aria-label="Mở thẻ VinClub 3D tương tác"
+                  className="flex min-h-[34px] items-center gap-1 rounded-full bg-black/20 px-2.5 text-[11.5px] font-semibold whitespace-nowrap text-white backdrop-blur-xs transition hover:bg-black/30 active:scale-95"
+                >
+                  <Move3d size={14} strokeWidth={1.9} aria-hidden="true" />
+                  <span>Xem 3D</span>
+                </button>
+              )}
+            </div>
+
+            <div className="relative">
+              <p className="truncate text-lg leading-8 font-semibold">{member.name}</p>
+              <p className="mt-0.5 flex items-center gap-1.5 text-[13px] font-medium">
+                {member.tier === 'diamond' ? (
+                  <Gem size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0 fill-[#38bdf8] text-[#d5f3ff]" />
+                ) : (
+                  <TierBadge tier={member.tier} />
+                )}
+                {tier.title}
+              </p>
+              <p className="-mb-2 flex items-center text-[13px]">
+                Mã thành viên:&nbsp;<span className="font-semibold tabular-nums">{member.memberCode}</span>
+                <button
+                  type="button"
+                  aria-label="Sao chép mã thành viên"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleCopy();
+                  }}
+                  className="grid size-9 place-items-center rounded-full transition active:scale-90 focus-visible:-outline-offset-4 focus-visible:outline-current"
+                >
+                  {copied ? <Check size={15} strokeWidth={1.75} /> : <Copy size={15} strokeWidth={1.75} />}
+                </button>
+              </p>
+            </div>
+          </section>
+        </div>
+
+        <div className="relative -mt-7 rounded-t-[28px] bg-canvas px-4 pt-3 sm:px-6 sm:pt-5">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 sm:gap-4">
+            <dl className="grid grid-cols-3 gap-2 sm:gap-3">
+              {stats.map(({ label, value }) => (
+                <div key={label} className="min-w-0 rounded-xl bg-white px-2.5 py-2.5 shadow-sm sm:px-4 sm:py-3.5">
+                  <dt className="truncate text-[11px] text-muted sm:text-[12.5px]">{label}</dt>
+                  <dd className="mt-0.5 truncate text-[15px] font-semibold tracking-tight sm:text-[17px] max-[379px]:text-[13px]">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex flex-col gap-3 md:grid md:grid-cols-2 md:gap-4">
+              {sections.map((section) => (
+                <MenuSection key={section.title} {...section} />
+              ))}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {view === 'info' && (
+        <PersonalInfoPage
+          member={member}
+          info={account.info}
+          infoLocked={account.infoLocked}
+          hasWithdrawPin={account.hasWithdrawPin}
+          kyc={account.kyc}
+          onSave={account.updateInfo}
+          onAvatarChange={account.updateAvatar}
+          onOpenWallet={() => onViewChange('wallet')}
+          onOpenKyc={() => onViewChange('kyc')}
+          onNotify={onNotify}
+          onOpenChat={onOpenChat}
+          onBack={back}
+        />
+      )}
+      {view === 'kyc' && (
+        <KycPage
+          kyc={account.kyc}
+          onSubmit={account.submitKyc}
+          onReset={account.resetKyc}
+          onNotify={onNotify}
+          onBack={() => onViewChange('info')}
+        />
+      )}
+      {view === 'wallet' && (
+        <WalletPage
+          member={member}
+          cards={account.cards}
+          hasWithdrawPin={account.hasWithdrawPin}
+          onSetDefault={account.setDefaultCard}
+          onUnlink={account.unlinkCard}
+          onLinkCard={() => onViewChange('link-card')}
+          onTopUp={() => onViewChange('topup')}
+          onWithdraw={() => onViewChange('withdraw')}
+          onNotify={onNotify}
+          onBack={back}
+        />
+      )}
+      {view === 'topup' && (
+        <TopUpPage
+          points={account.points}
+          onRequestTopUp={(message, meta) => {
+            if (meta) {
+              account.recordDepositRequest(
+                meta.amount,
+                meta.txCode,
+                meta.receiptImage,
+              );
+            }
+            onOpenChat(message);
+          }}
+          onBack={() => onViewChange('wallet')}
+        />
+      )}
+      {view === 'withdraw' && (
+        <WithdrawPage
+          points={account.points}
+          cards={account.cards}
+          hasWithdrawPin={account.hasWithdrawPin}
+          hasWithdrawPinHash={account.hasWithdrawPinHash}
+          onVerifyPin={account.verifyWithdrawPin}
+          onConfirmWithdraw={(vndAmount, bankName, last4, txCode) =>
+            account.withdrawPoints(vndAmount, bankName, last4, txCode)
+          }
+          onLinkCard={() => onViewChange('link-card')}
+          onOpenHistory={() => onViewChange('history')}
+          onNotify={onNotify}
+          onBack={() => onViewChange('wallet')}
+        />
+      )}
+      {view === 'link-card' && (
+        <LinkCardPage
+          defaultHolderName={member.name}
+          hasWithdrawPin={account.hasWithdrawPin}
+          onSubmit={(payload) => {
+            account.linkCard(payload);
+            onNotify(`Đã liên kết ${payload.bank} •••• ${payload.last4} và đăng ký mật khẩu rút tiền`);
+            onViewChange('wallet');
+          }}
+          onBack={() => onViewChange('wallet')}
+        />
+      )}
+      {view === 'signature' && (
+        <SignaturePage
+          member={member}
+          signature={account.signature}
+          onSave={account.saveSignature}
+          onClear={account.clearSignature}
+          onNotify={onNotify}
+          onBack={back}
+        />
+      )}
+      {view === 'contracts' && (
+        <ContractsPage
+          member={member}
+          info={account.info}
+          kycStatus={account.kyc.status}
+          cards={account.cards}
+          signature={account.signature}
+          signedIds={account.signedContractIds}
+          investments={account.investments}
+          onSign={account.signContract}
+          onOpenSignature={() => onViewChange('signature')}
+          onNotify={onNotify}
+          onBack={back}
+        />
+      )}
+      {view === 'notifications' && (
+        <NotificationsPage
+          activeUserId={account.activeUserId}
+          messages={account.directMessages}
+          onMarkRead={account.markDirectMessageRead}
+          onMarkAllRead={() => {
+            account.markAllDirectMessagesRead('notification');
+            onNotify('Đã đánh dấu đọc tất cả thông báo');
+          }}
+          onBack={back}
+        />
+      )}
+      {view === 'inbox' && (
+        <InboxPage
+          activeUserId={account.activeUserId}
+          messages={account.directMessages}
+          onMarkRead={account.markDirectMessageRead}
+          onMarkAllRead={() => {
+            account.markAllDirectMessagesRead('inbox');
+            onNotify('Đã đánh dấu đọc tất cả thư');
+          }}
+          onBack={back}
+        />
+      )}
+      {view === 'settings' && (
+        <SettingsPage
+          settings={account.settings}
+          kyc={account.kyc}
+          hasWithdrawPin={account.hasWithdrawPin}
+          canChangePassword={account.canChangePassword}
+          onChangePassword={account.changeAccountPassword}
+          onUpdateSettings={account.updateSettings}
+          onOpenKyc={() => onViewChange('info')}
+          onOpenWallet={() => onViewChange('wallet')}
+          onNotify={onNotify}
+          onLogout={onLogout}
+          onBack={back}
+        />
+      )}
+      {view === 'privileges' && <PrivilegesPage member={member} onBack={back} />}
+      {view === 'vouchers' && (
+        <VouchersPage vouchers={account.vouchers} points={account.points} onRedeem={account.redeemGift} onNotify={onNotify} onBack={back} />
+      )}
+      {view === 'history' && (
+        <HistoryPage
+          history={account.history}
+          points={account.points}
+          onOpenChat={onOpenChat}
+          onNotify={onNotify}
+          onBack={back}
+        />
+      )}
+    </>
+  );
+}
