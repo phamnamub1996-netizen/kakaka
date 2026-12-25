@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { RefreshCw, ShieldAlert } from 'lucide-react';
+import { LogOut, RefreshCw, ShieldAlert } from 'lucide-react';
+import { signOutFirebase } from '../firebase';
 
 interface Props {
   children: ReactNode;
@@ -50,6 +51,15 @@ export default class FirebaseErrorBoundary extends Component<Props, State> {
     window.location.reload();
   };
 
+  handleSignOutAndReset = async () => {
+    try {
+      await signOutFirebase();
+    } catch {
+      // Tiếp tục đặt lại phiên cục bộ nếu đăng xuất Firebase gặp lỗi mạng
+    }
+    this.setState({ hasError: false, message: '' });
+  };
+
   render() {
     if (this.state.hasError) {
       return (
@@ -60,14 +70,24 @@ export default class FirebaseErrorBoundary extends Component<Props, State> {
             </div>
             <h1 className="mt-4 text-lg font-bold tracking-tight">Đã xảy ra sự cố kết nối</h1>
             <p className="mt-2 text-sm leading-relaxed text-white/80">{this.state.message}</p>
-            <button
-              type="button"
-              onClick={this.handleReload}
-              className="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-linear-to-r from-[#077d8e] to-[#16d5d6] text-sm font-semibold text-white shadow-lg transition hover:brightness-105 active:scale-[0.98]"
-            >
-              <RefreshCw size={16} />
-              <span>Tải lại ứng dụng</span>
-            </button>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={this.handleReload}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-linear-to-r from-[#077d8e] to-[#16d5d6] text-sm font-semibold text-white shadow-lg transition hover:brightness-105 active:scale-[0.98]"
+              >
+                <RefreshCw size={16} />
+                <span>Tải lại ứng dụng</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void this.handleSignOutAndReset()}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 text-sm font-semibold text-white transition hover:bg-white/15 active:scale-[0.98]"
+              >
+                <LogOut size={16} />
+                <span>Đăng xuất & quay lại đăng nhập</span>
+              </button>
+            </div>
           </div>
         </div>
       );

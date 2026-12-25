@@ -330,7 +330,7 @@ export default function ProfitHistorySection({
             {summary.activePackageCount} gói
           </dd>
           <p className="mt-0.5 truncate text-[10px] font-light text-muted tabular-nums">
-            {summary.items.length} dòng trong bảng
+            {summary.items.length} kỳ ghi nhận
           </p>
         </div>
       </dl>

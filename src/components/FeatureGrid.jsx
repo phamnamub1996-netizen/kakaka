@@ -44,7 +44,7 @@ export default function FeatureGrid({ features, onAction }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm nhanh tính năng (Vinhomes, VinFast, Quỹ...)"
+            placeholder="Tìm tính năng (Vinhomes, VinFast...)"
             autoFocus
             className="h-10 w-full rounded-xl border border-brand/20 bg-white pr-9 pl-9 text-[13.5px] text-ink placeholder:text-muted focus:border-brand focus:outline-none"
           />

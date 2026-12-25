@@ -334,7 +334,9 @@ export default function HistoryPage({
                 ? 'Thử tìm bằng mã giao dịch hoặc tên ngân hàng khác.'
                 : filter === 'deposit'
                   ? 'Các giao dịch nạp tiền VNĐ sẽ hiển thị tại đây.'
-                  : 'Các giao dịch rút tiền VNĐ về ngân hàng sẽ hiển thị tại đây.'}
+                  : filter === 'withdraw'
+                    ? 'Các giao dịch rút tiền VNĐ về ngân hàng sẽ hiển thị tại đây.'
+                    : 'Các giao dịch nạp, rút và biến động số dư VNĐ sẽ hiển thị tại đây.'}
             </p>
             {query.trim() && (
               <button

@@ -246,7 +246,7 @@ export default function LinkCardPage({
                     {effectiveSelected.code}
                   </span>
                 </p>
-                <p className="truncate text-[11.5px] text-muted">
+                <p className="line-clamp-2 text-[11.5px] leading-snug text-muted">
                   {effectiveSelected.fullName}
                 </p>
               </div>
@@ -261,7 +261,7 @@ export default function LinkCardPage({
               Không tìm thấy ngân hàng phù hợp với “{query}”.
             </p>
           ) : (
-            <ul className="mt-3 grid grid-cols-4 gap-2">
+            <ul className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2">
               {filteredBanks.map((bank) => {
                 const isSelected = effectiveSelected?.id === bank.id;
                 return (
@@ -270,14 +270,14 @@ export default function LinkCardPage({
                       type="button"
                       aria-pressed={isSelected}
                       onClick={() => setSelectedBank(bank)}
-                      className={`flex w-full flex-col items-center gap-1.5 rounded-xl p-2 text-center transition active:scale-95 ${
+                      className={`flex w-full flex-col items-center gap-1.5 rounded-xl px-1 py-2 text-center transition active:scale-95 sm:p-2 ${
                         isSelected
                           ? 'bg-mint/60 ring-2 ring-brand'
                           : 'bg-canvas/70 hover:bg-canvas'
                       }`}
                     >
                       <BankLogo bank={bank} size="sm" />
-                      <span className="w-full truncate text-[11px] leading-tight font-medium text-ink">
+                      <span className="w-full truncate text-[10.5px] leading-tight font-medium text-ink sm:text-[11px]">
                         {bank.shortName}
                       </span>
                     </button>

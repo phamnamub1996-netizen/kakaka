@@ -245,13 +245,15 @@ export default function App() {
               onLogout={handleLogout}
             />
           )}
-          <BottomNav
-            active={tab}
-            onSelect={selectTab}
-            onWallet={openWallet}
-            walletOpen={walletOpen}
-            cardTier={member.tier}
-          />
+          {((tab === 'home' && homeView === null) || (tab === 'profile' && profileView === null)) && (
+            <BottomNav
+              active={tab}
+              onSelect={selectTab}
+              onWallet={openWallet}
+              walletOpen={walletOpen}
+              cardTier={member.tier}
+            />
+          )}
           {/* Trang Cá nhân đã có mục CSKH riêng nên không cần nút nổi che danh sách. */}
           {tab === 'home' && homeView === 'about' && (
             <AboutPage

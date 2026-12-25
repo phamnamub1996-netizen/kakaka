@@ -22,7 +22,7 @@ export default function SubPage({ title, onBack, action, children }: SubPageProp
 
   return (
     <div
-      className="absolute inset-0 flex animate-rise flex-col bg-canvas"
+      className="absolute inset-0 z-50 flex animate-rise flex-col bg-canvas"
       onKeyDown={(event) => event.key === 'Escape' && !event.defaultPrevented && onBack()}
     >
       <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-3.5 pb-2 text-white sm:px-4">
@@ -38,7 +38,7 @@ export default function SubPage({ title, onBack, action, children }: SubPageProp
           <div className="grid h-10 min-w-10 place-items-center">{action}</div>
         </div>
       </header>
-      <main className="no-scrollbar flex-1 overflow-y-auto px-4 pt-3.5 pb-24 sm:px-6">
+      <main className="no-scrollbar flex-1 overflow-y-auto px-4 pt-3.5 pb-10 sm:px-6">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">{children}</div>
       </main>
     </div>

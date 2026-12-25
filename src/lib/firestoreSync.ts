@@ -192,7 +192,7 @@ export function firestoreDocToAdminUser(
     username: clampStr(data.username, 120, uid),
     phone: clampStr(data.phone, 24, ''),
     passwordMask: '••••••••',
-    referralCode: clampStr(data.referralCode, 40, ''),
+    referralCode: clampStr(data.referralCode, 40, '') || existingLocal?.referralCode || '',
     registeredAt: clampStr(data.registeredAt, 40, ''),
     memberCode: clampStr(data.memberCode, 32, `VC-${uid.slice(0, 8).toUpperCase()}`),
     avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : existingLocal?.avatarUrl ?? null,
@@ -230,6 +230,18 @@ export function firestoreDocToAdminUser(
   };
 }
 
+const inFlightEnsureProfile = new Map<string, Promise<boolean>>();
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'permission-denied' ||
+    message.includes('PERMISSION_DENIED') ||
+    message.toLowerCase().includes('missing or insufficient permissions')
+  );
+}
+
 export async function ensureFirebaseUserProfile(params: {
   uid: string;
   displayName: string | null;
@@ -240,66 +252,95 @@ export async function ensureFirebaseUserProfile(params: {
   phone?: string;
   referralCode?: string;
 }): Promise<boolean> {
-  const path = `users/${params.uid}`;
-  const ref = doc(db, 'users', params.uid);
-  try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return false;
+  const existingTask = inFlightEnsureProfile.get(params.uid);
+  if (existingTask) {
+    return existingTask;
+  }
+
+  const task = (async (): Promise<boolean> => {
+    const path = `users/${params.uid}`;
+    const ref = doc(db, 'users', params.uid);
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        return false;
+      }
+
+      const rawEmail = clampStr(params.email ?? '', 160);
+      const isSyntheticMemberEmail = rawEmail.toLowerCase().endsWith('@member.vinclub.app');
+      const derivedUsername = isSyntheticMemberEmail
+        ? rawEmail.slice(0, -'@member.vinclub.app'.length)
+        : rawEmail;
+      const cleanUsername = clampStr(
+        params.username?.trim() || derivedUsername || params.uid,
+        120,
+        params.uid,
+      );
+      const storedEmail = isSyntheticMemberEmail ? '' : rawEmail;
+      const cleanPhone = clampStr((params.phone ?? '').replace(/\s+/g, ''), 24);
+      const cleanReferral = clampStr(params.referralCode?.trim() ?? '', 40);
+      const fullName = clampStr(
+        (params.displayName?.trim() || cleanUsername || 'HỘI VIÊN VINCLUB').toUpperCase(),
+        120,
+        'HỘI VIÊN VINCLUB',
+      );
+      const memberCode = sanitizeId(`VC-${params.uid.slice(0, 8).toUpperCase()}`, 'VC-USER').slice(0, 32);
+
+      const corePayload: Record<string, unknown> = {
+        uid: params.uid,
+        fullName,
+        username: cleanUsername,
+        email: storedEmail,
+        phone: cleanPhone,
+        memberCode,
+        registeredAt: clampStr(params.registeredAt, 40),
+        points: 0,
+        info: sanitizePersonalInfo({ email: storedEmail, phone: cleanPhone }),
+        infoLocked: false,
+        hasWithdrawPin: false,
+        kycStatus: 'unverified',
+        cards: [],
+        vouchers: [],
+        signedContractIds: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const fullPayload: Record<string, unknown> = {
+        ...corePayload,
+        referralCode: cleanReferral,
+        avatarUrl: sanitizeAvatarUrl(params.photoURL),
+        tier: 'member',
+        availableBalance: 0,
+        lockedProjectBalance: 0,
+        totalProfitAccumulated: 0,
+        lastInterestDate: null,
+        dailyInterestEnabled: false,
+      };
+
+      try {
+        await setDoc(ref, fullPayload);
+        return true;
+      } catch (firstErr) {
+        if (!isPermissionDeniedError(firstErr)) {
+          throw firstErr;
+        }
+        // Fallback tương thích với bộ Firestore Rules chỉ chấp nhận 17 trường cốt lõi khi tạo mới
+        await setDoc(ref, corePayload);
+        return true;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
     }
+  })();
 
-    const rawEmail = clampStr(params.email ?? '', 160);
-    const isSyntheticMemberEmail = rawEmail.toLowerCase().endsWith('@member.vinclub.app');
-    const derivedUsername = isSyntheticMemberEmail
-      ? rawEmail.slice(0, -'@member.vinclub.app'.length)
-      : rawEmail;
-    const cleanUsername = clampStr(
-      params.username?.trim() || derivedUsername || params.uid,
-      120,
-      params.uid,
-    );
-    const storedEmail = isSyntheticMemberEmail ? '' : rawEmail;
-    const cleanPhone = clampStr((params.phone ?? '').replace(/\s+/g, ''), 24);
-    const cleanReferral = clampStr(params.referralCode?.trim() ?? '', 40);
-    const fullName = clampStr(
-      (params.displayName?.trim() || cleanUsername || 'HỘI VIÊN VINCLUB').toUpperCase(),
-      120,
-      'HỘI VIÊN VINCLUB',
-    );
-    const memberCode = sanitizeId(`VC-${params.uid.slice(0, 8).toUpperCase()}`, 'VC-USER').slice(0, 32);
-
-    const payload: Record<string, unknown> = {
-      uid: params.uid,
-      fullName,
-      username: cleanUsername,
-      email: storedEmail,
-      phone: cleanPhone,
-      referralCode: cleanReferral,
-      memberCode,
-      registeredAt: clampStr(params.registeredAt, 40),
-      avatarUrl: sanitizeAvatarUrl(params.photoURL),
-      points: 0,
-      tier: 'member',
-      availableBalance: 0,
-      lockedProjectBalance: 0,
-      totalProfitAccumulated: 0,
-      lastInterestDate: null,
-      dailyInterestEnabled: false,
-      info: sanitizePersonalInfo({ email: storedEmail, phone: cleanPhone }),
-      infoLocked: false,
-      hasWithdrawPin: false,
-      kycStatus: 'unverified',
-      cards: [],
-      vouchers: [],
-      signedContractIds: [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
-    await setDoc(ref, payload);
-    return true;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+  inFlightEnsureProfile.set(params.uid, task);
+  try {
+    return await task;
+  } finally {
+    if (inFlightEnsureProfile.get(params.uid) === task) {
+      inFlightEnsureProfile.delete(params.uid);
+    }
   }
 }
 

@@ -363,15 +363,52 @@ export function useAccount() {
   });
   const [wheelState, setWheelState] = useState<LuckyWheelDailyState>(() => createFreshWheelState());
 
-  const runFirestoreAsync = useCallback((task: () => Promise<void>) => {
-    void task().catch((error: unknown) => {
-      if (error instanceof Error) {
-        setFirestoreError(error);
-      } else {
-        setFirestoreError(new Error(String(error)));
-      }
-    });
+  const UNSYNCED_PROFILE_KEY = 'vinclub_unsynced_profile_uids_v1';
+
+  const readUnsyncedProfileUids = useCallback((): Set<string> => {
+    try {
+      const raw = window.localStorage.getItem(UNSYNCED_PROFILE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((x): x is string => typeof x === 'string'))
+        : new Set();
+    } catch {
+      return new Set();
+    }
   }, []);
+
+  const markProfileSyncState = useCallback(
+    (uid: string, unsynced: boolean) => {
+      const next = readUnsyncedProfileUids();
+      if (unsynced) next.add(uid);
+      else next.delete(uid);
+      try {
+        window.localStorage.setItem(UNSYNCED_PROFILE_KEY, JSON.stringify(Array.from(next)));
+      } catch {
+        // Bỏ qua nếu trình duyệt chặn lưu trữ
+      }
+    },
+    [readUnsyncedProfileUids],
+  );
+
+  const runFirestoreAsync = useCallback(
+    (task: () => Promise<void>, fallbackProfileUid?: string) => {
+      void task()
+        .then(() => {
+          if (fallbackProfileUid) {
+            markProfileSyncState(fallbackProfileUid, false);
+          }
+        })
+        .catch((error: unknown) => {
+          if (fallbackProfileUid) {
+            markProfileSyncState(fallbackProfileUid, true);
+          }
+          console.warn('Firestore background sync failed (kept local state):', error);
+        });
+    },
+    [markProfileSyncState],
+  );
 
   // Đồng bộ liên tab theo thời gian thực qua BroadcastChannel & storage event.
   useEffect(() => {
@@ -471,10 +508,8 @@ export function useAccount() {
             pendingRegistrationMetaRef.current = null;
           }
         } catch (error) {
-          if (!cancelled) {
-            setFirestoreError(error instanceof Error ? error : new Error(String(error)));
-          }
-          return;
+          // Giữ phiên hoạt động bằng hồ sơ cục bộ nếu Firestore tạm từ chối tạo hồ sơ mới
+          console.warn('Unable to ensure remote Firestore profile (continuing with local session):', error);
         }
       }
       if (cancelled) return;
@@ -571,11 +606,7 @@ export function useAccount() {
     const unsubs: Unsubscribe[] = [];
 
     const onSnapError = (op: OperationType, path: string) => (err: unknown) => {
-      try {
-        handleFirestoreError(err, op, path);
-      } catch (wrapped) {
-        setFirestoreError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+      console.warn(`Firestore listener error (${op} ${path}):`, err);
     };
 
     // 1. Hồ sơ thành viên hiện tại
@@ -586,12 +617,37 @@ export function useAccount() {
           if (!snap.exists()) return;
           const data = snap.data() as Record<string, unknown>;
           remoteUserIdsRef.current.add(uid);
+          const hasUnsyncedLocal = readUnsyncedProfileUids().has(uid);
           commitShared((prev) => {
             const existing = prev.users.find((u) => u.id === uid);
             const mapped = firestoreDocToAdminUser(uid, data, existing);
+            const merged: AdminUserRecord =
+              hasUnsyncedLocal && existing
+                ? {
+                    ...mapped,
+                    fullName: existing.fullName || mapped.fullName,
+                    phone: existing.phone || mapped.phone,
+                    referralCode: existing.referralCode || mapped.referralCode,
+                    avatarUrl: existing.avatarUrl ?? mapped.avatarUrl,
+                    info: existing.info,
+                    infoLocked: existing.infoLocked || mapped.infoLocked,
+                    cards: existing.cards.length > 0 ? existing.cards : mapped.cards,
+                    hasWithdrawPin: existing.hasWithdrawPin || mapped.hasWithdrawPin,
+                    withdrawPinHash: existing.withdrawPinHash ?? mapped.withdrawPinHash,
+                    signedContractIds: Array.from(
+                      new Set([...mapped.signedContractIds, ...existing.signedContractIds]),
+                    ),
+                    kyc:
+                      mapped.kyc.status === 'verified'
+                        ? mapped.kyc
+                        : existing.kyc.status === 'pending'
+                          ? existing.kyc
+                          : mapped.kyc,
+                  }
+                : mapped;
             const users = existing
-              ? prev.users.map((u) => (u.id === uid ? mapped : u))
-              : [mapped, ...prev.users];
+              ? prev.users.map((u) => (u.id === uid ? merged : u))
+              : [merged, ...prev.users];
             return { ...prev, users };
           });
         },
@@ -844,7 +900,7 @@ export function useAccount() {
       cancelledProjects = true;
       unsubs.forEach((u) => u());
     };
-  }, [authReady, firebaseUser, isFirebaseAdmin, commitShared]);
+  }, [authReady, firebaseUser, isFirebaseAdmin, commitShared, readUnsyncedProfileUids]);
 
   // Admin: đồng bộ giao dịch, đầu tư và CSKH của các hội viên Firestore khác (tối đa 30 hội viên đồng thời).
   useEffect(() => {
@@ -1680,7 +1736,7 @@ export function useAccount() {
       });
       if (box.current && canSyncActiveToFirestore(uid)) {
         const payload = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { signedContractIds: payload }));
+        runFirestoreAsync(() => syncUserProfileFields(uid, { signedContractIds: payload }), uid);
       }
     },
 
@@ -1763,14 +1819,16 @@ export function useAccount() {
         },
       }));
       if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(() =>
-          syncUserProfileFields(uid, {
-            kycStatus: 'pending',
-            kycFrontImage: images.frontImage,
-            kycBackImage: images.backImage,
-            kycSubmittedAt: submittedAt,
-            kycRejectReason: null,
-          }),
+        runFirestoreAsync(
+          () =>
+            syncUserProfileFields(uid, {
+              kycStatus: 'pending',
+              kycFrontImage: images.frontImage,
+              kycBackImage: images.backImage,
+              kycSubmittedAt: submittedAt,
+              kycRejectReason: null,
+            }),
+          uid,
         );
       }
     },
@@ -1793,14 +1851,16 @@ export function useAccount() {
         };
       });
       if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(() =>
-          syncUserProfileFields(uid, {
-            kycStatus: 'unverified',
-            kycFrontImage: null,
-            kycBackImage: null,
-            kycSubmittedAt: null,
-            kycRejectReason: null,
-          }),
+        runFirestoreAsync(
+          () =>
+            syncUserProfileFields(uid, {
+              kycStatus: 'unverified',
+              kycFrontImage: null,
+              kycBackImage: null,
+              kycSubmittedAt: null,
+              kycRejectReason: null,
+            }),
+          uid,
         );
       }
     },
@@ -1826,13 +1886,15 @@ export function useAccount() {
       });
       if (box.current && canSyncActiveToFirestore(uid)) {
         const p = box.current;
-        runFirestoreAsync(() =>
-          syncUserProfileFields(uid, {
-            fullName: p.fullName,
-            phone: p.phone,
-            info: p.info,
-            infoLocked: true,
-          }),
+        runFirestoreAsync(
+          () =>
+            syncUserProfileFields(uid, {
+              fullName: p.fullName,
+              phone: p.phone,
+              info: p.info,
+              infoLocked: true,
+            }),
+          uid,
         );
       }
     },
@@ -2376,7 +2438,7 @@ export function useAccount() {
       const uid = sharedRef.current.activeUserId;
       updateActiveUser((u) => ({ ...u, avatarUrl: url }));
       if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(() => syncUserProfileFields(uid, { avatarUrl: url }));
+        runFirestoreAsync(() => syncUserProfileFields(uid, { avatarUrl: url }), uid);
       }
     },
 
@@ -2390,7 +2452,7 @@ export function useAccount() {
       });
       if (box.current && canSyncActiveToFirestore(uid)) {
         const cards = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }));
+        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }), uid);
       }
     },
 
@@ -2444,18 +2506,20 @@ export function useAccount() {
           }));
           if (box.current && canSyncActiveToFirestore(uid)) {
             const cards = box.current;
-            runFirestoreAsync(() =>
-              syncUserProfileFields(uid, {
-                cards,
-                hasWithdrawPin: true,
-                withdrawPinHash: pinHash,
-              }),
+            runFirestoreAsync(
+              () =>
+                syncUserProfileFields(uid, {
+                  cards,
+                  hasWithdrawPin: true,
+                  withdrawPinHash: pinHash,
+                }),
+              uid,
             );
           }
         });
       } else if (box.current && canSyncActiveToFirestore(uid)) {
         const cards = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }));
+        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }), uid);
       }
     },
 
@@ -2472,7 +2536,7 @@ export function useAccount() {
       });
       if (box.current && canSyncActiveToFirestore(uid)) {
         const cards = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }));
+        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }), uid);
       }
     },
 

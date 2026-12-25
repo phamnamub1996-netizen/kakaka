@@ -92,14 +92,15 @@ export default function PersonalInfoPage({
   const [avatarError, setAvatarError] = useState('');
 
   // Tính mức độ hoàn thiện hồ sơ dựa trên dữ liệu thực tế hiện có.
+  const isFilled = (val?: string) => Boolean(val && val.trim() && val.trim() !== 'Chưa cập nhật');
   const completionChecks = [
     Boolean(member.avatarUrl),
     Boolean(member.name),
-    Boolean(info.birthday),
-    Boolean(info.gender),
+    isFilled(info.birthday),
+    isFilled(info.gender),
     Boolean(info.phone),
     Boolean(info.email),
-    Boolean(info.address && info.province),
+    Boolean(isFilled(info.address) && info.province),
     kyc.status === 'verified',
     Boolean(info.occupation?.trim()),
   ];
@@ -149,6 +150,7 @@ export default function PersonalInfoPage({
     const phone = read('phone');
     const cccd = read('cccd');
     const email = read('email');
+    const rawAddress = read('address');
 
     if (fullName.length < 2) {
       setError('Vui lòng nhập họ và tên hợp lệ');
@@ -158,7 +160,7 @@ export default function PersonalInfoPage({
       setError('Vui lòng nhập số điện thoại');
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setError('Email chưa đúng định dạng, ví dụ: ten@example.com');
       return;
     }
@@ -169,7 +171,7 @@ export default function PersonalInfoPage({
       cccd: cccd || info.cccd,
       gender: read('gender'),
       email,
-      address: read('address'),
+      address: rawAddress || 'Chưa cập nhật',
       province: read('province'),
       occupation: read('occupation'),
     });
@@ -320,7 +322,13 @@ export default function PersonalInfoPage({
 
           <label>
             Giới tính
-            <select name="gender" defaultValue={info.gender} className={field}>
+            <select
+              name="gender"
+              defaultValue={
+                ['Nam', 'Nữ', 'Khác', 'Không muốn nêu'].includes(info.gender) ? info.gender : 'Nam'
+              }
+              className={field}
+            >
               <option>Nam</option>
               <option>Nữ</option>
               <option>Khác</option>
@@ -329,12 +337,13 @@ export default function PersonalInfoPage({
           </label>
 
           <label>
-            Email
+            Email (không bắt buộc)
             <input
               name="email"
               type="email"
               autoComplete="email"
               defaultValue={info.email}
+              placeholder="Ví dụ: ten@example.com"
               aria-invalid={Boolean(error)}
               onChange={() => setError('')}
               className={field}
@@ -346,7 +355,7 @@ export default function PersonalInfoPage({
             <input
               name="address"
               autoComplete="street-address"
-              defaultValue={info.address}
+              defaultValue={info.address === 'Chưa cập nhật' ? '' : info.address}
               placeholder="Nhập địa chỉ hiện tại"
               className={field}
             />
@@ -405,8 +414,8 @@ export default function PersonalInfoPage({
             <dl className="divide-y divide-brand/10">
               <Row label="Họ và tên" value={member.name} />
               <Row label="Số CCCD" value={info.cccd || 'Chưa cập nhật'} verified={kyc.status === 'verified'} />
-              <Row label="Ngày sinh" value={info.birthday} />
-              <Row label="Giới tính" value={info.gender} />
+              <Row label="Ngày sinh" value={info.birthday || 'Chưa cập nhật'} />
+              <Row label="Giới tính" value={info.gender || 'Chưa cập nhật'} />
               <Row label="Nghề nghiệp" value={info.occupation || 'Chưa cập nhật'} />
             </dl>
           </section>
@@ -414,12 +423,13 @@ export default function PersonalInfoPage({
           <section className={group}>
             <h2 className="font-semibold text-ink">Thông tin liên hệ</h2>
             <dl className="divide-y divide-brand/10">
-              <Row label="Điện thoại" value={info.phone} verified />
-              <Row label="Email" value={info.email} />
+              <Row label="Điện thoại" value={info.phone || 'Chưa cập nhật'} verified={Boolean(info.phone)} />
+              <Row label="Email" value={info.email || 'Chưa cập nhật'} />
               <Row
                 label="Địa chỉ"
                 value={
-                  [info.address, info.province].filter(Boolean).join(', ') || 'Chưa cập nhật'
+                  [isFilled(info.address) ? info.address : '', info.province].filter(Boolean).join(', ') ||
+                  'Chưa cập nhật'
                 }
               />
             </dl>

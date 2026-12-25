@@ -222,6 +222,7 @@ export default function EcosystemMap({
   );
 
   useEffect(() => {
+    if (!import.meta.env.VITE_GOOGLE_MAPS_API_KEY) return undefined;
     if (!placesLib) return undefined;
     if (apiStatus === APILoadingStatus.AUTH_FAILURE || apiStatus === APILoadingStatus.FAILED) {
       return undefined;

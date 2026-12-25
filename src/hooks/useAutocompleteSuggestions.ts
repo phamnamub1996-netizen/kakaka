@@ -105,6 +105,7 @@ export function useAutocompleteSuggestions(
   const optionsKey = serializeAutocompleteOptions(requestOptions);
 
   useEffect(() => {
+    if (!import.meta.env.VITE_GOOGLE_MAPS_API_KEY) return undefined;
     if (!placesLib) return undefined;
 
     if (trimmed.length < 2) {

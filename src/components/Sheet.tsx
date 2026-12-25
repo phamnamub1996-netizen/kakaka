@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface SheetProps {
@@ -36,8 +37,8 @@ export default function Sheet({ title, onClose, children }: SheetProps) {
     }
   };
 
-  return (
-    <div className="absolute inset-0 z-60 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onClick={onClose}>
+  const content = (
+    <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/45 font-sans text-ink sm:items-center sm:p-4" onClick={onClose}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -58,4 +59,6 @@ export default function Sheet({ title, onClose, children }: SheetProps) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }
