@@ -27,6 +27,8 @@ import {
 } from '../firebase';
 import * as seed from '../data/account';
 import {
+  DEFAULT_ADMIN_CSKH_QUICK_REPLIES,
+  DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES,
   buildDefaultProjectStatuses,
   createInitialSharedState,
   type VinClubSharedState,
@@ -294,6 +296,15 @@ function normalizeState(raw: unknown): VinClubSharedState {
     projectStatuses[p.id] = p.isOpen !== false;
   });
 
+  const sanitizeReplies = (list: unknown, defaults: string[]) => {
+    if (!Array.isArray(list)) return [...defaults];
+    const cleaned = list
+      .filter((x): x is string => typeof x === 'string')
+      .map((x) => x.trim().slice(0, 240))
+      .filter((x) => x.length > 0);
+    return cleaned.length > 0 ? cleaned : [...defaults];
+  };
+
   return {
     currency: 'VND',
     fundPackagesSeeded: true,
@@ -307,6 +318,14 @@ function normalizeState(raw: unknown): VinClubSharedState {
       obj.cskhUnreadByAdmin && typeof obj.cskhUnreadByAdmin === 'object'
         ? obj.cskhUnreadByAdmin
         : fallback.cskhUnreadByAdmin,
+    customerCskhQuickReplies: sanitizeReplies(
+      obj.customerCskhQuickReplies,
+      DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES,
+    ),
+    adminCskhQuickReplies: sanitizeReplies(
+      obj.adminCskhQuickReplies,
+      DEFAULT_ADMIN_CSKH_QUICK_REPLIES,
+    ),
     directMessages: Array.isArray(obj.directMessages) ? obj.directMessages : fallback.directMessages,
   };
 }
@@ -967,10 +986,33 @@ export function useAccount() {
               firestoreDocToCskhMessage(d.id, d.data() as Record<string, unknown>),
             );
             commitShared((prev) => {
+              const prevForUid = prev.cskhMessages.filter((m) => m.userId === targetUid);
+              const prevIds = new Set(prevForUid.map((m) => m.id));
+              const localImgById = new Map(
+                prevForUid
+                  .filter((m) => m.images && m.images.length > 0)
+                  .map((m) => [m.id, m.images]),
+              );
+              const merged = msgs.map((m) => ({
+                ...m,
+                images: localImgById.get(m.id),
+              }));
+              const newlyArrivedUserMsgs =
+                prevForUid.length > 0
+                  ? merged.filter((m) => m.from === 'user' && !prevIds.has(m.id)).length
+                  : 0;
               const others = prev.cskhMessages.filter((m) => m.userId !== targetUid);
               return {
                 ...prev,
-                cskhMessages: [...others, ...msgs].sort((a, b) => a.timestamp - b.timestamp),
+                cskhMessages: [...others, ...merged].sort((a, b) => a.timestamp - b.timestamp),
+                cskhUnreadByAdmin:
+                  newlyArrivedUserMsgs > 0
+                    ? {
+                        ...prev.cskhUnreadByAdmin,
+                        [targetUid]:
+                          (prev.cskhUnreadByAdmin[targetUid] ?? 0) + newlyArrivedUserMsgs,
+                      }
+                    : prev.cskhUnreadByAdmin,
               };
             });
           },
@@ -997,6 +1039,11 @@ export function useAccount() {
     () => shared.users.find((u) => u.id === shared.activeUserId) ?? shared.users[0],
     [shared.users, shared.activeUserId],
   );
+
+  // Đảm bảo mỗi người dùng (đặc biệt tài khoản đăng ký mới) luôn có trạng thái vòng quay riêng bắt đầu từ 0.
+  useEffect(() => {
+    setWheelState(createFreshWheelState());
+  }, [shared.activeUserId]);
 
   const canSyncActiveToFirestore = useCallback(
     (targetUid = sharedRef.current.activeUserId) =>
@@ -1655,6 +1702,7 @@ export function useAccount() {
     logoutAccount: async () => {
       setIsAuthenticated(false);
       setIsLocalAdminSession(false);
+      setWheelState(createFreshWheelState());
       if (auth.currentUser) {
         try {
           await firebaseSignOut();
@@ -1691,6 +1739,7 @@ export function useAccount() {
     projects: shared.projects,
     projectStatuses: shared.projectStatuses,
     cskhMessages: userCskhMessages,
+    cskhQuickReplies: shared.customerCskhQuickReplies,
     directMessages: userDirectMessages,
     unreadNotificationCount,
     unreadInboxCount,
@@ -2145,16 +2194,6 @@ export function useAccount() {
         signedContractIds: [],
       };
 
-      const welcomeChat: CskhChatMessage = {
-        id: `cskh-welcome-${now.getTime()}`,
-        userId: newId,
-        from: 'admin',
-        senderName: 'CSKH VinClub',
-        text: `Xin chào ${cleanName}! Chào mừng bạn gia nhập VinClub. Quản trị viên CSKH luôn sẵn sàng hỗ trợ bạn tại đây.`,
-        timestamp: now.getTime(),
-        timeLabel: nowTimeStr(now),
-      };
-
       commitShared((prev) => {
         const exists = prev.users.some((u) => u.id === newId);
         return {
@@ -2163,9 +2202,14 @@ export function useAccount() {
           users: exists
             ? prev.users.map((u) => (u.id === newId ? { ...u, ...newUser } : u))
             : [newUser, ...prev.users],
-          cskhMessages: [...prev.cskhMessages, welcomeChat],
+          cskhMessages: prev.cskhMessages.filter((m) => m.userId !== newId),
+          cskhUnreadByAdmin: {
+            ...prev.cskhUnreadByAdmin,
+            [newId]: 0,
+          },
         };
       });
+      setWheelState(createFreshWheelState());
       setIsAuthenticated(true);
       return { ok: true, user: newUser, firebaseSynced };
     },
@@ -3956,6 +4000,40 @@ export function useAccount() {
             [userId]: 0,
           },
         })),
+
+      customerCskhQuickReplies: shared.customerCskhQuickReplies,
+      adminCskhQuickReplies: shared.adminCskhQuickReplies,
+
+      updateCustomerCskhQuickReplies: (items: string[]) => {
+        const cleaned = items
+          .map((item) => item.trim().slice(0, 120))
+          .filter((item) => item.length > 0);
+        commitShared((prev) => ({
+          ...prev,
+          customerCskhQuickReplies:
+            cleaned.length > 0 ? cleaned : [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES],
+        }));
+      },
+
+      updateAdminCskhQuickReplies: (items: string[]) => {
+        const cleaned = items
+          .map((item) => item.trim().slice(0, 240))
+          .filter((item) => item.length > 0);
+        commitShared((prev) => ({
+          ...prev,
+          adminCskhQuickReplies:
+            cleaned.length > 0 ? cleaned : [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES],
+        }));
+      },
+
+      resetCskhQuickReplies: (target: 'customer' | 'admin') => {
+        commitShared((prev) => ({
+          ...prev,
+          ...(target === 'customer'
+            ? { customerCskhQuickReplies: [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES] }
+            : { adminCskhQuickReplies: [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES] }),
+        }));
+      },
 
       sendOneWayMessage: async (payload: {
         kind: DirectMessageKind;

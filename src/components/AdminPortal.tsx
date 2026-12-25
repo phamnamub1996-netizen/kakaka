@@ -96,12 +96,6 @@ const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof Users }[] = [
   { id: 'broadcast', label: 'Thông báo & Hòm thư', icon: Mail },
 ];
 
-const CSKH_QUICK_REPLIES = [
-  'Yêu cầu nạp tiền VNĐ của bạn đã được tiếp nhận và đang kiểm tra.',
-  'Admin đã phê duyệt giao dịch VNĐ của bạn, vui lòng kiểm tra lại số dư.',
-  'Nhờ bạn gửi thêm ảnh biên lai chuyển khoản để bộ phận đối soát xử lý ngay.',
-];
-
 const BROADCAST_TEMPLATES = [
   {
     label: 'Thông báo bảo trì',
@@ -216,6 +210,11 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
   const [cskhPreviewImg, setCskhPreviewImg] = useState<CskhChatImage | null>(null);
   const cskhListRef = useRef<HTMLDivElement>(null);
   const cskhFileRef = useRef<HTMLInputElement>(null);
+  const [quickReplyEditorOpen, setQuickReplyEditorOpen] = useState(false);
+  const [quickReplyTab, setQuickReplyTab] = useState<'customer' | 'admin'>('customer');
+  const [newQuickReplyText, setNewQuickReplyText] = useState('');
+  const [editingQuickReplyIdx, setEditingQuickReplyIdx] = useState<number | null>(null);
+  const [editingQuickReplyValue, setEditingQuickReplyValue] = useState('');
 
   // 5. Broadcast 1-way notifications & inbox state
   const [msgKind, setMsgKind] = useState<DirectMessageKind>('notification');
@@ -2760,9 +2759,27 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                   <div className="flex min-h-0 flex-col bg-[#f8fafc]">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
                       <div className="min-w-0">
-                        <p className="truncate text-[14px] font-bold text-slate-900">
-                          {selectedCskhUser.fullName}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-[14px] font-bold text-slate-900">
+                            {selectedCskhUser.fullName}
+                          </p>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                              account.isFirebaseAdmin
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            <span
+                              className={`size-1.5 rounded-full ${
+                                account.isFirebaseAdmin ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                            />
+                            {account.isFirebaseAdmin
+                              ? 'Trực tuyến · Đồng bộ Firestore'
+                              : 'Nội bộ · Đăng nhập Google Admin để chat liên thiết bị'}
+                          </span>
+                        </div>
                         <p className="truncate text-[11.5px] text-slate-500 tabular-nums">
                           {selectedCskhUser.phone} · @{selectedCskhUser.username} · Số dư:{' '}
                           <strong className="text-[#077d8e]">
@@ -2771,6 +2788,18 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingQuickReplyIdx(null);
+                            setNewQuickReplyText('');
+                            setQuickReplyEditorOpen(true);
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#077d8e]/30 bg-[#eaf8fa] px-2.5 text-[12px] font-semibold text-[#077d8e] hover:bg-[#d7f3f6]"
+                        >
+                          <Pencil size={12} />
+                          <span>Tin nhắn nhanh</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleOpenAdjust(selectedCskhUser, 'add')}
@@ -2847,18 +2876,33 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                       )}
                     </div>
 
-                    {/* Gợi ý phản hồi nhanh */}
-                    <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-t border-slate-200 bg-white px-3 pt-2.5 pb-1">
-                      {CSKH_QUICK_REPLIES.map((txt) => (
-                        <button
-                          key={txt}
-                          type="button"
-                          onClick={() => handleSendAdminChat(undefined, txt)}
-                          className="h-8 shrink-0 rounded-lg bg-slate-100 px-2.5 text-[11.5px] font-medium whitespace-nowrap text-slate-700 hover:bg-slate-200"
-                        >
-                          {txt}
-                        </button>
-                      ))}
+                    {/* Gợi ý phản hồi nhanh (có thể chỉnh sửa bởi Quản trị viên) */}
+                    <div className="flex items-center gap-1.5 border-t border-slate-200 bg-white px-3 pt-2.5 pb-1">
+                      <div className="no-scrollbar flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
+                        {admin.adminCskhQuickReplies.map((txt, idx) => (
+                          <button
+                            key={`${idx}-${txt}`}
+                            type="button"
+                            onClick={() => handleSendAdminChat(undefined, txt)}
+                            className="h-8 shrink-0 rounded-lg bg-slate-100 px-2.5 text-[11.5px] font-medium whitespace-nowrap text-slate-700 hover:bg-slate-200"
+                          >
+                            {txt}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingQuickReplyIdx(null);
+                          setNewQuickReplyText('');
+                          setQuickReplyEditorOpen(true);
+                        }}
+                        title="Chỉnh sửa tin nhắn gợi ý / tin nhắn nhanh"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-semibold text-[#077d8e] hover:bg-slate-50"
+                      >
+                        <Pencil size={12} />
+                        <span>Sửa</span>
+                      </button>
                     </div>
 
                     {cskhAttachments.length > 0 && (
@@ -2922,6 +2966,236 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                     </form>
                   </div>
                 )}
+
+                {/* Modal Quản lý tin nhắn gợi ý / tin nhắn nhanh */}
+                {quickReplyEditorOpen && (() => {
+                  const activeList =
+                    quickReplyTab === 'customer'
+                      ? admin.customerCskhQuickReplies
+                      : admin.adminCskhQuickReplies;
+                  const saveList = (next: string[]) => {
+                    if (quickReplyTab === 'customer') {
+                      admin.updateCustomerCskhQuickReplies(next);
+                    } else {
+                      admin.updateAdminCskhQuickReplies(next);
+                    }
+                  };
+                  const handleAddReply = (event: FormEvent) => {
+                    event.preventDefault();
+                    const trimmed = newQuickReplyText.trim();
+                    if (!trimmed) return;
+                    if (activeList.length >= 12) {
+                      onNotify('Tối đa 12 tin nhắn gợi ý cho mỗi danh sách');
+                      return;
+                    }
+                    saveList([...activeList, trimmed]);
+                    setNewQuickReplyText('');
+                    onNotify('Đã thêm tin nhắn nhanh mới');
+                  };
+                  const handleSaveEdit = (idx: number) => {
+                    const trimmed = editingQuickReplyValue.trim();
+                    if (!trimmed) return;
+                    const next = activeList.map((item, i) => (i === idx ? trimmed : item));
+                    saveList(next);
+                    setEditingQuickReplyIdx(null);
+                    setEditingQuickReplyValue('');
+                    onNotify('Đã cập nhật tin nhắn nhanh');
+                  };
+                  const handleDeleteReply = (idx: number) => {
+                    if (activeList.length <= 1) {
+                      onNotify('Cần giữ lại ít nhất 1 tin nhắn gợi ý');
+                      return;
+                    }
+                    saveList(activeList.filter((_, i) => i !== idx));
+                    if (editingQuickReplyIdx === idx) {
+                      setEditingQuickReplyIdx(null);
+                      setEditingQuickReplyValue('');
+                    }
+                    onNotify('Đã xóa tin nhắn nhanh');
+                  };
+
+                  return (
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Quản lý tin nhắn gợi ý và tin nhắn nhanh"
+                      onClick={() => setQuickReplyEditorOpen(false)}
+                      className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[2px]"
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+                      >
+                        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+                          <div>
+                            <h3 className="text-[15.5px] font-bold text-slate-900">
+                              Chỉnh sửa tin nhắn gợi ý (Tin nhắn nhanh)
+                            </h3>
+                            <p className="text-[12px] text-slate-500">
+                              Tùy chỉnh các nút gợi ý ở khung CSKH của khách hàng và khung trả lời của Admin.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Đóng"
+                            onClick={() => setQuickReplyEditorOpen(false)}
+                            className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"
+                          >
+                            <X size={18} />
+                          </button>
+                        </div>
+
+                        <div className="flex gap-1.5 border-b border-slate-200 bg-slate-50 px-5 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickReplyTab('customer');
+                              setEditingQuickReplyIdx(null);
+                              setNewQuickReplyText('');
+                            }}
+                            className={`h-9 flex-1 rounded-lg px-3 text-[12.5px] font-semibold transition ${
+                              quickReplyTab === 'customer'
+                                ? 'bg-[#077d8e] text-white shadow-xs'
+                                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            Gợi ý phía Khách hàng ({admin.customerCskhQuickReplies.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickReplyTab('admin');
+                              setEditingQuickReplyIdx(null);
+                              setNewQuickReplyText('');
+                            }}
+                            className={`h-9 flex-1 rounded-lg px-3 text-[12.5px] font-semibold transition ${
+                              quickReplyTab === 'admin'
+                                ? 'bg-[#077d8e] text-white shadow-xs'
+                                : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            Trả lời nhanh của Admin ({admin.adminCskhQuickReplies.length})
+                          </button>
+                        </div>
+
+                        <div className="no-scrollbar flex-1 space-y-2.5 overflow-y-auto p-5">
+                          {activeList.map((item, idx) => (
+                            <div
+                              key={`${quickReplyTab}-${idx}`}
+                              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
+                            >
+                              {editingQuickReplyIdx === idx ? (
+                                <>
+                                  <input
+                                    type="text"
+                                    value={editingQuickReplyValue}
+                                    onChange={(e) => setEditingQuickReplyValue(e.target.value)}
+                                    maxLength={quickReplyTab === 'customer' ? 120 : 240}
+                                    autoFocus
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleSaveEdit(idx);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingQuickReplyIdx(null);
+                                      }
+                                    }}
+                                    className="h-9 min-w-0 flex-1 rounded-lg border border-[#077d8e] bg-white px-2.5 text-[13px] text-slate-900 outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    aria-label="Lưu tin nhắn"
+                                    onClick={() => handleSaveEdit(idx)}
+                                    className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                                  >
+                                    <Check size={15} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Hủy sửa"
+                                    onClick={() => setEditingQuickReplyIdx(null)}
+                                    className="grid size-9 shrink-0 place-items-center rounded-lg bg-slate-200 text-slate-700 hover:bg-slate-300"
+                                  >
+                                    <X size={15} />
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="min-w-0 flex-1 text-[13px] leading-snug text-slate-800">
+                                    {item}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label="Sửa tin nhắn này"
+                                    onClick={() => {
+                                      setEditingQuickReplyIdx(idx);
+                                      setEditingQuickReplyValue(item);
+                                    }}
+                                    className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-slate-600 ring-1 ring-slate-200 hover:text-[#077d8e]"
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Xóa tin nhắn này"
+                                    onClick={() => handleDeleteReply(idx)}
+                                    className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-red-600 ring-1 ring-slate-200 hover:bg-red-50"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          ))}
+
+                          <form onSubmit={handleAddReply} className="flex items-center gap-2 pt-2">
+                            <input
+                              type="text"
+                              value={newQuickReplyText}
+                              onChange={(e) => setNewQuickReplyText(e.target.value)}
+                              maxLength={quickReplyTab === 'customer' ? 120 : 240}
+                              placeholder={
+                                quickReplyTab === 'customer'
+                                  ? 'Thêm gợi ý mới cho khách hàng (vd: Hướng dẫn đầu tư)...'
+                                  : 'Thêm câu trả lời nhanh mới cho Admin...'
+                              }
+                              className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-[13px] outline-none focus:border-[#077d8e]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!newQuickReplyText.trim()}
+                              className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[#077d8e] px-3.5 text-[13px] font-semibold text-white hover:bg-[#083a56] disabled:opacity-40"
+                            >
+                              <Plus size={15} />
+                              <span>Thêm</span>
+                            </button>
+                          </form>
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              admin.resetCskhQuickReplies(quickReplyTab);
+                              setEditingQuickReplyIdx(null);
+                              onNotify('Đã khôi phục tin nhắn nhanh mặc định');
+                            }}
+                            className="text-[12.5px] font-semibold text-slate-600 hover:text-slate-900"
+                          >
+                            Khôi phục mặc định
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickReplyEditorOpen(false)}
+                            className="h-9 rounded-lg bg-slate-900 px-4 text-[13px] font-semibold text-white hover:bg-slate-800"
+                          >
+                            Xong
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </section>
             )}
 
@@ -3416,10 +3690,10 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                           ],
                           [
                             'Mật khẩu đăng nhập',
-                            detailUser.passwordHash ? 'Đã thiết lập (6 số)' : 'Tài khoản Google / Chưa đặt',
+                            detailUser.passwordHash ? 'Đã thiết lập' : 'Tài khoản Google / Chưa đặt',
                           ],
                           [
-                            'Mật khẩu rút tiền (6 số)',
+                            'Mật khẩu rút tiền',
                             detailUser.hasWithdrawPin ? 'Đã thiết lập' : 'Chưa thiết lập',
                           ],
                           ['Định danh KYC', getKycLabel(detailUser.kyc.status).text],

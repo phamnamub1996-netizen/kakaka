@@ -57,73 +57,6 @@ interface ContractItem {
   investment?: InvestmentRecord;
 }
 
-const BASE_CONTRACTS: ContractItem[] = [
-  {
-    id: 'hd-quy-vingroup',
-    code: 'VC-QVG-2026-014',
-    reconciliationCode: 'DS-QVG014',
-    brand: 'Quỹ VinGroup',
-    title: 'Hợp đồng tham gia Quỹ Đầu tư Hệ sinh thái VinGroup',
-    issuer: BRAND_LEGAL_ENTITIES['Quỹ VinGroup'],
-    date: '2026-12-18',
-    summary:
-      'Văn bản xác nhận tham gia Quỹ đầu tư phát triển hệ sinh thái VinGroup và quy trình đối soát định kỳ quyền lợi hội viên.',
-    clauses: [
-      'Nguồn vốn đóng góp được phân bổ minh bạch vào các dự án trọng điểm thuộc hệ sinh thái VinGroup (Vinhomes, VinFast, Vinpearl).',
-      'Mọi giao dịch góp vốn, chi trả lợi tức và tất toán được đối soát tự động qua mã đối soát riêng trên hệ thống VinClub.',
-      'Hội viên có quyền kiểm tra lịch sử giao dịch, tải hoặc xem lại bản hợp đồng có chữ ký điện tử bất cứ lúc nào.',
-    ],
-  },
-  {
-    id: 'hd-vinhomes-sample',
-    code: 'VC-VH-2026-001',
-    reconciliationCode: 'DS-VH0001',
-    brand: 'Vinhomes',
-    title: 'Thỏa thuận khung ưu đãi & đầu tư bất động sản Vinhomes',
-    issuer: BRAND_LEGAL_ENTITIES.Vinhomes,
-    date: '2026-12-15',
-    summary:
-      'Quy định quyền lợi tham gia các dự án đại đô thị Vinhomes và cơ chế đối soát lợi nhuận theo kỳ hạn.',
-    clauses: [
-      'Hội viên VinClub được ưu tiên tiếp cận các gói đầu tư đại đô thị Vinhomes với hạn mức linh hoạt.',
-      'Lợi nhuận toàn kỳ và ưu đãi thành viên được tổng hợp đối soát khi đến ngày đáo hạn hợp đồng.',
-      'Chữ ký điện tử của hội viên là căn cứ xác thực hợp lệ trên toàn hệ sinh thái.',
-    ],
-  },
-  {
-    id: 'hd-vinfast-sample',
-    code: 'VC-VF-2026-002',
-    reconciliationCode: 'DS-VF0002',
-    brand: 'VinFast',
-    title: 'Biên bản hợp tác hạ tầng xanh & ưu đãi VinFast',
-    issuer: BRAND_LEGAL_ENTITIES.VinFast,
-    date: '2026-12-16',
-    summary:
-      'Xác nhận quyền lợi đầu tư hạ tầng trạm sạc V-Green và chính sách ưu đãi xe điện VinFast dành cho hội viên.',
-    clauses: [
-      'Hội viên tham gia gói đầu tư hạ tầng xanh VinFast được ghi nhận tỷ suất lợi nhuận cố định theo hợp đồng đã ký.',
-      'Quy trình thanh toán và đối soát doanh thu được cập nhật trực tiếp tại mục Hợp đồng dự án.',
-      'Mọi khiếu nại hoặc yêu cầu hỗ trợ được tiếp nhận 24/7 qua bộ phận CSKH VinClub.',
-    ],
-  },
-  {
-    id: 'hd-vinpearl-sample',
-    code: 'VC-VP-2026-003',
-    reconciliationCode: 'DS-VP0003',
-    brand: 'Vinpearl',
-    title: 'Thỏa thuận đầu tư nghỉ dưỡng & đặc quyền Vinpearl',
-    issuer: BRAND_LEGAL_ENTITIES.Vinpearl,
-    date: '2026-12-20',
-    summary:
-      'Ghi nhận quyền lợi hợp tác đầu tư tổ hợp nghỉ dưỡng 5 sao và ưu đãi phòng nghỉ, ẩm thực Vinpearl.',
-    clauses: [
-      'Nhà đầu tư hưởng tỷ suất sinh lời theo công suất khai thác và các ưu đãi đặc quyền tại hệ thống Vinpearl toàn quốc.',
-      'Tất cả hợp đồng đã ký được lưu trữ tập trung để đối soát gốc và lãi minh bạch.',
-      'Quyền lợi áp dụng song song theo hạng thẻ hội viên hiển thị trên tài khoản VinClub.',
-    ],
-  },
-];
-
 interface ContractsPageProps {
   member: Member;
   info?: PersonalInfo;
@@ -173,7 +106,7 @@ export default function ContractsPage({
       signatureImage: inv.signatureImage,
       investment: inv,
     }));
-    return [...investmentContracts, ...BASE_CONTRACTS];
+    return investmentContracts;
   }, [investments, member.memberCode, member.name]);
 
   const filteredContracts = useMemo(
@@ -280,6 +213,21 @@ export default function ContractsPage({
         )}
 
         {/* Danh sách hợp đồng đã lưu & trạng thái đối soát */}
+        {filteredContracts.length === 0 ? (
+          <section className="flex flex-col items-center rounded-2xl bg-white px-5 py-8 text-center shadow-sm">
+            <span className="grid size-12 place-items-center rounded-full bg-mint text-brand">
+              <FileBadge size={22} strokeWidth={1.85} aria-hidden="true" />
+            </span>
+            <p className="mt-3 text-[14.5px] font-semibold text-ink">
+              {brandFilter === 'Tất cả'
+                ? 'Chưa có hợp đồng dự án nào'
+                : `Chưa có hợp đồng thuộc ${brandFilter}`}
+            </p>
+            <p className="mt-1 max-w-[270px] text-[12.5px] text-muted">
+              Các hợp đồng đầu tư bạn ký kết sẽ được lưu trữ và theo dõi đối soát tự động tại đây.
+            </p>
+          </section>
+        ) : (
         <ul className="flex flex-col gap-2.5">
           {filteredContracts.map((contract) => {
             const isSigned = signedSet.has(contract.id) || Boolean(contract.signatureImage);
@@ -380,6 +328,7 @@ export default function ContractsPage({
             );
           })}
         </ul>
+        )}
       </div>
 
       {/* Modal Xem lại hợp đồng & Theo dõi đối soát */}

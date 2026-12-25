@@ -566,10 +566,10 @@ export default function AuthPortal({
 
         {/* Khối nội dung căn giữa tự nhiên trên cả di động và máy tính */}
         <main className="relative z-10 mx-auto flex w-full max-w-[440px] flex-col px-6 pb-10">
-          {/* Logo VinClub nền trong suốt nổi bật giữa dải cực quang sáng */}
+          {/* Logo VinClub nền trong suốt + tiêu đề chào mừng đầu trang */}
           <div
-            className={`relative flex flex-col items-center justify-center transition-all duration-300 ${
-              mode === 'login' ? 'pt-6 pb-10 sm:pt-8 sm:pb-12' : 'pt-1 pb-6 sm:pt-2 sm:pb-7'
+            className={`relative flex flex-col items-center justify-center text-center transition-all duration-300 ${
+              mode === 'login' ? 'pt-3 pb-6 sm:pt-5 sm:pb-7' : 'pt-0 pb-4 sm:pt-1 sm:pb-5'
             }`}
           >
             <div className="relative flex items-center justify-center">
@@ -585,7 +585,7 @@ export default function AuthPortal({
                   draggable={false}
                   onError={() => setLogoFailed(true)}
                   className={`relative aspect-[544/367] object-contain drop-shadow-[0_6px_18px_rgba(27,11,102,0.14)] select-none transition-all duration-300 ${
-                    mode === 'login' ? 'w-[228px] sm:w-[252px]' : 'w-[178px] sm:w-[196px]'
+                    mode === 'login' ? 'w-[208px] sm:w-[232px]' : 'w-[162px] sm:w-[180px]'
                   }`}
                 />
               ) : (
@@ -593,6 +593,20 @@ export default function AuthPortal({
                   VINCLUB
                 </span>
               )}
+            </div>
+
+            <div className="relative mt-2.5 flex max-w-[360px] flex-col items-center">
+              <span className="inline-flex items-center rounded-full border border-[#C9BDF2]/80 bg-white/80 px-3 py-1 text-[10.5px] font-bold tracking-[0.12em] text-[#5A22A8] uppercase shadow-2xs backdrop-blur-xs">
+                {mode === 'login' ? 'Hệ sinh thái đặc quyền VinGroup' : 'Gia nhập hội viên VinClub'}
+              </span>
+              <h1 className="font-aurora-display mt-2.5 text-[23px] leading-tight font-extrabold tracking-tight text-[#1B0B66] sm:text-[26px]">
+                {mode === 'login' ? 'Chào mừng trở lại' : 'Khởi tạo tài khoản mới'}
+              </h1>
+              <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#4E427A]">
+                {mode === 'login'
+                  ? 'Đăng nhập để quản lý thẻ hội viên, số dư VNĐ và các đặc quyền dành riêng cho bạn.'
+                  : 'Mở khóa đặc quyền Vinhomes, VinFast, Vinpearl cùng hệ sinh thái đầu tư minh bạch.'}
+              </p>
             </div>
           </div>
 
@@ -640,11 +654,11 @@ export default function AuthPortal({
                   />
                 </div>
 
-                {/* Mật khẩu 6 số (tự động hỗ trợ mật khẩu quản trị viên khi nhập tài khoản Admin) */}
+                {/* Mật khẩu (tự động hỗ trợ mật khẩu quản trị viên khi nhập tài khoản Admin) */}
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-[14px] leading-5">
                     <label htmlFor="auth-login-pw" className="font-semibold text-[#1B0B66]">
-                      {isAdminLoginInput ? 'Mật khẩu' : 'Mật khẩu (6 số)'}
+                      Mật khẩu
                     </label>
                     <span role="alert" className="font-semibold text-[#B8124F]">
                       {loginPasswordErr}
@@ -795,11 +809,11 @@ export default function AuthPortal({
                   />
                 </div>
 
-                {/* Mật khẩu 6 số */}
+                {/* Mật khẩu */}
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-[14px] leading-5">
                     <label htmlFor="auth-reg-pw" className="font-semibold text-[#1B0B66]">
-                      Mật khẩu (6 số)
+                      Mật khẩu
                     </label>
                     <span role="alert" className="font-semibold text-[#B8124F]">
                       {registerTried && !registerChecks.pw ? 'Cần đủ 6 chữ số' : ''}

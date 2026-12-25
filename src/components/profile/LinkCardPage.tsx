@@ -375,7 +375,7 @@ export default function LinkCardPage({
             </span>
             <div>
               <h2 id="withdraw-pin-title" className="text-[15px] font-semibold text-ink">
-                3. Đăng ký mật khẩu rút tiền (6 số)
+                3. Đăng ký mật khẩu rút tiền
               </h2>
               <p className="mt-0.5 text-[12.5px] leading-snug text-muted">
                 {hasWithdrawPin

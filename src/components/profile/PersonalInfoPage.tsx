@@ -475,7 +475,7 @@ export default function PersonalInfoPage({
             >
               <span className="flex items-center gap-2 text-muted">
                 <Lock size={16} strokeWidth={1.85} className="text-brand" aria-hidden="true" />
-                <span>Mật khẩu rút tiền (6 số)</span>
+                <span>Mật khẩu rút tiền</span>
               </span>
               <span className="flex items-center gap-1 font-medium text-ink">
                 <span className={hasWithdrawPin ? 'text-brand' : 'text-muted'}>

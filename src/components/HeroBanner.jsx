@@ -36,15 +36,14 @@ export default function HeroBanner({ slides, interval = 5000, unread = '9+', unr
 
       <div className="absolute inset-x-0 top-6 px-4 sm:px-6">
         <div className="mx-auto flex max-w-4xl items-center justify-between text-white">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center">
             <img
               src="/assets/aistudio/IMG_1947_2786c707.png"
               alt="Logo VinClub"
               referrerPolicy="no-referrer"
               draggable={false}
-              className="h-9 w-11 rounded-xl border border-[#d8b394]/55 bg-white/95 object-contain p-0.5 shadow-md shadow-black/30"
+              className="h-14 w-auto object-contain brightness-105 contrast-105 drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] drop-shadow-[0_0_16px_rgba(255,255,255,0.28)] select-none sm:h-16"
             />
-            <span className="text-[21px] font-bold tracking-tight sm:text-[24px]">VinClub</span>
           </div>
         <div className="-mr-2 flex">
           <button

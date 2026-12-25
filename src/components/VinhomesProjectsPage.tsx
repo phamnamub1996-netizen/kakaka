@@ -5,6 +5,7 @@ interface VinhomesProjectsPageProps {
   account: Account;
   onBack: () => void;
   onOpenContracts: () => void;
+  onOpenChat?: (initialText?: string) => void;
   onNotify: (text: string) => void;
 }
 
@@ -12,6 +13,7 @@ export default function VinhomesProjectsPage({
   account,
   onBack,
   onOpenContracts,
+  onOpenChat,
   onNotify,
 }: VinhomesProjectsPageProps) {
   return (
@@ -20,6 +22,7 @@ export default function VinhomesProjectsPage({
       account={account}
       onBack={onBack}
       onOpenContracts={onOpenContracts}
+      onOpenChat={onOpenChat}
       onNotify={onNotify}
     />
   );

@@ -31,6 +31,7 @@ interface CskhPageProps {
   initialMessage?: { id: number; text: string } | null;
   onConsumeInitialMessage?: () => void;
   liveMessages?: CskhChatMessage[];
+  quickQuestions?: string[];
   onSendLiveMessage?: (payload: { text: string; images: CskhChatImage[] }) => void;
   onSend?: (payload: CskhSendPayload) => Promise<string>;
 }
@@ -38,7 +39,7 @@ interface CskhPageProps {
 const MAX_IMAGES = 5;
 const GREETING =
   'Xin chào! Bộ phận CSKH VinClub đang trực tuyến. Bạn có thể nhắn tin hoặc gửi hình ảnh để được tư vấn viên hỗ trợ trực tiếp.';
-const QUICK_QUESTIONS = ['Nạp tiền VNĐ', 'Rút tiền VNĐ', 'Gặp tư vấn viên'];
+const DEFAULT_QUICK_QUESTIONS = ['Nạp tiền VNĐ', 'Rút tiền VNĐ', 'Gặp tư vấn viên'];
 
 const formatNow = () =>
   new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
@@ -58,9 +59,14 @@ export default function CskhPage({
   initialMessage,
   onConsumeInitialMessage,
   liveMessages,
+  quickQuestions,
   onSendLiveMessage,
   onSend,
 }: CskhPageProps) {
+  const activeQuickQuestions =
+    Array.isArray(quickQuestions) && quickQuestions.length > 0
+      ? quickQuestions
+      : DEFAULT_QUICK_QUESTIONS;
   const isLiveMode = typeof onSendLiveMessage === 'function';
   const headingRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -374,9 +380,9 @@ export default function CskhPage({
 
       <div className="shrink-0 border-t border-brand/10 bg-white px-4 pt-3 pb-1 sm:px-6">
         <div className="no-scrollbar mx-auto flex w-full max-w-3xl gap-2 overflow-x-auto">
-          {QUICK_QUESTIONS.map((question) => (
+          {activeQuickQuestions.map((question, idx) => (
             <button
-              key={question}
+              key={`${idx}-${question}`}
               type="button"
               disabled={sending}
               onClick={() => void sendPayload(question, [])}

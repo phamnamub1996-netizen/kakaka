@@ -247,7 +247,7 @@ export default function SettingsPage({
               >
                 <span className="flex items-center gap-2.5 text-ink">
                   <KeyRound size={18} strokeWidth={1.8} className="text-brand" aria-hidden="true" />
-                  <span>Đổi mật khẩu đăng nhập (6 số)</span>
+                  <span>Đổi mật khẩu đăng nhập</span>
                 </span>
                 <span className="flex items-center gap-1 text-[13px] font-medium">
                   <span className={canChangePassword ? 'text-brand' : 'text-muted'}>
@@ -265,7 +265,7 @@ export default function SettingsPage({
             >
               <span className="flex items-center gap-2.5 text-ink">
                 <Lock size={18} strokeWidth={1.8} className="text-brand" aria-hidden="true" />
-                <span>Mật khẩu rút tiền (6 số)</span>
+                <span>Mật khẩu rút tiền</span>
               </span>
               <span className="flex items-center gap-1 text-[13px] font-medium">
                 <span className={hasWithdrawPin ? 'text-brand' : 'text-muted'}>
@@ -328,7 +328,7 @@ export default function SettingsPage({
 
       {passwordSheetOpen && (
         <Sheet
-          title="Đổi mật khẩu đăng nhập (6 số)"
+          title="Đổi mật khẩu đăng nhập"
           onClose={() => {
             if (!pwBusy) {
               setPasswordSheetOpen(false);
@@ -378,7 +378,7 @@ export default function SettingsPage({
 
             <div>
               <label htmlFor="settings-new-pw" className="block text-[12.5px] font-semibold text-ink">
-                Mật khẩu mới (6 số)
+                Mật khẩu mới
               </label>
               <div className="relative mt-1">
                 <input

@@ -8,9 +8,9 @@ import {
   Check,
   CheckCircle2,
   ChevronLeft,
-  CreditCard,
   Eraser,
   FileBadge,
+  Headset,
   Landmark,
   Lock,
   PenTool,
@@ -47,6 +47,7 @@ interface EcosystemInvestmentPageProps {
   account: Account;
   onBack: () => void;
   onOpenContracts: () => void;
+  onOpenChat?: (initialText?: string) => void;
   onNotify: (text: string) => void;
   pageTitle?: string;
   fallbackProjects?: InvestmentProject[];
@@ -70,22 +71,16 @@ const PAYMENT_METHODS: {
   icon: typeof Wallet;
 }[] = [
   {
-    id: 'bank',
-    label: 'Chuyển khoản QR / Ngân hàng',
-    sub: 'Đối soát tự động 24/7',
-    icon: Landmark,
-  },
-  {
-    id: 'wallet',
-    label: 'Ví VinClub Pay',
-    sub: 'Thanh toán tức thì, miễn phí',
-    icon: CreditCard,
-  },
-  {
     id: 'vpoint',
     label: 'Số dư tài khoản (VNĐ)',
     sub: 'Thanh toán trực tiếp bằng số dư VNĐ',
     icon: Wallet,
+  },
+  {
+    id: 'bank',
+    label: 'Chuyển khoản QR / Ngân hàng',
+    sub: 'Chuyển tiếp trực tiếp CSKH nhận thông tin chuyển khoản 24/7',
+    icon: Landmark,
   },
 ];
 
@@ -99,6 +94,7 @@ export default function EcosystemInvestmentPage({
   account,
   onBack,
   onOpenContracts,
+  onOpenChat,
   onNotify,
   pageTitle,
   fallbackProjects = [],
@@ -116,7 +112,7 @@ export default function EcosystemInvestmentPage({
     [projects, selectedProjectId],
   );
   const [rawAmount, setRawAmount] = useState<string>('50000000');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('bank');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('vpoint');
   const [draftMeta, setDraftMeta] = useState<{ contractCode: string; reconciliationCode: string }>({
     contractCode: '',
     reconciliationCode: '',
@@ -166,7 +162,7 @@ export default function EcosystemInvestmentPage({
     }
     setSelectedProjectId(project.id);
     setRawAmount(String(project.minInvestmentRaw));
-    setPaymentMethod('bank');
+    setPaymentMethod('vpoint');
     const suffix = String(Date.now()).slice(-6);
     setDraftMeta({
       contractCode: `VC-${brand.slice(0, 2).toUpperCase()}-${suffix}`,
@@ -253,6 +249,20 @@ export default function EcosystemInvestmentPage({
     setDrawPreviewUrl('');
   };
 
+  const forwardBankTransferToCskh = () => {
+    if (!selectedProject) return;
+    const effectiveAmount =
+      investAmount >= selectedProject.minInvestmentRaw
+        ? investAmount
+        : selectedProject.minInvestmentRaw;
+    const message = `Xin chào CSKH, tôi muốn đăng ký đầu tư gói "${selectedProject.name}" (${brand}) với số vốn ${formatVnd(effectiveAmount)} (kỳ hạn ${selectedProject.durationText}, lợi nhuận ${selectedProject.profitRate}, mã dự kiến ${draftMeta.contractCode}) qua hình thức Chuyển khoản QR / Ngân hàng. Vui lòng gửi thông tin tài khoản và hướng dẫn đối soát giúp tôi.`;
+    if (onOpenChat) {
+      onOpenChat(message);
+    } else {
+      onNotify('Vui lòng liên hệ CSKH để nhận thông tin chuyển khoản QR / Ngân hàng.');
+    }
+  };
+
   const handleProceedToContract = () => {
     if (!selectedProject) return;
     if (!isProjectOpen(selectedProject, Date.now())) {
@@ -268,9 +278,13 @@ export default function EcosystemInvestmentPage({
       onNotify(`Hạn mức đầu tư tối đa cho gói này là ${formatVnd(selectedProject.maxInvestmentRaw)}`);
       return;
     }
+    if (paymentMethod === 'bank') {
+      forwardBankTransferToCskh();
+      return;
+    }
     if (paymentMethod === 'vpoint' && account.points < investAmount) {
       onNotify(
-        `Cần ${formatVnd(investAmount)} (hiện có ${formatVnd(account.points)}). Vui lòng chọn Chuyển khoản hoặc Ví VinClub Pay.`,
+        `Cần ${formatVnd(investAmount)} (hiện có ${formatVnd(account.points)}). Vui lòng chọn Chuyển khoản QR / Ngân hàng để được CSKH hỗ trợ.`,
       );
       return;
     }
@@ -734,7 +748,12 @@ export default function EcosystemInvestmentPage({
                       <button
                         key={method.id}
                         type="button"
-                        onClick={() => setPaymentMethod(method.id)}
+                        onClick={() => {
+                          setPaymentMethod(method.id);
+                          if (method.id === 'bank') {
+                            forwardBankTransferToCskh();
+                          }
+                        }}
                         className="flex min-h-[58px] w-full items-center gap-3 py-2.5 text-left transition hover:opacity-90"
                       >
                         <span
@@ -780,12 +799,19 @@ export default function EcosystemInvestmentPage({
                     : 'cursor-not-allowed bg-brand-deep/15 text-muted'
                 }`}
               >
+                {isProjectOpen(selectedProject) && paymentMethod === 'bank' && (
+                  <Headset size={18} strokeWidth={2} />
+                )}
                 <span>
-                  {isProjectOpen(selectedProject)
-                    ? 'Tiếp tục ký hợp đồng'
-                    : 'Phiên mở đã kết thúc'}
+                  {!isProjectOpen(selectedProject)
+                    ? 'Phiên mở đã kết thúc'
+                    : paymentMethod === 'bank'
+                      ? 'Chuyển tiếp CSKH để chuyển khoản'
+                      : 'Tiếp tục ký hợp đồng'}
                 </span>
-                {isProjectOpen(selectedProject) && <ArrowRight size={18} strokeWidth={2} />}
+                {isProjectOpen(selectedProject) && paymentMethod !== 'bank' && (
+                  <ArrowRight size={18} strokeWidth={2} />
+                )}
               </button>
             </div>
           </div>

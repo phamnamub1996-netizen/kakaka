@@ -28,6 +28,7 @@ interface FundPageProps {
   account: Account;
   onBack: () => void;
   onOpenContracts: () => void;
+  onOpenChat?: (initialText?: string) => void;
   onOpenBrand?: (brand: Exclude<InvestmentBrand, 'Quỹ VinGroup'>) => void;
   onNotify: (text: string) => void;
 }
@@ -38,6 +39,7 @@ export default function FundPage({
   account,
   onBack,
   onOpenContracts,
+  onOpenChat,
   onOpenBrand,
   onNotify,
 }: FundPageProps) {
@@ -512,6 +514,7 @@ export default function FundPage({
       listFooterSlot={listFooterSlot}
       onBack={onBack}
       onOpenContracts={onOpenContracts}
+      onOpenChat={onOpenChat}
       onNotify={onNotify}
     />
   );

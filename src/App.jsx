@@ -282,6 +282,7 @@ export default function App() {
                 setTab('profile');
                 setProfileView('contracts');
               }}
+              onOpenChat={openChat}
               onNotify={notify}
             />
           )}
@@ -295,6 +296,7 @@ export default function App() {
                 setTab('profile');
                 setProfileView('contracts');
               }}
+              onOpenChat={openChat}
               onNotify={notify}
             />
           )}
@@ -361,6 +363,7 @@ export default function App() {
                 setTab('profile');
                 setProfileView('contracts');
               }}
+              onOpenChat={openChat}
               onOpenBrand={(targetBrand) => {
                 setHomeView(
                   targetBrand === 'Vinhomes'
@@ -539,6 +542,7 @@ export default function App() {
           initialMessage={chatPreset}
           onConsumeInitialMessage={() => setChatPreset(null)}
           liveMessages={account.cskhMessages}
+          quickQuestions={account.cskhQuickReplies}
           onSendLiveMessage={({ text, images }) => account.sendCskhMessage(text, images)}
         />
         <WalletSheet
