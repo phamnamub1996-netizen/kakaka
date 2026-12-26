@@ -33,6 +33,8 @@ import EcosystemInvestmentPage from './components/EcosystemInvestmentPage';
 import VinhomesProjectsPage from './components/VinhomesProjectsPage';
 import AdminPortal from './components/AdminPortal';
 import AuthPortal from './components/AuthPortal';
+import HomeSearchBar from './components/HomeSearchBar';
+import CrystalHeartModal from './components/CrystalHeartModal';
 import { useAccount } from './hooks/useAccount';
 import { formatVnd } from './lib/format';
 import { PROJECT_EVENT_META } from './lib/projectSchedule';
@@ -65,6 +67,7 @@ export default function App() {
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletProfitScrollToken, setWalletProfitScrollToken] = useState(0);
   const [card3dOpen, setCard3dOpen] = useState(false);
+  const [crystalHeartOpen, setCrystalHeartOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -260,6 +263,7 @@ export default function App() {
     setAdminOpen(false);
     setWalletOpen(false);
     setCard3dOpen(false);
+    setCrystalHeartOpen(false);
     setChatOpen(false);
     setProfileView(null);
     setHomeView(null);
@@ -324,7 +328,7 @@ export default function App() {
             }}
           />
         ) : (
-        <div inert={chatOpen || walletOpen || card3dOpen || adminOpen} className="absolute inset-0">
+        <div inert={chatOpen || walletOpen || card3dOpen || adminOpen || crystalHeartOpen} className="absolute inset-0">
           {tab === 'home' ? (
             <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-y-auto scroll-smooth pb-24">
               <HeroBanner
@@ -348,6 +352,23 @@ export default function App() {
                 }}
                 onNotify={notify}
                 onInspectCard={() => setCard3dOpen(true)}
+              />
+              <HomeSearchBar
+                onNavigate={(label) => {
+                  if (label === 'Về chúng tôi') setHomeView('about');
+                  else if (label === 'Ưu đãi đặc quyền') setHomeView('offers');
+                  else if (label === 'Vòng quay may mắn') setHomeView('wheel');
+                  else if (label === 'Quỹ Vingroup') setHomeView('fund');
+                  else if (label === 'Cẩm nang') setHomeView('card-privileges');
+                  else if (label === 'Vinhomes') setHomeView('vinhomes');
+                  else if (label === 'VinFast') setHomeView('vinfast');
+                  else if (label === 'Vinpearl') setHomeView('vinpearl');
+                  else if (label === 'Nạp tiền') setHomeView('topup');
+                  else if (label === 'Rút tiền') setHomeView('withdraw');
+                  else if (label === 'Thông báo') setHomeView('notifications');
+                  else if (label === 'Hộp thư') setHomeView('inbox');
+                }}
+                onOpenCrystalHeart={() => setCrystalHeartOpen(true)}
               />
               <FeatureGrid
                 features={features}
@@ -929,6 +950,10 @@ export default function App() {
           onLogout={handleLogout}
           onNotify={notify}
         />
+
+        {crystalHeartOpen && (
+          <CrystalHeartModal onClose={() => setCrystalHeartOpen(false)} />
+        )}
         </div>
       </div>
     </APIProvider>

@@ -130,14 +130,16 @@ const server = http.createServer((req, res) => {
     fs.statSync(candidate).isFile()
   ) {
     const ext = path.extname(candidate).toLowerCase();
-    if (ext === '.html') {
+    if (candidate === INDEX_FILE) {
       sendIndexHtml(req, res, method === 'HEAD');
       return;
     }
     const cache =
-      ext === '.webmanifest'
-        ? 'public, max-age=3600'
-        : 'public, max-age=31536000, immutable';
+      ext === '.html'
+        ? 'no-cache'
+        : ext === '.webmanifest'
+          ? 'public, max-age=3600'
+          : 'public, max-age=31536000, immutable';
     sendFile(res, candidate, method === 'HEAD', cache);
     return;
   }
