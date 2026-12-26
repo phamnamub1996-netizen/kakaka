@@ -10,29 +10,35 @@ import {
   X,
 } from 'lucide-react';
 import {
+  clearDeferredInstallPrompt,
+  getDeferredInstallPrompt,
   getNotificationPermission,
+  initPwaInstallCapture,
   isIosDevice,
   isStandaloneMode,
   registerAppServiceWorker,
   requestPushPermission,
   sendSystemPushNotification,
+  subscribePwaInstallState,
+  type BeforeInstallPromptEvent,
   type PushPermissionState,
 } from '../lib/pwaPush';
 
-interface BeforeInstallPromptEvent extends Event {
-  readonly platforms: string[];
-  readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-  prompt: () => Promise<void>;
-}
-
 interface PwaInstallPushBarProps {
   onNotify?: (text: string) => void;
+  variant?: 'settings' | 'banner';
 }
 
 const DISMISS_KEY = 'vinclub.pwaBarDismissed.v1';
 
-export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+export default function PwaInstallPushBar({
+  onNotify,
+  variant = 'settings',
+}: PwaInstallPushBarProps) {
+  const isSettings = variant === 'settings';
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    getDeferredInstallPrompt(),
+  );
   const [installed, setInstalled] = useState(() => isStandaloneMode());
   const [ios] = useState(() => isIosDevice());
   const [pushPermission, setPushPermission] = useState<PushPermissionState>(() =>
@@ -41,6 +47,7 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
   const [guideOpen, setGuideOpen] = useState(false);
   const [requestingPush, setRequestingPush] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
+    if (isSettings) return false;
     try {
       return window.sessionStorage.getItem(DISMISS_KEY) === '1';
     } catch {
@@ -50,16 +57,19 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+    initPwaInstallCapture();
     void registerAppServiceWorker();
 
-    const onBeforeInstallPrompt = (event: Event) => {
-      event.preventDefault();
-      setDeferredPrompt(event as BeforeInstallPromptEvent);
+    const syncInstallState = () => {
+      setDeferredPrompt(getDeferredInstallPrompt());
+      setInstalled(isStandaloneMode());
     };
+
+    const unsubscribeInstall = subscribePwaInstallState(syncInstallState);
 
     const onAppInstalled = () => {
       setInstalled(true);
-      setDeferredPrompt(null);
+      clearDeferredInstallPrompt();
       setGuideOpen(false);
       onNotify?.('Đã cài ứng dụng VinClub lên màn hình chính thành công!');
     };
@@ -69,25 +79,26 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
       setInstalled(isStandaloneMode());
     };
 
-    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    syncInstallState();
     window.addEventListener('appinstalled', onAppInstalled);
     document.addEventListener('visibilitychange', syncPermission);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+      unsubscribeInstall();
       window.removeEventListener('appinstalled', onAppInstalled);
       document.removeEventListener('visibilitychange', syncPermission);
     };
   }, [onNotify]);
 
   const handleInstallClick = async () => {
-    if (deferredPrompt) {
+    const promptEvent = deferredPrompt ?? getDeferredInstallPrompt();
+    if (promptEvent) {
       try {
-        await deferredPrompt.prompt();
-        const choice = await deferredPrompt.userChoice;
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
         if (choice.outcome === 'accepted') {
           setInstalled(true);
-          setDeferredPrompt(null);
+          clearDeferredInstallPrompt();
           onNotify?.('Đang thêm VinClub vào màn hình chính...');
           return;
         }
@@ -140,7 +151,7 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
   };
 
   const pushEnabled = pushPermission === 'granted';
-  if (dismissed || (installed && pushEnabled)) {
+  if (!isSettings && (dismissed || (installed && pushEnabled))) {
     return null;
   }
 
@@ -148,7 +159,11 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
     <>
       <section
         aria-label="Cài ứng dụng và thông báo đẩy VinClub"
-        className="mx-4 mt-3 overflow-hidden rounded-2xl border border-brand/15 bg-gradient-to-r from-[#f0f9fa] via-white to-[#eef7f8] p-3 shadow-xs sm:mx-auto sm:max-w-[720px]"
+        className={
+          isSettings
+            ? 'shrink-0 overflow-hidden rounded-2xl bg-white p-4 shadow-sm'
+            : 'mx-4 mt-3 overflow-hidden rounded-2xl border border-brand/15 bg-gradient-to-r from-[#f0f9fa] via-white to-[#eef7f8] p-3 shadow-xs sm:mx-auto sm:max-w-[720px]'
+        }
       >
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -156,34 +171,41 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
               <Smartphone size={18} strokeWidth={2} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[clamp(0.78rem,3.4vw,0.84rem)] font-bold text-brand-deep">
+              <p className="truncate text-[clamp(0.82rem,3.6vw,0.9rem)] font-bold text-brand-deep">
                 Trải nghiệm VinClub như ứng dụng gốc
               </p>
-              <p className="mt-0.5 text-[clamp(0.7rem,3vw,0.75rem)] leading-snug text-muted">
+              <p className="mt-0.5 text-[clamp(0.72rem,3.1vw,0.78rem)] leading-snug text-muted">
                 Nhận thông báo biến động số dư &amp; tin nhắn CSKH ngay cả khi tắt màn hình.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="Ẩn gợi ý cài ứng dụng"
-            onClick={handleDismiss}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-muted transition hover:bg-brand/10 hover:text-brand-deep"
-          >
-            <X size={14} />
-          </button>
+          {!isSettings && (
+            <button
+              type="button"
+              aria-label="Ẩn gợi ý cài ứng dụng"
+              onClick={handleDismiss}
+              className="grid size-7 shrink-0 place-items-center rounded-full text-muted transition hover:bg-brand/10 hover:text-brand-deep"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
 
-        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          {!installed && (
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          {!installed ? (
             <button
               type="button"
               onClick={handleInstallClick}
-              className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-brand-deep px-3 py-2 text-center text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-white shadow-xs transition hover:bg-brand active:scale-[0.98] sm:w-auto sm:flex-1"
+              className="inline-flex min-h-[40px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-brand-deep px-3 py-2 text-center text-[clamp(0.76rem,3.3vw,0.82rem)] font-semibold text-white shadow-xs transition hover:bg-brand active:scale-[0.98] sm:w-auto sm:flex-1"
             >
               <Download size={14} strokeWidth={2.2} className="shrink-0" />
               <span className="truncate">Thêm VinClub vào màn hình chính</span>
             </button>
+          ) : (
+            <span className="inline-flex min-h-[40px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[clamp(0.76rem,3.3vw,0.82rem)] font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:w-auto sm:flex-1">
+              <CheckCircle2 size={14} className="shrink-0" />
+              <span className="truncate">Đã cài trên màn hình chính</span>
+            </span>
           )}
 
           {!pushEnabled ? (
@@ -191,13 +213,13 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
               type="button"
               disabled={requestingPush}
               onClick={handleEnablePush}
-              className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-brand/25 bg-white px-3 py-2 text-center text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-brand-deep transition hover:bg-mint/40 active:scale-[0.98] disabled:opacity-60 sm:w-auto sm:flex-1"
+              className="inline-flex min-h-[40px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-brand/25 bg-white px-3 py-2 text-center text-[clamp(0.76rem,3.3vw,0.82rem)] font-semibold text-brand-deep transition hover:bg-mint/40 active:scale-[0.98] disabled:opacity-60 sm:w-auto sm:flex-1"
             >
               <BellRing size={14} strokeWidth={2.1} className="shrink-0 text-brand" />
               <span className="truncate">{requestingPush ? 'Đang kích hoạt...' : 'Bật thông báo đẩy'}</span>
             </button>
           ) : (
-            <span className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:w-auto">
+            <span className="inline-flex min-h-[40px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[clamp(0.76rem,3.3vw,0.82rem)] font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:w-auto sm:flex-1">
               <CheckCircle2 size={14} className="shrink-0" />
               <span className="truncate">Đã bật thông báo đẩy</span>
             </span>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getPasswordStrength, sanitizeSixDigitPassword } from '../../lib/passwordAuth';
 import type { KycState } from '../../types';
+import PwaInstallPushBar from '../PwaInstallPushBar';
 import Sheet from '../Sheet';
 import SubPage from './SubPage';
 
@@ -176,6 +177,9 @@ export default function SettingsPage({
   return (
     <SubPage title="Cài đặt" onBack={onBack}>
       <div className="flex shrink-0 flex-col gap-3.5 pb-4">
+        {/* Cài ứng dụng lên màn hình chính & Thông báo đẩy */}
+        <PwaInstallPushBar variant="settings" onNotify={onNotify} />
+
         {/* Thông báo & Hiển thị */}
         <section className={sectionCard}>
           <h2 className="text-[13.5px] font-bold tracking-tight text-brand-deep">

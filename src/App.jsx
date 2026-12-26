@@ -36,11 +36,10 @@ import AdminPortal from './components/AdminPortal';
 import AuthPortal from './components/AuthPortal';
 import HomeSearchBar from './components/HomeSearchBar';
 import CrystalHeartModal from './components/CrystalHeartModal';
-import PwaInstallPushBar from './components/PwaInstallPushBar';
 import { useAccount } from './hooks/useAccount';
 import { useLiveAppSync } from './hooks/useLiveAppSync';
 import { formatVnd } from './lib/format';
-import { sendSystemPushNotification } from './lib/pwaPush';
+import { initPwaInstallCapture, sendSystemPushNotification } from './lib/pwaPush';
 import { playSoftNotificationChime } from './lib/soundAlert';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
@@ -90,8 +89,9 @@ export default function App() {
   const lastBalanceAlertAtRef = useRef(0);
   const policyShownForUidRef = useRef(null);
 
-  // Điều hướng trực tiếp khi người dùng chạm vào thông báo đẩy hệ thống (PWA Notification)
+  // Khởi tạo lắng nghe sự kiện cài app PWA toàn cục + điều hướng khi chạm vào thông báo đẩy hệ thống
   useEffect(() => {
+    initPwaInstallCapture();
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
     const onSwMessage = (event) => {
       const payload = event.data;
@@ -470,7 +470,6 @@ export default function App() {
                 }}
                 onOpenCrystalHeart={() => setCrystalHeartOpen(true)}
               />
-              <PwaInstallPushBar onNotify={notify} />
               <FeatureGrid
                 features={features}
                 onAction={(label) => {

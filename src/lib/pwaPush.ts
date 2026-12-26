@@ -1,5 +1,11 @@
 export type PushPermissionState = NotificationPermission | 'unsupported';
 
+export interface BeforeInstallPromptEvent extends Event {
+  readonly platforms: string[];
+  readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+  prompt: () => Promise<void>;
+}
+
 export interface SystemPushPayload {
   title: string;
   body: string;
@@ -9,6 +15,45 @@ export interface SystemPushPayload {
 }
 
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let installCaptureInitialized = false;
+const installListeners = new Set<() => void>();
+
+function notifyInstallListeners() {
+  installListeners.forEach((cb) => cb());
+}
+
+export function initPwaInstallCapture(): void {
+  if (typeof window === 'undefined' || installCaptureInitialized) return;
+  installCaptureInitialized = true;
+
+  window.addEventListener('beforeinstallprompt', (event: Event) => {
+    event.preventDefault();
+    globalDeferredPrompt = event as BeforeInstallPromptEvent;
+    notifyInstallListeners();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    globalDeferredPrompt = null;
+    notifyInstallListeners();
+  });
+}
+
+export function getDeferredInstallPrompt(): BeforeInstallPromptEvent | null {
+  return globalDeferredPrompt;
+}
+
+export function clearDeferredInstallPrompt(): void {
+  globalDeferredPrompt = null;
+  notifyInstallListeners();
+}
+
+export function subscribePwaInstallState(listener: () => void): () => void {
+  installListeners.add(listener);
+  return () => {
+    installListeners.delete(listener);
+  };
+}
 
 export function isIosDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
