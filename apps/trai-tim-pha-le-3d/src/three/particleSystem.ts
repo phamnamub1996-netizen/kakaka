@@ -390,7 +390,7 @@ export class HeartParticleSystem {
       const ease = 1 - Math.pow(1 - this.shockwaveProgress, 3);
       this.shockwaveRing.scale.setScalar(0.35 + ease * 5.8);
       this.shockwaveRing.quaternion.copy(camera.quaternion);
-      this.shockwaveMat.opacity = (1 - ease) * 0.85;
+      this.shockwaveMat.opacity = (1 - ease) * 0.35;
       if (this.shockwaveProgress >= 1) {
         this.shockwaveRing.visible = false;
       }
@@ -462,7 +462,8 @@ export class HeartParticleSystem {
 
         this._dummy.position.set(this.sData.pos[i3], this.sData.pos[i3 + 1], this.sData.pos[i3 + 2]);
         this._dummy.rotation.set(this.sData.rot[i3], this.sData.rot[i3 + 1], this.sData.rot[i3 + 2]);
-        const fade = Math.max(0.25, 1 - this.explosionAge * 0.08);
+        // Shards shrink quickly so they frame the poem instead of covering it
+        const fade = Math.max(0.22, 1 - this.explosionAge * 0.45);
         this._dummy.scale.setScalar(this.sData.scales[i] * fade);
         this._dummy.updateMatrix();
         this.shardMesh.setMatrixAt(i, this._dummy.matrix);

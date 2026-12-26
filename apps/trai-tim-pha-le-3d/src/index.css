@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Điện thoại xoay ngang */
+@custom-variant short (@media (max-height: 500px) and (orientation: landscape));
+
 @layer base {
   html,
   body,
@@ -9,40 +12,99 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
     background-color: #0d050c;
     font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif;
   }
+
+  :focus-visible {
+    outline: 2px solid #fff1f2;
+    outline-offset: 3px;
+  }
+}
+
+/* Chừa tai thỏ, góc bo và thanh điều hướng */
+.safe-frame {
+  padding: max(var(--frame, 1rem), env(safe-area-inset-top))
+    max(var(--frame, 1rem), env(safe-area-inset-right))
+    max(var(--frame, 1rem), env(safe-area-inset-bottom))
+    max(var(--frame, 1rem), env(safe-area-inset-left));
 }
 
 .font-display-serif {
   font-family: "Cormorant Garamond", Georgia, serif;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+.message-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
-@keyframes float-reveal {
-  0% {
+/* Nền tối dần ra ngoài để chữ luôn đọc được trên các mảnh pha lê */
+.poem-stage {
+  background: radial-gradient(
+    ellipse var(--stage-width, 58%) 62% at 50% 56%,
+    rgb(8 2 6 / 0.84) 0%,
+    rgb(8 2 6 / 0.7) 55%,
+    rgb(8 2 6 / 0) 100%
+  );
+  animation: poem-fade 1s ease-out both;
+}
+
+.poem-reveal svg {
+  max-height: min(62dvh, 100dvh - 13rem);
+  animation: poem-fade 0.9s ease-out 0.3s both;
+}
+
+/* Từng câu thơ hiện ra như hơi ấm lan dần */
+.poem-reveal .poem-line {
+  animation: poem-line 1.3s ease-out both;
+}
+
+.poem-actions {
+  animation: poem-fade 0.8s ease-out 1s both;
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .safe-frame {
+    --frame: 0.75rem;
+  }
+
+  .poem-reveal svg {
+    max-height: calc(100dvh - 8.25rem);
+  }
+}
+
+@media (max-width: 640px) {
+  .poem-stage {
+    --stage-width: 130%;
+  }
+}
+
+@keyframes poem-fade {
+  from {
     opacity: 0;
-    transform: translateY(18px) scale(0.92);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 
-@keyframes gentle-shimmer {
-  0%,
-  100% {
-    opacity: 0.88;
-  }
-  50% {
-    opacity: 1;
+@keyframes poem-line {
+  from {
+    opacity: 0;
+    filter: blur(7px);
   }
 }
 
-.animate-message-reveal {
-  animation: float-reveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+@media (prefers-reduced-motion: reduce) {
+  .poem-stage,
+  .poem-actions,
+  .poem-reveal svg,
+  .poem-reveal .poem-line {
+    animation: none;
+  }
 }

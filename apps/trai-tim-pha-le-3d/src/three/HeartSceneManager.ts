@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { soundEngine } from '../audio/soundEngine';
 import { BurstMode, GamePhase, GameStats, HEART_THEMES, HeartTheme, HeartThemeId } from '../types/game';
@@ -17,7 +18,10 @@ interface SceneCallbacks {
 }
 
 const CHARGE_TAPS_REQUIRED = 5;
-const AUTO_REFORM_SECONDS = 7.5;
+// Long enough for the four lines to appear and be read without hurrying
+const AUTO_REFORM_SECONDS = 18;
+const TITLE_TARGET_Y = -0.85;
+const PLAY_TARGET_Y = 0.1;
 
 export class HeartSceneManager {
   private container: HTMLElement;
@@ -41,6 +45,16 @@ export class HeartSceneManager {
   private pointerDownOnHeart = false;
   private lastHoverCheck = 0;
   private isHovered = false;
+  private multiTouch = false;
+
+  // Framing & adaptive quality
+  private fittedDistance = 0;
+  private settling = false;
+  private viewShift = 0;
+  private resizeObserver: ResizeObserver | null = null;
+  private pixelRatio = 1;
+  private frameSamples = 0;
+  private frameTime = 0;
 
   private theme: HeartTheme = HEART_THEMES.ruby;
   private phase: GamePhase = 'title';
@@ -93,7 +107,10 @@ export class HeartSceneManager {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const pixelRatio = this.isSoftwareGl
+      ? 1
+      : Math.min(window.devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.75 : 2);
+    this.pixelRatio = pixelRatio;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -101,7 +118,7 @@ export class HeartSceneManager {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 0.85;
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -117,20 +134,23 @@ export class HeartSceneManager {
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.5;
     pmremGenerator.dispose();
 
     // Camera
     this.camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
+    this.fittedDistance = this.fitDistance();
+    this._baseCamPos.z = this.fittedDistance;
     this.camera.position.copy(this._baseCamPos);
 
     // OrbitControls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, 0.2, 0);
+    this.controls.target.set(0, TITLE_TARGET_Y, 0);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
     this.controls.minDistance = 3.2;
-    this.controls.maxDistance = 10.5;
+    this.controls.maxDistance = this.fittedDistance * 1.6;
     this.controls.minPolarAngle = Math.PI * 0.22;
     this.controls.maxPolarAngle = Math.PI * 0.68;
 
@@ -138,7 +158,7 @@ export class HeartSceneManager {
     this.hemiLight = new THREE.HemisphereLight(0xfbcfe8, 0x1a0b16, 0.7);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff1e6, 2.4);
+    this.keyLight = new THREE.DirectionalLight(0xfff1e6, 1.6);
     this.keyLight.position.set(4.5, 6.5, 5.0);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
@@ -190,11 +210,13 @@ export class HeartSceneManager {
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.52,
+        0.16,
         0.45,
-        0.78
+        0.95
       );
       this.composer.addPass(this.bloomPass);
+      // Without this pass the composer skips tone mapping and sRGB conversion
+      this.composer.addPass(new OutputPass());
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -203,12 +225,22 @@ export class HeartSceneManager {
     this.tick();
   }
 
+  /** Distance at which heart, rings and pedestal fit both wide and portrait screens. */
+  private fitDistance(): number {
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    return Math.max(2.3 / halfTan, 1.8 / (halfTan * this.camera.aspect));
+  }
+
   private bindEvents(): void {
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('resize', this.onResize);
+    dom.addEventListener('pointercancel', this.onPointerCancel);
+    this.controls.addEventListener('start', this.onOrbitStart);
+    // Catches rotation, split screen and browser bars sliding away, not just window resizes
+    this.resizeObserver = new ResizeObserver(this.onResize);
+    this.resizeObserver.observe(this.container);
   }
 
   private unbindEvents(): void {
@@ -216,7 +248,9 @@ export class HeartSceneManager {
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('resize', this.onResize);
+    dom.removeEventListener('pointercancel', this.onPointerCancel);
+    this.controls.removeEventListener('start', this.onOrbitStart);
+    this.resizeObserver?.disconnect();
   }
 
   private updatePointerNdc(clientX: number, clientY: number): void {
@@ -232,7 +266,18 @@ export class HeartSceneManager {
     return hits.length > 0 ? hits[0] : null;
   }
 
+  private onOrbitStart = (): void => {
+    this.settling = false;
+  };
+
+  private onPointerCancel = (): void => {
+    this.pointerDownOnHeart = false;
+  };
+
   private onPointerDown = (e: PointerEvent): void => {
+    // A second finger means pinch or rotate, never a tap
+    this.multiTouch = !e.isPrimary;
+    if (!e.isPrimary) return;
     this.downPos.set(e.clientX, e.clientY);
     this.updatePointerNdc(e.clientX, e.clientY);
     const hit = this.raycastHeart();
@@ -263,7 +308,7 @@ export class HeartSceneManager {
     }
 
     const hit = this.raycastHeart();
-    const hovered = Boolean(hit) && this.phase === 'playing';
+    const hovered = Boolean(hit) && e.pointerType === 'mouse' && this.phase === 'playing';
     if (hovered !== this.isHovered) {
       this.isHovered = hovered;
       this.callbacks.onHoverHeartChange(hovered);
@@ -272,9 +317,16 @@ export class HeartSceneManager {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || !e.isPrimary || this.multiTouch) {
+      this.pointerDownOnHeart = false;
+      return;
+    }
     const dist = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y);
-    if (dist > 10) return; // User was orbiting camera
+    if (dist > 10) {
+      // User was orbiting camera
+      this.pointerDownOnHeart = false;
+      return;
+    }
 
     this.updatePointerNdc(e.clientX, e.clientY);
     const hit = this.raycastHeart();
@@ -357,6 +409,7 @@ export class HeartSceneManager {
   }
 
   public setPhase(phase: GamePhase): void {
+    if (this.phase === 'title' && phase === 'playing') this.settling = true;
     this.phase = phase;
     if (phase === 'title') {
       if (this.isExploded) {
@@ -425,6 +478,14 @@ export class HeartSceneManager {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = width / height;
+    // Keep the same framing after rotation, scaled from whatever zoom the user chose
+    const nextFit = this.fitDistance();
+    this.controls.maxDistance = nextFit * 1.6;
+    this.camera.position
+      .sub(this.controls.target)
+      .multiplyScalar(nextFit / this.fittedDistance)
+      .add(this.controls.target);
+    this.fittedDistance = nextFit;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     if (this.composer) {
@@ -434,6 +495,66 @@ export class HeartSceneManager {
       this.bloomPass.resolution.set(width, height);
     }
   };
+
+  /** Phone held sideways: the title sits beside the heart instead of below it. */
+  private isShortLandscape(): boolean {
+    return this.container.clientHeight <= 500 && this.camera.aspect > 1;
+  }
+
+  private updateFraming(dt: number): void {
+    const beside = this.phase === 'title' && this.isShortLandscape();
+    this.viewShift = THREE.MathUtils.damp(this.viewShift, beside ? 0.23 : 0, 4, dt);
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    if (this.viewShift > 0.001) {
+      this.camera.setViewOffset(width, height, width * this.viewShift, 0, width, height);
+    } else if (this.camera.view?.enabled) {
+      this.camera.clearViewOffset();
+    }
+
+    this.controls.target.y = THREE.MathUtils.damp(
+      this.controls.target.y,
+      this.phase === 'title' && !beside ? TITLE_TARGET_Y : PLAY_TARGET_Y,
+      3,
+      dt
+    );
+
+    if (this.settling) {
+      this._shakeOffset.copy(this.camera.position).sub(this.controls.target);
+      const distance = this._shakeOffset.length();
+      const next = THREE.MathUtils.damp(distance, this.fittedDistance, 3, dt);
+      this.camera.position
+        .copy(this.controls.target)
+        .addScaledVector(this._shakeOffset, next / distance);
+      if (Math.abs(next - this.fittedDistance) < 0.02) this.settling = false;
+    }
+  }
+
+  /** Trades sharpness, then glow, then refraction for smoothness on slower phones. */
+  private adaptQuality(frameSeconds: number): void {
+    if (this.isSoftwareGl || document.hidden || this.elapsed < 1.5 || frameSeconds > 0.25) return;
+    this.frameTime += frameSeconds;
+    this.frameSamples += 1;
+    if (this.frameSamples < 45) return;
+    const average = this.frameTime / this.frameSamples;
+    this.frameTime = 0;
+    this.frameSamples = 0;
+    // Below ~26 fps; 30 fps is left alone because iOS Low Power Mode caps there
+    if (average < 1 / 26) return;
+
+    if (this.pixelRatio > 1) {
+      this.pixelRatio = Math.max(1, this.pixelRatio - 0.4);
+      this.renderer.setPixelRatio(this.pixelRatio);
+      this.composer?.setPixelRatio(this.pixelRatio);
+      this.particles.setPixelRatio(this.pixelRatio);
+    } else if (this.bloomPass?.enabled) {
+      this.bloomPass.enabled = false;
+    } else if (this.heartRig.outerMaterial.transmission > 0) {
+      this.heartRig.outerMaterial.transmission = 0;
+      this.heartRig.outerMaterial.opacity = 0.88;
+      this.heartRig.outerMaterial.needsUpdate = true;
+    }
+  }
 
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
@@ -457,6 +578,7 @@ export class HeartSceneManager {
 
     const rawDt = this.clock.getDelta();
     const dt = Math.min(rawDt, 0.05);
+    this.adaptQuality(rawDt);
 
     if (this.phase === 'paused') {
       this.controls.update();
@@ -488,23 +610,26 @@ export class HeartSceneManager {
       }
     }
 
-    // Title screen gentle camera orbit
+    this.updateFraming(dt);
+
+    // Title screen gentle camera sway
     if (this.phase === 'title') {
-      const orbitAngle = this.elapsed * 0.28;
+      const orbitAngle = Math.sin(this.elapsed * 0.2) * 0.5;
+      const radius = this.fittedDistance * (this.isShortLandscape() ? 1.1 : 1.4);
       this.camera.position.x = THREE.MathUtils.damp(
         this.camera.position.x,
-        Math.sin(orbitAngle) * 5.2,
+        Math.sin(orbitAngle) * radius,
         2.5,
         dt
       );
       this.camera.position.z = THREE.MathUtils.damp(
         this.camera.position.z,
-        Math.cos(orbitAngle) * 5.2,
+        Math.cos(orbitAngle) * radius,
         2.5,
         dt
       );
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 0.65, 2.5, dt);
-      this.camera.lookAt(0, 0.2, 0);
+      this.camera.lookAt(this.controls.target);
     } else {
       this.controls.update();
     }
@@ -557,8 +682,8 @@ export class HeartSceneManager {
       this.heartRig.outerMaterial.emissiveIntensity =
         0.32 + beat * 3.5 + chargeRatio * 0.75 + this.hitFlash * 1.4;
       this.heartRig.innerMaterial.emissiveIntensity =
-        1.25 + beat * 6.0 + chargeRatio * 1.2 + this.hitFlash * 2.0;
-      this.heartRig.coreLight.intensity = 2.8 + beat * 16 + chargeRatio * 4.5 + this.hitFlash * 6;
+        0.8 + beat * 4.0 + chargeRatio * 1.2 + this.hitFlash * 2.0;
+      this.heartRig.coreLight.intensity = 0.9 + beat * 6 + chargeRatio * 2.5 + this.hitFlash * 6;
     }
 
     // Pedestal ring settles back
