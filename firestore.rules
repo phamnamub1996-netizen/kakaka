@@ -16,7 +16,7 @@
 //   - referralConfig: { id, codes[1..20], required, updatedAt } (public non-PII get for registration)
 //   - cskhQuickReplies: { id, customerReplies[0..12], adminReplies[0..12], updatedAt } (signed-in get)
 // - adminAuditLogs/{logId}: Immutable admin audit trail (admin read/create only, no update/delete)
-// - directMessages/{messageId}: Admin notifications & inbox messages (scoped to targetUserId or 'all')
+// - directMessages/{messageId}: Admin notifications, inbox messages & one-time electronic contracts (scoped to targetUserId or 'all')
 //
 // ===============================================================
 
@@ -136,17 +136,32 @@ service cloud.firestore {
       return val in ['member', 'gold', 'platinum', 'diamond'];
     }
 
-    function isValidDailyInterestCalc(baseBalance, tier, rate, amount) {
+    function isValidDailyInterestCalc(baseBalance, tier, rate, amount, tierLockedByAdmin, assignedTier) {
       return baseBalance is number &&
         baseBalance >= 0 &&
         baseBalance <= 1000000000000 &&
         amount is number &&
         amount >= 0 &&
         (
-          (tier == 'diamond' && baseBalance >= 8000000000 && rate == 1.2 && amount == int((baseBalance * 12) / 1000)) ||
-          (tier == 'platinum' && baseBalance >= 3000000000 && baseBalance < 8000000000 && rate == 0.8 && amount == int((baseBalance * 8) / 1000)) ||
-          (tier == 'gold' && baseBalance >= 1000000000 && baseBalance < 3000000000 && rate == 0.4 && amount == int((baseBalance * 4) / 1000)) ||
-          (tier == 'member' && baseBalance < 1000000000 && rate == 0.2 && amount == int((baseBalance * 2) / 1000))
+          (
+            tierLockedByAdmin == true &&
+            tier == assignedTier &&
+            (
+              (tier == 'diamond' && rate == 1.2 && amount == int((baseBalance * 12) / 1000)) ||
+              (tier == 'platinum' && rate == 0.8 && amount == int((baseBalance * 8) / 1000)) ||
+              (tier == 'gold' && rate == 0.4 && amount == int((baseBalance * 4) / 1000)) ||
+              (tier == 'member' && rate == 0.2 && amount == int((baseBalance * 2) / 1000))
+            )
+          ) ||
+          (
+            tierLockedByAdmin != true &&
+            (
+              (tier == 'diamond' && baseBalance >= 8000000000 && rate == 1.2 && amount == int((baseBalance * 12) / 1000)) ||
+              (tier == 'platinum' && baseBalance >= 3000000000 && baseBalance < 8000000000 && rate == 0.8 && amount == int((baseBalance * 8) / 1000)) ||
+              (tier == 'gold' && baseBalance >= 1000000000 && baseBalance < 3000000000 && rate == 0.4 && amount == int((baseBalance * 4) / 1000)) ||
+              (tier == 'member' && baseBalance < 1000000000 && rate == 0.2 && amount == int((baseBalance * 2) / 1000))
+            )
+          )
         );
     }
 
@@ -272,6 +287,11 @@ service cloud.firestore {
           'avatarUrl',
           'points',
           'tier',
+          'tierLockedByAdmin',
+          'accountLocked',
+          'accountLockReason',
+          'withdrawLocked',
+          'withdrawLockReason',
           'availableBalance',
           'lockedProjectBalance',
           'totalProfitAccumulated',
@@ -304,9 +324,14 @@ service cloud.firestore {
         data.memberCode is string && data.memberCode.size() >= 3 && data.memberCode.size() <= 32 &&
         data.memberCode.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.registeredAt is string && data.registeredAt.size() <= 40 &&
-        isOptNullableString(data, 'avatarUrl', 500) &&
+        isOptNullableString(data, 'avatarUrl', 140000) &&
         data.points is number && data.points >= 0 && data.points <= 1000000000000 &&
         (!('tier' in data) || isValidTier(data.tier)) &&
+        isOptBool(data, 'tierLockedByAdmin') &&
+        isOptBool(data, 'accountLocked') &&
+        isOptNullableString(data, 'accountLockReason', 300) &&
+        isOptBool(data, 'withdrawLocked') &&
+        isOptNullableString(data, 'withdrawLockReason', 300) &&
         isOptNumber(data, 'availableBalance', 0, 1000000000000) &&
         isOptNumber(data, 'lockedProjectBalance', 0, 1000000000000) &&
         isOptNumber(data, 'totalProfitAccumulated', 0, 1000000000000) &&
@@ -728,6 +753,13 @@ service cloud.firestore {
           'eventType',
           'projectId',
           'projectName',
+          'requiresSignature',
+          'contractCode',
+          'contractStatus',
+          'signedAt',
+          'signedByUserId',
+          'signedByName',
+          'signatureDataUrl',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -746,6 +778,13 @@ service cloud.firestore {
         (!('eventType' in data) || data.eventType in ['project_open', 'project_closing_soon', 'project_closed', 'general']) &&
         (!('projectId' in data) || isValidId(data.projectId)) &&
         isOptString(data, 'projectName', 200) &&
+        isOptBool(data, 'requiresSignature') &&
+        isOptNullableString(data, 'contractCode', 64) &&
+        (!('contractStatus' in data) || data.contractStatus == null || data.contractStatus in ['pending_signature', 'signed']) &&
+        isOptNullableNumber(data, 'signedAt', 0, 9999999999999) &&
+        isOptNullableString(data, 'signedByUserId', 128) &&
+        isOptNullableString(data, 'signedByName', 120) &&
+        isOptNullableString(data, 'signatureDataUrl', 180000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -777,6 +816,11 @@ service cloud.firestore {
             (!('lockedProjectBalance' in incoming()) || incoming().lockedProjectBalance == 0) &&
             (!('totalProfitAccumulated' in incoming()) || incoming().totalProfitAccumulated == 0) &&
             (!('tier' in incoming()) || incoming().tier == 'member') &&
+            (!('tierLockedByAdmin' in incoming()) || incoming().tierLockedByAdmin == false) &&
+            (!('accountLocked' in incoming()) || incoming().accountLocked == false) &&
+            (!('accountLockReason' in incoming()) || incoming().accountLockReason == null) &&
+            (!('withdrawLocked' in incoming()) || incoming().withdrawLocked == false) &&
+            (!('withdrawLockReason' in incoming()) || incoming().withdrawLockReason == null) &&
             (!('lastInterestDate' in incoming()) || incoming().lastInterestDate == null) &&
             (!('dailyInterestEnabled' in incoming()) || incoming().dailyInterestEnabled == false) &&
             (!('lastSettledInvestmentId' in incoming()) || incoming().lastSettledInvestmentId == null) &&
@@ -794,11 +838,12 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin full update of non-immutable fields (including KYC approval/rejection, VNĐ balance, & batch daily interest)
+          // Tier 1: Admin full update of non-immutable fields (including KYC approval/rejection, VNĐ balance, locks, assigned tier, & batch daily interest)
           isAdmin() ||
           // Tier 2 Action A: Owner updates personal profile, cards, withdraw PIN hash, contracts, submits KYC pending, or resets non-verified KYC
           (
             isOwner(userId) &&
+            existing().get('accountLocked', false) != true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName',
               'phone',
@@ -871,6 +916,7 @@ service cloud.firestore {
           // Tier 2 Action B: Owner spends VNĐ balance (redeem/withdraw/invest) or receives bounded wheel reward (<= 500,000 đ)
           (
             isOwner(userId) &&
+            existing().get('accountLocked', false) != true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'points',
               'availableBalance',
@@ -880,12 +926,17 @@ service cloud.firestore {
               'signedContractIds',
               'updatedAt'
             ]) &&
+            (
+              existing().get('tierLockedByAdmin', false) != true ||
+              incoming().get('tier', 'member') == existing().get('tier', 'member')
+            ) &&
             incoming().points <= existing().points + 500000 &&
             (!('availableBalance' in incoming()) || incoming().availableBalance == incoming().points)
           ) ||
           // Tier 2 Action C: Owner atomic daily interest settlement (strictly bound via Pillar 7 existsAfter + idempotent {uid}_{YYYY-MM-DD} log + admin-enabled switch)
           (
             isOwner(userId) &&
+            existing().get('accountLocked', false) != true &&
             'dailyInterestEnabled' in existing() &&
             existing().dailyInterestEnabled == true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -896,6 +947,10 @@ service cloud.firestore {
               'lastInterestDate',
               'updatedAt'
             ]) &&
+            (
+              existing().get('tierLockedByAdmin', false) != true ||
+              incoming().get('tier', 'member') == existing().get('tier', 'member')
+            ) &&
             'lastInterestDate' in incoming() &&
             isValidIsoDate(incoming().lastInterestDate) &&
             isTodayVn(incoming().lastInterestDate) &&
@@ -915,6 +970,7 @@ service cloud.firestore {
           // Tier 2 Action D: Owner atomic matured investment contract payout (strictly bound via Pillar 7 getAfter/existsAfter + server VN maturity date + idempotent inv_settle_{id} tx)
           (
             isOwner(userId) &&
+            existing().get('accountLocked', false) != true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'points',
               'availableBalance',
@@ -924,6 +980,10 @@ service cloud.firestore {
               'lastSettledInvestmentId',
               'updatedAt'
             ]) &&
+            (
+              existing().get('tierLockedByAdmin', false) != true ||
+              incoming().get('tier', 'member') == existing().get('tier', 'member')
+            ) &&
             'lastSettledInvestmentId' in incoming() &&
             isValidId(incoming().lastSettledInvestmentId) &&
             exists(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)) &&
@@ -961,6 +1021,11 @@ service cloud.firestore {
             isAdmin() ||
             (
               isOwner(userId) &&
+              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
+              (
+                incoming().kind != 'withdraw' ||
+                get(/databases/$(database)/documents/users/$(userId)).data.get('withdrawLocked', false) != true
+              ) &&
               (
                 (incoming().kind in ['deposit', 'withdraw'] && incoming().status == 'pending') ||
                 (incoming().kind == 'other' && incoming().status == 'completed' && incoming().points <= 500000) ||
@@ -1023,6 +1088,7 @@ service cloud.firestore {
             isAdmin() ||
             (
               isOwner(userId) &&
+              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
               incoming().status == 'active' &&
               (!('settledAt' in incoming()) || incoming().settledAt == null) &&
               isValidIsoDate(incoming().startDate) &&
@@ -1068,6 +1134,7 @@ service cloud.firestore {
             isAdmin() ||
             (
               isOwner(userId) &&
+              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
               existing().status == 'active' &&
               incoming().reconciliationStatus == 'reconciled' &&
               isMaturedVn(existing().maturityDate) &&
@@ -1095,13 +1162,21 @@ service cloud.firestore {
             isAdmin() ||
             (
               isOwner(userId) &&
+              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
               'dailyInterestEnabled' in get(/databases/$(database)/documents/users/$(userId)).data &&
               get(/databases/$(database)/documents/users/$(userId)).data.dailyInterestEnabled == true &&
               isTodayVn(incoming().date) &&
               isAfterVnInterestCutoff() &&
               incoming().baseBalance == get(/databases/$(database)/documents/users/$(userId)).data.points &&
               (!('availableBalance' in get(/databases/$(database)/documents/users/$(userId)).data) || incoming().baseBalance == get(/databases/$(database)/documents/users/$(userId)).data.availableBalance) &&
-              isValidDailyInterestCalc(incoming().baseBalance, incoming().tier, incoming().rate, incoming().amount) &&
+              isValidDailyInterestCalc(
+                incoming().baseBalance,
+                incoming().tier,
+                incoming().rate,
+                incoming().amount,
+                get(/databases/$(database)/documents/users/$(userId)).data.get('tierLockedByAdmin', false),
+                get(/databases/$(database)/documents/users/$(userId)).data.get('tier', 'member')
+              ) &&
               getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastInterestDate', '') == incoming().date
             )
           );
@@ -1305,6 +1380,8 @@ service cloud.firestore {
         incoming().kind == existing().kind &&
         incoming().targetUserId == existing().targetUserId &&
         incoming().createdAt == existing().createdAt &&
+        (!('requiresSignature' in existing()) || ('requiresSignature' in incoming() && incoming().requiresSignature == existing().requiresSignature)) &&
+        (!('contractCode' in existing()) || ('contractCode' in incoming() && incoming().contractCode == existing().contractCode)) &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
@@ -1315,6 +1392,39 @@ service cloud.firestore {
             incoming().readByUserIds.hasAll(existing().readByUserIds) &&
             incoming().readByUserIds.size() <= existing().readByUserIds.size() + 1 &&
             request.auth.uid in incoming().readByUserIds
+          ) ||
+          (
+            // Targeted member signs a pending personal electronic contract ONCE (broadcasts excluded)
+            existing().targetUserId == request.auth.uid &&
+            existing().get('requiresSignature', false) == true &&
+            existing().get('contractStatus', 'pending_signature') == 'pending_signature' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'contractStatus',
+              'signedAt',
+              'signedByUserId',
+              'signedByName',
+              'signatureDataUrl',
+              'readByUserIds',
+              'updatedAt'
+            ]) &&
+            incoming().contractStatus == 'signed' &&
+            incoming().signedByUserId == request.auth.uid &&
+            incoming().signedByName is string &&
+            incoming().signedByName.size() >= 1 &&
+            incoming().signedByName.size() <= 120 &&
+            incoming().signedAt is number &&
+            incoming().signatureDataUrl is string &&
+            incoming().signatureDataUrl.size() >= 20 &&
+            incoming().signatureDataUrl.size() <= 180000 &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['readByUserIds']) ||
+              (
+                isValidBoundedList(incoming().readByUserIds, 500) &&
+                incoming().readByUserIds.hasAll(existing().readByUserIds) &&
+                incoming().readByUserIds.size() <= existing().readByUserIds.size() + 1 &&
+                request.auth.uid in incoming().readByUserIds
+              )
+            )
           )
         );
 

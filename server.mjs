@@ -8,6 +8,7 @@ const DIST_DIR = path.join(__dirname, 'dist');
 const INDEX_FILE = path.join(DIST_DIR, 'index.html');
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
+const CANONICAL_ORIGIN = 'https://vinclub-mobile-ui-vjckkgm4xq-ue.a.run.app';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -15,6 +16,7 @@ const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -51,6 +53,49 @@ function sendFile(res, filePath, isHead, cacheControl) {
   });
 }
 
+let cachedIndexHtml = '';
+try {
+  cachedIndexHtml = fs.readFileSync(INDEX_FILE, 'utf8');
+} catch {
+  cachedIndexHtml = '';
+}
+
+function sendIndexHtml(req, res, isHead) {
+  let html = cachedIndexHtml;
+  if (!html) {
+    try {
+      html = fs.readFileSync(INDEX_FILE, 'utf8');
+      cachedIndexHtml = html;
+    } catch {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+  }
+
+  const forwardedHost = req.headers['x-forwarded-host'] || req.headers.host;
+  const forwardedProto = req.headers['x-forwarded-proto'] || 'https';
+  if (typeof forwardedHost === 'string' && forwardedHost && !forwardedHost.startsWith('localhost')) {
+    const reqOrigin = `${String(forwardedProto).split(',')[0].trim()}://${forwardedHost.split(',')[0].trim()}`;
+    if (reqOrigin !== CANONICAL_ORIGIN) {
+      html = html.split(CANONICAL_ORIGIN).join(reqOrigin);
+    }
+  }
+
+  const buf = Buffer.from(html, 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (isHead) {
+    res.end();
+    return;
+  }
+  res.end(buf);
+}
+
 const server = http.createServer((req, res) => {
   const method = req.method || 'GET';
   if (method !== 'GET' && method !== 'HEAD') {
@@ -84,13 +129,20 @@ const server = http.createServer((req, res) => {
     fs.existsSync(candidate) &&
     fs.statSync(candidate).isFile()
   ) {
-    const isHtml = path.extname(candidate).toLowerCase() === '.html';
-    const cache = isHtml ? 'no-cache' : 'public, max-age=31536000, immutable';
+    const ext = path.extname(candidate).toLowerCase();
+    if (ext === '.html') {
+      sendIndexHtml(req, res, method === 'HEAD');
+      return;
+    }
+    const cache =
+      ext === '.webmanifest'
+        ? 'public, max-age=3600'
+        : 'public, max-age=31536000, immutable';
     sendFile(res, candidate, method === 'HEAD', cache);
     return;
   }
 
-  sendFile(res, INDEX_FILE, method === 'HEAD', 'no-cache');
+  sendIndexHtml(req, res, method === 'HEAD');
 });
 
 server.listen(PORT, HOST, () => {

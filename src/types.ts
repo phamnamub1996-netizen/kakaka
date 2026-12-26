@@ -209,6 +209,14 @@ export interface DirectInboxMessage {
   eventType?: ProjectNotificationEventType;
   projectId?: string;
   projectName?: string;
+  /** Thư là bản hợp đồng yêu cầu hội viên ký điện tử trực tiếp trong Hòm thư */
+  requiresSignature?: boolean;
+  contractCode?: string;
+  contractStatus?: 'pending_signature' | 'signed';
+  signedAt?: number | null;
+  signedByUserId?: string | null;
+  signedByName?: string | null;
+  signatureDataUrl?: string | null;
 }
 
 export interface InterestLogRecord {
@@ -243,6 +251,14 @@ export interface AdminUserRecord {
   avatarUrl: string | null;
   points: number;
   tier?: CardTier;
+  /** Khi bật = true, hạng thẻ do Admin ấn định trực tiếp và áp dụng lãi suất 09:00 theo đúng hạng thẻ đó */
+  tierLockedByAdmin?: boolean;
+  /** Khóa toàn bộ tài khoản hội viên (chặn đăng nhập & mọi thao tác) */
+  accountLocked?: boolean;
+  accountLockReason?: string | null;
+  /** Khóa riêng tính năng rút tiền VNĐ */
+  withdrawLocked?: boolean;
+  withdrawLockReason?: string | null;
   /** Số dư khả dụng (VNĐ) — tách biệt hoàn toàn với vốn khóa ở gói dự án */
   availableBalance?: number;
   /** Tổng vốn gốc đang khóa trong các hợp đồng đầu tư đang hoạt động */
@@ -281,6 +297,9 @@ export type AdminAuditAction =
   | 'settle_contract'
   | 'toggle_interest'
   | 'run_interest_batch'
+  | 'update_tier'
+  | 'toggle_account_lock'
+  | 'toggle_withdraw_lock'
   | 'project_update'
   | 'broadcast_message'
   | 'quick_replies_update'

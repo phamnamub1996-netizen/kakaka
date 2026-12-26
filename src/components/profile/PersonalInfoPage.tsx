@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { copyText } from '../../lib/copyText.js';
 import { initials } from '../../lib/format';
+import { compressAvatarImage } from '../../lib/imageCompress';
 import type { KycState, Member, PersonalInfo } from '../../types';
 import SubPage from './SubPage';
 
@@ -112,7 +113,7 @@ export default function PersonalInfoPage({
     !info.occupation?.trim() ? 'nghề nghiệp' : null,
   ].filter(Boolean) as string[];
 
-  const handleAvatarChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
@@ -120,13 +121,19 @@ export default function PersonalInfoPage({
       setAvatarError('Vui lòng chọn tệp hình ảnh hợp lệ.');
       return;
     }
-    if (member.avatarUrl?.startsWith('blob:')) {
-      URL.revokeObjectURL(member.avatarUrl);
+    try {
+      const compressed = await compressAvatarImage(file);
+      if (member.avatarUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(member.avatarUrl);
+      }
+      setAvatarError('');
+      onAvatarChange(compressed.dataUrl);
+      onNotify(`Đã cập nhật ảnh đại diện (${compressed.compressedSizeKb} KB)`);
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : 'Không thể xử lý ảnh đại diện. Vui lòng thử ảnh khác.',
+      );
     }
-    const nextUrl = URL.createObjectURL(file);
-    setAvatarError('');
-    onAvatarChange(nextUrl);
-    onNotify('Đã cập nhật ảnh đại diện');
   };
 
   const handleRemoveAvatar = () => {

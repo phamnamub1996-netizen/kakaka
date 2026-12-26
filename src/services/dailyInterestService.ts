@@ -136,12 +136,22 @@ export function buildInterestIdempotencyKey(uid: string, dateKey: string): strin
 /**
  * Tính lãi ngày dựa duy nhất trên số dư khả dụng (availableBalance),
  * KHÔNG bao gồm lockedProjectBalance hay vốn đang đầu tư dự án. Làm tròn xuống VNĐ.
+ * Nếu Quản trị viên đã ấn định hạng thẻ (forcedTier), áp dụng đúng lãi suất quy định của hạng thẻ đó.
  */
-export function computeDailyInterest(availableBalance: number): DailyInterestCalculation {
+export function computeDailyInterest(
+  availableBalance: number,
+  forcedTier?: CardTier | null,
+): DailyInterestCalculation {
   const baseBalance = Number.isFinite(availableBalance)
     ? Math.max(0, Math.floor(availableBalance))
     : 0;
-  const tier = getTierForAvailableBalance(baseBalance);
+  const tier: CardTier =
+    forcedTier === 'member' ||
+    forcedTier === 'gold' ||
+    forcedTier === 'platinum' ||
+    forcedTier === 'diamond'
+      ? forcedTier
+      : getTierForAvailableBalance(baseBalance);
   const rate = DAILY_INTEREST_RATES[tier];
   const bps = DAILY_INTEREST_BPS[tier];
   const amount = Math.floor((baseBalance * bps) / 1000);
@@ -165,7 +175,7 @@ export function computeLockedProjectBalance(investments: InvestmentRecord[]): nu
 /**
  * Chốt lãi hàng ngày cho 1 người dùng bằng Firestore Transaction với khóa chống trùng `{uid}_{YYYY-MM-DD}`.
  * - Chỉ tính trên `availableBalance` (đồng bộ 1:1 với `points`), không cộng `lockedProjectBalance`.
- * - Tự động cập nhật `availableBalance`, `totalProfitAccumulated`, `lastInterestDate`, `tier`.
+ * - Tự động áp dụng đúng tỷ lệ lãi của hạng thẻ (bao gồm hạng thẻ do Quản trị viên ấn định).
  * - Ghi bản ghi kiểm toán bất biến vào `users/{uid}/interest_logs/{uid}_{YYYY-MM-DD}`.
  */
 export async function calculateDailyInterestForUser(
@@ -266,9 +276,21 @@ export async function calculateDailyInterestForUser(
             ? userData.availableBalance
             : 0;
 
-      const calc = computeDailyInterest(rawAvailable);
+      const rawStoredTier = userData.tier;
+      const storedTier: CardTier | null =
+        rawStoredTier === 'member' ||
+        rawStoredTier === 'gold' ||
+        rawStoredTier === 'platinum' ||
+        rawStoredTier === 'diamond'
+          ? rawStoredTier
+          : null;
+      const tierLockedByAdmin = userData.tierLockedByAdmin === true && storedTier !== null;
+
+      const calc = computeDailyInterest(rawAvailable, tierLockedByAdmin ? storedTier : null);
       const nextAvailableBalance = Math.min(1_000_000_000_000, calc.baseBalance + calc.amount);
-      const nextTier = getTierForAvailableBalance(nextAvailableBalance);
+      const nextTier = tierLockedByAdmin
+        ? (storedTier as CardTier)
+        : getTierForAvailableBalance(nextAvailableBalance);
       const prevTotalProfit =
         typeof userData.totalProfitAccumulated === 'number' &&
         Number.isFinite(userData.totalProfitAccumulated)

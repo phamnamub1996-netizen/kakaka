@@ -44,8 +44,11 @@ import {
 import { member as baseMember } from '../data/content.js';
 import {
   adminAuditLogsCollection,
+  adminSetUserAccountLockDoc,
   adminSetUserDailyInterestDoc,
+  adminSetUserWithdrawLockDoc,
   adminUpdateKycDoc,
+  adminUpdateUserTierDoc,
   checkIsAdminDoc,
   checkProjectsSeedInitialized,
   createAdminAuditLogDoc,
@@ -74,6 +77,7 @@ import {
   seedDefaultProjectsOnceIfEmpty,
   seedFundProjectsOnceIfMissing,
   settleInvestmentContractDoc,
+  signInboxContractDoc,
   syncUserProfileFields,
   syncUserWalletFields,
   toggleProjectOpenDoc,
@@ -109,6 +113,8 @@ import {
   calculateDailyInterestForAllUsers,
   calculateDailyInterestForUser,
   computeLockedProjectBalance,
+  DAILY_INTEREST_RATES,
+  DAILY_INTEREST_TIER_LABELS,
   getVietnamTimeInfo,
   type DailyInterestBatchSummary,
   type SingleUserDailyInterestResult,
@@ -124,6 +130,7 @@ import type {
   AdminAuditAction,
   AdminAuditLogRecord,
   AdminUserRecord,
+  CardTier,
   CskhChatImage,
   CskhChatMessage,
   DirectInboxMessage,
@@ -502,7 +509,30 @@ export function useAccount() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
-      // Bỏ qua nếu vượt hạn mức localStorage (vd. ảnh quá lớn)
+      try {
+        // Fallback gọn nhẹ khi có nhiều ảnh lớn để không bao giờ mất dữ liệu cơ bản sau khi tải lại
+        const slim: VinClubSharedState = {
+          ...next,
+          cskhMessages: next.cskhMessages.slice(-40).map((m) => ({
+            ...m,
+            images: m.images?.map((img) => ({
+              ...img,
+              url: img.url.length > 60_000 ? '' : img.url,
+            })).filter((img) => img.url.length > 0),
+          })),
+          users: next.users.map((u) => ({
+            ...u,
+            history: u.history.slice(0, 40).map((h) => ({
+              ...h,
+              receiptImage:
+                h.receiptImage && h.receiptImage.length > 60_000 ? undefined : h.receiptImage,
+            })),
+          })),
+        };
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+      } catch {
+        // Bỏ qua nếu trình duyệt khóa bộ nhớ cục bộ
+      }
     }
     try {
       channelRef.current?.postMessage({ type: 'SYNC_STATE', state: next });
@@ -1741,12 +1771,17 @@ export function useAccount() {
     settleMaturedContractsLocal,
   ]);
 
+  const effectiveTier: CardTier =
+    activeUser.tierLockedByAdmin && activeUser.tier
+      ? activeUser.tier
+      : seed.getTierForPoints(availableBalance);
+
   const member: Member = {
     ...profile,
     memberCode: activeUser.memberCode,
     name: activeUser.fullName,
     avatarUrl: activeUser.avatarUrl,
-    tier: seed.getTierForPoints(availableBalance),
+    tier: effectiveTier,
     balance: formatVnd(availableBalance),
     vouchers: activeUser.vouchers.reduce((sum, v) => sum + v.quantity, 0),
     unread: totalUnreadDirect > 0 ? String(totalUnreadDirect) : '0',
@@ -1834,6 +1869,11 @@ export function useAccount() {
 
     activeUserId: activeUser.id,
     member,
+    tierLockedByAdmin: Boolean(activeUser.tierLockedByAdmin),
+    accountLocked: Boolean(activeUser.accountLocked),
+    accountLockReason: activeUser.accountLockReason ?? null,
+    withdrawLocked: Boolean(activeUser.withdrawLocked),
+    withdrawLockReason: activeUser.withdrawLockReason ?? null,
     info: activeUser.info,
     infoLocked: activeUser.infoLocked,
     cards: activeUser.cards,
@@ -1864,6 +1904,88 @@ export function useAccount() {
     directMessages: userDirectMessages,
     unreadNotificationCount,
     unreadInboxCount,
+
+    signInboxContract: async (
+      messageId: string,
+      signatureDataUrl: string,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const uid = sharedRef.current.activeUserId;
+      const currentUser = sharedRef.current.users.find((u) => u.id === uid);
+      const targetMsg = sharedRef.current.directMessages.find((m) => m.id === messageId);
+      if (!currentUser || !targetMsg) {
+        return { ok: false, error: 'Không tìm thấy văn bản hợp đồng trong hòm thư.' };
+      }
+      if (currentUser.accountLocked) {
+        return { ok: false, error: 'Tài khoản đang bị tạm khóa, không thể ký hợp đồng.' };
+      }
+      if (!targetMsg.requiresSignature) {
+        return { ok: false, error: 'Thư này không yêu cầu ký điện tử.' };
+      }
+      if (targetMsg.contractStatus === 'signed') {
+        return { ok: true };
+      }
+      const cleanSig = signatureDataUrl.trim();
+      if (!cleanSig || cleanSig.length > 180_000) {
+        return { ok: false, error: 'Chữ ký điện tử chưa hợp lệ hoặc quá lớn.' };
+      }
+      const signedAt = Date.now();
+      const contractRefId = targetMsg.contractCode || targetMsg.id;
+
+      commitShared((prev) => ({
+        ...prev,
+        directMessages: prev.directMessages.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                contractStatus: 'signed' as const,
+                signedAt,
+                signedByUserId: uid,
+                signedByName: currentUser.fullName,
+                signatureDataUrl: cleanSig,
+                readByUserIds: m.readByUserIds.includes(uid)
+                  ? m.readByUserIds
+                  : [...m.readByUserIds, uid],
+              }
+            : m,
+        ),
+        users: prev.users.map((u) =>
+          u.id === uid
+            ? {
+                ...u,
+                signedContractIds: u.signedContractIds.includes(contractRefId)
+                  ? u.signedContractIds
+                  : [...u.signedContractIds, contractRefId],
+              }
+            : u,
+        ),
+      }));
+
+      if (canSyncActiveToFirestore(uid)) {
+        try {
+          if (remoteDirectMsgIdsRef.current.has(messageId)) {
+            await signInboxContractDoc(messageId, {
+              uid,
+              signerName: currentUser.fullName,
+              signatureDataUrl: cleanSig,
+              signedAt,
+            });
+          }
+          const nextSigned = currentUser.signedContractIds.includes(contractRefId)
+            ? currentUser.signedContractIds
+            : [...currentUser.signedContractIds, contractRefId];
+          runFirestoreAsync(() => syncUserProfileFields(uid, { signedContractIds: nextSigned }), uid);
+        } catch (error) {
+          return {
+            ok: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Không thể đồng bộ chữ ký hợp đồng lên Firestore.',
+          };
+        }
+      }
+      return { ok: true };
+    },
 
     consumeWheelSpin: () =>
       setWheelState((prev) => {
@@ -2430,6 +2552,14 @@ export function useAccount() {
       if (match && match.passwordHash) {
         const valid = await verifyAccountPassword(payload.password, match.passwordHash);
         if (valid) {
+          if (match.accountLocked) {
+            return {
+              ok: false,
+              error: match.accountLockReason
+                ? `Tài khoản đang bị tạm khóa: ${match.accountLockReason}. Vui lòng liên hệ CSKH.`
+                : 'Tài khoản của bạn đang bị Quản trị viên tạm khóa. Vui lòng liên hệ CSKH để được hỗ trợ.',
+            };
+          }
           // Đồng bộ phiên Firebase Auth nếu tài khoản cũng tồn tại trên Firebase
           const fbRes = await signInWithFirebaseUsername(cleanUsername, payload.password);
           const resolvedUid = fbRes.user?.uid ?? match.id;
@@ -2712,9 +2842,15 @@ export function useAccount() {
     redeemGift: ({ cost, ...gift }: Gift) => {
       const uid = sharedRef.current.activeUserId;
       const box: {
-        current: { points: number; vouchers: AdminUserRecord['vouchers']; entry: PointEntry } | null;
+        current: {
+          points: number;
+          vouchers: AdminUserRecord['vouchers'];
+          preserveTier: CardTier | null;
+          entry: PointEntry;
+        } | null;
       } = { current: null };
       updateActiveUser((u) => {
+        if (u.accountLocked) return u;
         if (u.points < cost) return u;
         const owned = u.vouchers.some((v) => v.id === gift.id);
         const nextPoints = u.points - cost;
@@ -2731,7 +2867,12 @@ export function useAccount() {
           status: 'completed',
           vndAmount: cost,
         };
-        box.current = { points: nextPoints, vouchers: nextVouchers, entry };
+        box.current = {
+          points: nextPoints,
+          vouchers: nextVouchers,
+          preserveTier: u.tierLockedByAdmin && u.tier ? u.tier : null,
+          entry,
+        };
         return {
           ...u,
           points: nextPoints,
@@ -2745,6 +2886,7 @@ export function useAccount() {
           await syncUserWalletFields(uid, {
             points: payload.points,
             vouchers: payload.vouchers,
+            preserveTier: payload.preserveTier,
           });
           await createPointTransactionDoc(uid, payload.entry);
         });
@@ -2789,8 +2931,11 @@ export function useAccount() {
     withdrawPoints: (vndAmount: number, bankName: string, last4?: string, txCode?: string) => {
       const uid = sharedRef.current.activeUserId;
       const cleanAmount = Math.max(0, Math.round(vndAmount));
-      const box: { current: { points: number; entry: PointEntry } | null } = { current: null };
+      const box: {
+        current: { points: number; preserveTier: CardTier | null; entry: PointEntry } | null;
+      } = { current: null };
       updateActiveUser((u) => {
+        if (u.accountLocked || u.withdrawLocked) return u;
         if (cleanAmount <= 0 || u.points < cleanAmount) return u;
         const now = new Date();
         const nextPoints = u.points - cleanAmount;
@@ -2807,7 +2952,11 @@ export function useAccount() {
           channel: last4 ? `${bankName} •••• ${last4}` : bankName,
           note: `Yêu cầu rút ${formatVnd(cleanAmount)} · Đang chờ quản trị viên phê duyệt`,
         };
-        box.current = { points: nextPoints, entry };
+        box.current = {
+          points: nextPoints,
+          preserveTier: u.tierLockedByAdmin && u.tier ? u.tier : null,
+          entry,
+        };
         return {
           ...u,
           points: nextPoints,
@@ -2817,7 +2966,10 @@ export function useAccount() {
       if (box.current && canSyncActiveToFirestore(uid)) {
         const payload = box.current;
         runFirestoreAsync(async () => {
-          await syncUserWalletFields(uid, { points: payload.points });
+          await syncUserWalletFields(uid, {
+            points: payload.points,
+            preserveTier: payload.preserveTier,
+          });
           await createPointTransactionDoc(uid, payload.entry);
         });
       }
@@ -2826,7 +2978,9 @@ export function useAccount() {
     earnPoints: (amount: number, title: string, meta?: Partial<PointEntry>) => {
       const uid = sharedRef.current.activeUserId;
       const cleanAmount = Math.max(0, Math.round(amount));
-      const box: { current: { points: number; entry: PointEntry } | null } = { current: null };
+      const box: {
+        current: { points: number; preserveTier: CardTier | null; entry: PointEntry } | null;
+      } = { current: null };
       updateActiveUser((u) => {
         const nextPoints = u.points + cleanAmount;
         const entry: PointEntry = {
@@ -2840,7 +2994,11 @@ export function useAccount() {
           vndAmount: cleanAmount,
           ...meta,
         };
-        box.current = { points: nextPoints, entry };
+        box.current = {
+          points: nextPoints,
+          preserveTier: u.tierLockedByAdmin && u.tier ? u.tier : null,
+          entry,
+        };
         return {
           ...u,
           points: nextPoints,
@@ -2850,7 +3008,10 @@ export function useAccount() {
       if (box.current && canSyncActiveToFirestore(uid)) {
         const payload = box.current;
         runFirestoreAsync(async () => {
-          await syncUserWalletFields(uid, { points: payload.points });
+          await syncUserWalletFields(uid, {
+            points: payload.points,
+            preserveTier: payload.preserveTier,
+          });
           await createPointTransactionDoc(uid, payload.entry);
         });
       }
@@ -2859,8 +3020,11 @@ export function useAccount() {
     spendPoints: (cost: number, title: string, meta?: Partial<PointEntry>) => {
       const uid = sharedRef.current.activeUserId;
       const cleanCost = Math.max(0, Math.round(cost));
-      const box: { current: { points: number; entry: PointEntry } | null } = { current: null };
+      const box: {
+        current: { points: number; preserveTier: CardTier | null; entry: PointEntry } | null;
+      } = { current: null };
       updateActiveUser((u) => {
+        if (u.accountLocked) return u;
         if (cleanCost <= 0 || u.points < cleanCost) return u;
         const nextPoints = u.points - cleanCost;
         const entry: PointEntry = {
@@ -2874,7 +3038,11 @@ export function useAccount() {
           vndAmount: cleanCost,
           ...meta,
         };
-        box.current = { points: nextPoints, entry };
+        box.current = {
+          points: nextPoints,
+          preserveTier: u.tierLockedByAdmin && u.tier ? u.tier : null,
+          entry,
+        };
         return {
           ...u,
           points: nextPoints,
@@ -2884,7 +3052,10 @@ export function useAccount() {
       if (box.current && canSyncActiveToFirestore(uid)) {
         const payload = box.current;
         runFirestoreAsync(async () => {
-          await syncUserWalletFields(uid, { points: payload.points });
+          await syncUserWalletFields(uid, {
+            points: payload.points,
+            preserveTier: payload.preserveTier,
+          });
           await createPointTransactionDoc(uid, payload.entry);
         });
       }
@@ -3014,6 +3185,7 @@ export function useAccount() {
         const box: {
           current: {
             nextPoints?: number;
+            preserveTier: CardTier | null;
             note: string;
             notice: DirectInboxMessage;
           } | null;
@@ -3060,7 +3232,12 @@ export function useAccount() {
             readByUserIds: [],
           };
 
-          box.current = { nextPoints: isDeposit ? nextPoints : undefined, note, notice };
+          box.current = {
+            nextPoints: isDeposit ? nextPoints : undefined,
+            preserveTier: targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null,
+            note,
+            notice,
+          };
 
           return {
             ...prev,
@@ -3084,7 +3261,10 @@ export function useAccount() {
           runFirestoreAsync(async () => {
             await updatePointTransactionStatusDoc(userId, entryId, 'completed', op.note);
             if (op.nextPoints !== undefined) {
-              await syncUserWalletFields(userId, { points: op.nextPoints });
+              await syncUserWalletFields(userId, {
+                points: op.nextPoints,
+                preserveTier: op.preserveTier,
+              });
             }
             await createDirectMessageDoc(op.notice);
           });
@@ -3096,6 +3276,7 @@ export function useAccount() {
         const box: {
           current: {
             nextPoints?: number;
+            preserveTier: CardTier | null;
             note: string;
             notice: DirectInboxMessage;
           } | null;
@@ -3145,7 +3326,12 @@ export function useAccount() {
             readByUserIds: [],
           };
 
-          box.current = { nextPoints: isWithdraw ? nextPoints : undefined, note, notice };
+          box.current = {
+            nextPoints: isWithdraw ? nextPoints : undefined,
+            preserveTier: targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null,
+            note,
+            notice,
+          };
 
           return {
             ...prev,
@@ -3169,7 +3355,10 @@ export function useAccount() {
           runFirestoreAsync(async () => {
             await updatePointTransactionStatusDoc(userId, entryId, 'failed', op.note);
             if (op.nextPoints !== undefined) {
-              await syncUserWalletFields(userId, { points: op.nextPoints });
+              await syncUserWalletFields(userId, {
+                points: op.nextPoints,
+                preserveTier: op.preserveTier,
+              });
             }
             await createDirectMessageDoc(op.notice);
           });
@@ -3182,6 +3371,7 @@ export function useAccount() {
         const box: {
           current: {
             nextPoints: number;
+            preserveTier: CardTier | null;
             entry: PointEntry;
             notice: DirectInboxMessage;
           } | null;
@@ -3240,7 +3430,12 @@ export function useAccount() {
           };
 
           const nextPoints = Math.max(0, targetUser.points + actualDelta);
-          box.current = { nextPoints, entry, notice };
+          box.current = {
+            nextPoints,
+            preserveTier: targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null,
+            entry,
+            notice,
+          };
 
           return {
             ...prev,
@@ -3270,7 +3465,10 @@ export function useAccount() {
         if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
           const op = box.current;
           runFirestoreAsync(async () => {
-            await syncUserWalletFields(userId, { points: op.nextPoints });
+            await syncUserWalletFields(userId, {
+              points: op.nextPoints,
+              preserveTier: op.preserveTier,
+            });
             await createPointTransactionDoc(userId, op.entry);
             await createDirectMessageDoc(op.notice);
           });
@@ -4314,6 +4512,8 @@ export function useAccount() {
         eventType?: ProjectNotificationEventType;
         projectId?: string;
         projectName?: string;
+        requiresSignature?: boolean;
+        contractCode?: string;
       }): Promise<{ ok: boolean; synced: boolean; error?: string; message?: DirectInboxMessage }> => {
         const now = new Date();
         const title = payload.title.trim();
@@ -4321,6 +4521,17 @@ export function useAccount() {
         if (!title || !body) {
           return { ok: false, synced: false, error: 'Vui lòng nhập đầy đủ tiêu đề và nội dung.' };
         }
+        const isContract = Boolean(payload.requiresSignature && payload.kind === 'inbox');
+        if (isContract && payload.targetUserId === 'all') {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Bản hợp đồng cần ký điện tử phải chọn cụ thể 1 hội viên nhận.',
+          };
+        }
+        const resolvedContractCode = isContract
+          ? (payload.contractCode?.trim() || `HD-${todayIso().replace(/-/g, '')}-${String(now.getTime()).slice(-4)}`)
+          : undefined;
         let created: DirectInboxMessage | null = null;
         commitShared((prev) => {
           const targetUser =
@@ -4346,6 +4557,9 @@ export function useAccount() {
             eventType: payload.eventType,
             projectId: payload.projectId,
             projectName: payload.projectName,
+            requiresSignature: isContract,
+            contractCode: resolvedContractCode,
+            contractStatus: isContract ? 'pending_signature' : undefined,
           };
           created = msg;
           return {
@@ -4359,7 +4573,9 @@ export function useAccount() {
             action: 'broadcast_message',
             targetUserId: payload.targetUserId === 'all' ? null : payload.targetUserId,
             targetLabel: createdMsg.targetUserName ?? 'Toàn bộ hội viên',
-            summary: `Gửi ${payload.kind === 'inbox' ? 'Hòm thư' : 'Thông báo'}: "${title}"`,
+            summary: isContract
+              ? `Gửi Hợp đồng cần ký (${resolvedContractCode}): "${title}"`
+              : `Gửi ${payload.kind === 'inbox' ? 'Hòm thư' : 'Thông báo'}: "${title}"`,
           });
         }
         if (
@@ -4384,6 +4600,191 @@ export function useAccount() {
           }
         }
         return { ok: true, synced: false, message: created ?? undefined };
+      },
+
+      updateUserTier: async (
+        userId: string,
+        nextTierSelection: CardTier | 'auto',
+      ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        const target = sharedRef.current.users.find((u) => u.id === userId);
+        if (!target) {
+          return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
+        }
+        const isAuto = nextTierSelection === 'auto';
+        const resolvedTier: CardTier = isAuto
+          ? seed.getTierForPoints(target.points)
+          : nextTierSelection;
+        const tierLockedByAdmin = !isAuto;
+        const rate = DAILY_INTEREST_RATES[resolvedTier];
+        const tierLabel = DAILY_INTEREST_TIER_LABELS[resolvedTier];
+        const now = new Date();
+
+        const notice: DirectInboxMessage = {
+          id: `dm-tier-${now.getTime()}`,
+          kind: 'notification',
+          targetUserId: userId,
+          targetUserName: target.fullName,
+          title: `Cập nhật hạng thẻ: ${tierLabel} (${rate}%/ngày)`,
+          body: isAuto
+            ? `Hạng thẻ của bạn được chuyển về chế độ tự động theo số dư hiện tại (${tierLabel} · lãi suất 09:00 là ${rate}%/ngày).`
+            : `Quản trị viên đã cập nhật hạng thẻ của bạn lên ${tierLabel}. Hệ thống tự động áp dụng đúng mức lãi suất 09:00 của hạng ${tierLabel} (${rate}%/ngày trên số dư khả dụng).`,
+          sender: 'Ban Quản trị VinClub',
+          createdAt: now.getTime(),
+          date: todayIso(),
+          time: nowTimeStr(now),
+          readByUserIds: [],
+        };
+
+        commitShared((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === userId ? { ...u, tier: resolvedTier, tierLockedByAdmin } : u,
+          ),
+          directMessages: [notice, ...prev.directMessages],
+        }));
+
+        recordAdminAudit({
+          action: 'update_tier',
+          targetUserId: userId,
+          targetLabel: target.fullName,
+          summary: isAuto
+            ? `Chuyển hạng thẻ về tự động (${tierLabel} · ${rate}%/ngày)`
+            : `Đổi hạng thẻ thành ${tierLabel} (lãi suất ${rate}%/ngày)`,
+        });
+
+        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+          try {
+            await adminUpdateUserTierDoc(userId, resolvedTier, tierLockedByAdmin);
+            await createDirectMessageDoc(notice).catch(() => undefined);
+            return { ok: true, synced: true };
+          } catch (error) {
+            return {
+              ok: false,
+              synced: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể đồng bộ hạng thẻ lên Firestore.',
+            };
+          }
+        }
+        return { ok: true, synced: false };
+      },
+
+      setUserAccountLock: async (
+        userId: string,
+        locked: boolean,
+        reason?: string,
+      ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        const target = sharedRef.current.users.find((u) => u.id === userId);
+        if (!target) {
+          return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
+        }
+        const cleanReason = locked
+          ? reason?.trim() || 'Tài khoản đang được tạm khóa bởi Quản trị viên để rà soát bảo mật.'
+          : null;
+
+        commitShared((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === userId
+              ? { ...u, accountLocked: locked, accountLockReason: cleanReason }
+              : u,
+          ),
+        }));
+
+        recordAdminAudit({
+          action: 'toggle_account_lock',
+          targetUserId: userId,
+          targetLabel: target.fullName,
+          summary: locked
+            ? `Khóa tài khoản hội viên${cleanReason ? ` — Lý do: ${cleanReason}` : ''}`
+            : 'Mở khóa tài khoản hội viên',
+        });
+
+        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+          try {
+            await adminSetUserAccountLockDoc(userId, locked, cleanReason);
+            return { ok: true, synced: true };
+          } catch (error) {
+            return {
+              ok: false,
+              synced: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể cập nhật trạng thái khóa tài khoản lên Firestore.',
+            };
+          }
+        }
+        return { ok: true, synced: false };
+      },
+
+      setUserWithdrawLock: async (
+        userId: string,
+        locked: boolean,
+        reason?: string,
+      ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        const target = sharedRef.current.users.find((u) => u.id === userId);
+        if (!target) {
+          return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
+        }
+        const cleanReason = locked
+          ? reason?.trim() || 'Tính năng rút tiền đang tạm khóa để kiểm tra đối soát. Vui lòng liên hệ CSKH.'
+          : null;
+        const now = new Date();
+        const notice: DirectInboxMessage = {
+          id: `dm-wdlock-${now.getTime()}`,
+          kind: 'notification',
+          targetUserId: userId,
+          targetUserName: target.fullName,
+          title: locked ? 'Tạm khóa tính năng rút tiền VNĐ' : 'Đã mở lại tính năng rút tiền VNĐ',
+          body: locked
+            ? `Quản trị viên đã tạm khóa tính năng rút tiền trên tài khoản của bạn. Lý do: ${cleanReason}`
+            : 'Tính năng rút tiền VNĐ trên tài khoản của bạn đã được mở lại bình thường.',
+          sender: 'Ban Quản trị VinClub',
+          createdAt: now.getTime(),
+          date: todayIso(),
+          time: nowTimeStr(now),
+          readByUserIds: [],
+        };
+
+        commitShared((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === userId
+              ? { ...u, withdrawLocked: locked, withdrawLockReason: cleanReason }
+              : u,
+          ),
+          directMessages: [notice, ...prev.directMessages],
+        }));
+
+        recordAdminAudit({
+          action: 'toggle_withdraw_lock',
+          targetUserId: userId,
+          targetLabel: target.fullName,
+          summary: locked
+            ? `Khóa tính năng rút tiền${cleanReason ? ` — Lý do: ${cleanReason}` : ''}`
+            : 'Mở khóa tính năng rút tiền',
+        });
+
+        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+          try {
+            await adminSetUserWithdrawLockDoc(userId, locked, cleanReason);
+            await createDirectMessageDoc(notice).catch(() => undefined);
+            return { ok: true, synced: true };
+          } catch (error) {
+            return {
+              ok: false,
+              synced: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể cập nhật trạng thái khóa rút tiền lên Firestore.',
+            };
+          }
+        }
+        return { ok: true, synced: false };
       },
 
       toggleUserDailyInterest: async (

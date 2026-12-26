@@ -36,6 +36,9 @@ const ACTION_LABELS: Record<string, { label: string; badgeCls: string }> = {
   broadcast_message: { label: 'Gửi Thông báo', badgeCls: 'bg-purple-50 text-purple-700' },
   quick_replies_update: { label: 'Tin nhắn nhanh', badgeCls: 'bg-teal-50 text-teal-700' },
   referral_config_update: { label: 'Mã giới thiệu', badgeCls: 'bg-slate-100 text-slate-700' },
+  update_tier: { label: 'Đổi hạng thẻ', badgeCls: 'bg-amber-50 text-amber-800' },
+  toggle_account_lock: { label: 'Khóa/Mở tài khoản', badgeCls: 'bg-rose-50 text-rose-700' },
+  toggle_withdraw_lock: { label: 'Khóa/Mở rút tiền', badgeCls: 'bg-orange-50 text-orange-700' },
 };
 
 function formatAuditTime(ts: number): string {

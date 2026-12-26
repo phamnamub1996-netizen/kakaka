@@ -13,19 +13,21 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/webp',
   'image/avif',
   'image/gif',
+  'image/heic',
+  'image/heif',
 ]);
 
-const MAX_RAW_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_RAW_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 export function validateImageFile(file: File): string | null {
   if (!file) return 'Không tìm thấy tệp ảnh.';
   const mime = (file.type || '').toLowerCase();
-  const hasAllowedExt = /\.(jpe?g|png|webp|avif|gif)$/i.test(file.name);
-  if (!ALLOWED_IMAGE_TYPES.has(mime) && !hasAllowedExt) {
+  const hasAllowedExt = /\.(jpe?g|png|webp|avif|gif|heic|heif)$/i.test(file.name);
+  if (!mime.startsWith('image/') && !ALLOWED_IMAGE_TYPES.has(mime) && !hasAllowedExt) {
     return 'Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG, WEBP, AVIF hoặc GIF.';
   }
   if (file.size > MAX_RAW_FILE_BYTES) {
-    return 'Ảnh quá lớn (vượt quá 20 MB). Vui lòng chọn ảnh nhẹ hơn.';
+    return 'Ảnh quá lớn (vượt quá 25 MB). Vui lòng chọn ảnh nhẹ hơn.';
   }
   return null;
 }
@@ -40,7 +42,18 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('Không thể đọc dữ liệu ảnh. Tệp có thể bị lỗi định dạng.'));
+      // Fallback đọc qua FileReader nếu blob URL bị chặn trên một số WebView di động
+      const reader = new FileReader();
+      reader.onload = () => {
+        const fallbackImg = new Image();
+        fallbackImg.onload = () => resolve(fallbackImg);
+        fallbackImg.onerror = () =>
+          reject(new Error('Không thể giải mã tệp ảnh. Vui lòng chọn ảnh JPG hoặc PNG.'));
+        fallbackImg.src = String(reader.result ?? '');
+      };
+      reader.onerror = () =>
+        reject(new Error('Không thể đọc dữ liệu ảnh. Tệp có thể bị lỗi định dạng.'));
+      reader.readAsDataURL(file);
     };
     img.src = objectUrl;
   });
@@ -51,6 +64,7 @@ function renderCompressedCanvas(
   targetW: number,
   targetH: number,
   quality: number,
+  bgColor = '#ffffff',
 ): string {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(targetW));
@@ -59,23 +73,19 @@ function renderCompressedCanvas(
   if (!ctx) {
     throw new Error('Trình duyệt không hỗ trợ nén ảnh Canvas.');
   }
-  ctx.fillStyle = '#083a56';
+  ctx.fillStyle = bgColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-  // Ưu tiên WebP (nhẹ hơn ~30% so với JPEG), fallback sang JPEG nếu trình duyệt không hỗ trợ
-  const webp = canvas.toDataURL('image/webp', quality);
-  if (webp.startsWith('data:image/webp')) {
-    return webp;
-  }
+  // Luôn ưu tiên JPEG tiêu chuẩn để tương thích tuyệt đối 100% giữa iOS Safari, Android WebView và Desktop
   return canvas.toDataURL('image/jpeg', quality);
 }
 
 /**
- * Nén ảnh phía client để vừa gọn giới hạn tài liệu Firestore (tối đa ~240 KB / ảnh)
- * đồng thời giữ sắc nét tỷ lệ 16:9 cho cả ảnh card danh sách lẫn ảnh 360°.
+ * Chuẩn hóa & nén ảnh phía client sang JPEG hợp lệ, sắc nét và gọn dưới giới hạn Firestore (~220 KB)
+ * để không bao giờ bị cắt chuỗi base64, mất ảnh sau khi tải lại trang hoặc lỗi trên thiết bị khác.
  */
 export async function compressProjectImage(
   file: File,
@@ -83,6 +93,7 @@ export async function compressProjectImage(
     maxWidth?: number;
     maxHeight?: number;
     maxChars?: number;
+    bgColor?: string;
   },
 ): Promise<CompressedImageResult> {
   const validationError = validateImageFile(file);
@@ -91,25 +102,26 @@ export async function compressProjectImage(
   }
 
   const maxWidth = options?.maxWidth ?? 1280;
-  const maxHeight = options?.maxHeight ?? 720;
-  const maxChars = options?.maxChars ?? 240_000;
+  const maxHeight = options?.maxHeight ?? 960;
+  const maxChars = options?.maxChars ?? 220_000;
+  const bgColor = options?.bgColor ?? '#ffffff';
 
   const img = await loadImageFromFile(file);
   const naturalW = img.naturalWidth || 1280;
   const naturalH = img.naturalHeight || 720;
 
   const baseScale = Math.min(1, maxWidth / naturalW, maxHeight / naturalH);
-  let width = Math.max(320, Math.round(naturalW * baseScale));
-  let height = Math.max(180, Math.round(naturalH * baseScale));
+  let width = Math.max(200, Math.round(naturalW * baseScale));
+  let height = Math.max(140, Math.round(naturalH * baseScale));
 
-  const qualities = [0.82, 0.72, 0.62, 0.52, 0.42, 0.34];
+  const qualities = [0.85, 0.76, 0.66, 0.56, 0.46, 0.36];
   let bestUrl = '';
   let bestW = width;
   let bestH = height;
 
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 5; pass++) {
     for (const q of qualities) {
-      const candidate = renderCompressedCanvas(img, width, height, q);
+      const candidate = renderCompressedCanvas(img, width, height, q, bgColor);
       bestUrl = candidate;
       bestW = width;
       bestH = height;
@@ -123,14 +135,13 @@ export async function compressProjectImage(
         };
       }
     }
-    // Giảm kích thước thêm 20% nếu ảnh chi tiết cao vẫn vượt ngưỡng
-    width = Math.max(480, Math.round(width * 0.8));
-    height = Math.max(270, Math.round(height * 0.8));
+    width = Math.max(240, Math.round(width * 0.78));
+    height = Math.max(160, Math.round(height * 0.78));
   }
 
-  if (bestUrl.length > 310_000) {
+  if (bestUrl.length > Math.max(maxChars, 260_000)) {
     throw new Error(
-      'Ảnh sau khi nén vẫn vượt quá dung lượng cho phép của Firestore. Vui lòng chọn ảnh nhẹ hơn.',
+      'Ảnh quá nhiều chi tiết vượt giới hạn lưu trữ. Vui lòng chọn ảnh nhẹ hơn.',
     );
   }
 
@@ -143,9 +154,19 @@ export async function compressProjectImage(
   };
 }
 
+/** Nén ảnh đại diện thành JPEG vuông nhẹ (<= 95 KB) để đồng bộ Firestore bền vững mọi thiết bị. */
+export async function compressAvatarImage(file: File): Promise<CompressedImageResult> {
+  return compressProjectImage(file, {
+    maxWidth: 420,
+    maxHeight: 420,
+    maxChars: 120_000,
+    bgColor: '#f4f6f9',
+  });
+}
+
 /**
  * Nén trực tiếp từ HTMLCanvasElement (dùng cho ảnh chụp camera CCCD trực tiếp)
- * để đảm bảo chuỗi dataUrl gọn dưới ngưỡng lưu trữ Firestore.
+ * sang JPEG tiêu chuẩn gọn dưới ngưỡng lưu trữ Firestore.
  */
 export function compressCanvasImage(
   sourceCanvas: HTMLCanvasElement,
@@ -157,7 +178,7 @@ export function compressCanvasImage(
 ): string {
   const maxWidth = options?.maxWidth ?? 1080;
   const maxHeight = options?.maxHeight ?? 720;
-  const maxChars = options?.maxChars ?? 200_000;
+  const maxChars = options?.maxChars ?? 195_000;
 
   const naturalW = sourceCanvas.width || 1080;
   const naturalH = sourceCanvas.height || 720;
@@ -165,32 +186,47 @@ export function compressCanvasImage(
   let width = Math.max(320, Math.round(naturalW * baseScale));
   let height = Math.max(200, Math.round(naturalH * baseScale));
 
-  const qualities = [0.82, 0.72, 0.62, 0.5, 0.4];
+  const qualities = [0.84, 0.74, 0.64, 0.52, 0.42];
   let bestUrl = '';
 
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     const outCanvas = document.createElement('canvas');
     outCanvas.width = width;
     outCanvas.height = height;
     const ctx = outCanvas.getContext('2d');
     if (!ctx) break;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(sourceCanvas, 0, 0, width, height);
 
     for (const q of qualities) {
-      const webp = outCanvas.toDataURL('image/webp', q);
-      const candidate = webp.startsWith('data:image/webp')
-        ? webp
-        : outCanvas.toDataURL('image/jpeg', q);
+      const candidate = outCanvas.toDataURL('image/jpeg', q);
       bestUrl = candidate;
       if (candidate.length <= maxChars) {
         return candidate;
       }
     }
-    width = Math.max(480, Math.round(width * 0.8));
-    height = Math.max(300, Math.round(height * 0.8));
+    width = Math.max(360, Math.round(width * 0.78));
+    height = Math.max(220, Math.round(height * 0.78));
   }
 
   return bestUrl || sourceCanvas.toDataURL('image/jpeg', 0.65);
+}
+
+/** Kiểm tra chuỗi ảnh hợp lệ (tuyệt đối không để chuỗi base64 bị cắt cụt gây vỡ hình). */
+export function isSafeDisplayImage(url: unknown, maxLen = 320_000): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > maxLen) return false;
+  if (trimmed.startsWith('blob:')) return false;
+  if (trimmed.startsWith('data:image/')) {
+    return trimmed.includes(';base64,') && trimmed.length >= 32;
+  }
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  );
 }

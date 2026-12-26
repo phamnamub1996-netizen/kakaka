@@ -3,23 +3,30 @@
   "short_name": "VinClub",
   "description": "Ứng dụng hội viên VinClub quản lý hạng thẻ, số dư VNĐ, gói dự án Vinhomes, VinFast, Vinpearl, Quỹ VinGroup và CSKH 24/7.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f4f6f9",
-  "theme_color": "#083a56",
+  "background_color": "#1e2024",
+  "theme_color": "#1e2024",
   "lang": "vi",
   "icons": [
     {
-      "src": "/assets/aistudio/IMG_1947_2786c707.png",
+      "src": "/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/IMG_1947_2786c707.png",
+      "src": "/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

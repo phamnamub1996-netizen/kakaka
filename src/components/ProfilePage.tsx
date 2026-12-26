@@ -377,6 +377,9 @@ export default function ProfilePage({
           cards={account.cards}
           hasWithdrawPin={account.hasWithdrawPin}
           hasWithdrawPinHash={account.hasWithdrawPinHash}
+          withdrawLocked={account.withdrawLocked}
+          withdrawLockReason={account.withdrawLockReason}
+          onOpenChat={onOpenChat}
           onVerifyPin={account.verifyWithdrawPin}
           onConfirmWithdraw={(vndAmount, bankName, last4, txCode) =>
             account.withdrawPoints(vndAmount, bankName, last4, txCode)
@@ -439,12 +442,17 @@ export default function ProfilePage({
       {view === 'inbox' && (
         <InboxPage
           activeUserId={account.activeUserId}
+          memberName={member.name}
           messages={account.directMessages}
+          savedSignature={account.signature}
+          onSaveSignature={account.saveSignature}
+          onSignContract={account.signInboxContract}
           onMarkRead={account.markDirectMessageRead}
           onMarkAllRead={() => {
             account.markAllDirectMessagesRead('inbox');
             onNotify('Đã đánh dấu đọc tất cả thư');
           }}
+          onNotify={onNotify}
           onBack={back}
         />
       )}

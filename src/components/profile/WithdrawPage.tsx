@@ -19,6 +19,9 @@ interface WithdrawPageProps {
   cards: LinkedCard[];
   hasWithdrawPin: boolean;
   hasWithdrawPinHash?: boolean;
+  withdrawLocked?: boolean;
+  withdrawLockReason?: string | null;
+  onOpenChat?: (preset?: string) => void;
   onVerifyPin: (pin: string) => Promise<boolean>;
   onConfirmWithdraw: (vndAmount: number, bankName: string, last4?: string, txCode?: string) => void;
   onLinkCard: () => void;
@@ -62,6 +65,9 @@ export default function WithdrawPage({
   cards,
   hasWithdrawPin,
   hasWithdrawPinHash,
+  withdrawLocked,
+  withdrawLockReason,
+  onOpenChat,
   onVerifyPin,
   onConfirmWithdraw,
   onLinkCard,
@@ -83,7 +89,7 @@ export default function WithdrawPage({
 
   const selectedCard = cards.find((c) => c.id === selectedCardId) ?? defaultCard;
   const vndAmount = Number(rawVnd.replace(/\D/g, '')) || 0;
-  const isValid = vndAmount >= MIN_VND && vndAmount <= points && Boolean(selectedCard);
+  const isValid = !withdrawLocked && vndAmount >= MIN_VND && vndAmount <= points && Boolean(selectedCard);
 
   const handleVndInput = (value: string) => {
     const digits = value.replace(/\D/g, '').slice(0, 12);
@@ -92,7 +98,7 @@ export default function WithdrawPage({
   };
 
   const executeWithdraw = () => {
-    if (!selectedCard) return;
+    if (withdrawLocked || !selectedCard) return;
     const now = new Date();
     const txCode = `RUT-${String(now.getTime()).slice(-6)}`;
     onConfirmWithdraw(vndAmount, selectedCard.bank, selectedCard.last4, txCode);
@@ -117,6 +123,13 @@ export default function WithdrawPage({
   };
 
   const handleStartWithdraw = () => {
+    if (withdrawLocked) {
+      setError(
+        withdrawLockReason ||
+          'Tính năng rút tiền đang được Quản trị viên tạm khóa. Vui lòng liên hệ CSKH để được hỗ trợ.',
+      );
+      return;
+    }
     if (!selectedCard) {
       setError('Vui lòng liên kết thẻ ngân hàng để nhận tiền.');
       return;
@@ -254,6 +267,36 @@ export default function WithdrawPage({
             <p className="text-[12.5px] font-semibold text-[#f0d394]">Miễn phí</p>
           </div>
         </section>
+
+        {withdrawLocked && (
+          <section className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-900 shadow-xs">
+            <div className="flex items-start gap-2.5">
+              <Lock size={18} className="mt-0.5 shrink-0 text-red-600" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-bold text-red-800">
+                  Tính năng rút tiền đang tạm khóa
+                </p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-red-700">
+                  {withdrawLockReason ||
+                    'Quản trị viên đã tạm khóa chức năng rút tiền trên tài khoản này để rà soát đối soát.'}
+                </p>
+                {onOpenChat && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenChat(
+                        'Chào CSKH, tài khoản của tôi đang bị tạm khóa tính năng rút tiền. Nhờ hỗ trợ kiểm tra giúp tôi.',
+                      )
+                    }
+                    className="mt-2.5 inline-flex h-9 items-center rounded-xl bg-red-600 px-3.5 text-[12.5px] font-semibold text-white hover:bg-red-700"
+                  >
+                    Liên hệ CSKH hỗ trợ
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Nhập số tiền cần rút */}
         <section className="rounded-2xl bg-white p-4 shadow-sm">
@@ -420,12 +463,13 @@ export default function WithdrawPage({
 
         <button
           type="button"
+          disabled={withdrawLocked}
           onClick={handleStartWithdraw}
-          className={`h-12 w-full rounded-full text-[14.5px] font-semibold text-white shadow-sm transition active:scale-[0.98] ${
+          className={`h-12 w-full rounded-full text-[14.5px] font-semibold text-white shadow-sm transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
             isValid ? 'bg-brand-deep hover:bg-brand' : 'bg-brand-deep/45'
           }`}
         >
-          Rút tiền · {formatVnd(vndAmount)}
+          {withdrawLocked ? 'Tính năng rút tiền đang tạm khóa' : `Rút tiền · ${formatVnd(vndAmount)}`}
         </button>
       </div>
 

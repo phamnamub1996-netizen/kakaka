@@ -255,7 +255,17 @@ export async function settleMaturedContractInFirestore(
         Math.round(Number(userData.totalProfitAccumulated ?? 0)),
       );
       const nextTotalProfit = currentTotalProfit + profit;
-      const nextTier = getTierForAvailableBalance(nextPoints);
+      const storedTier =
+        userData.tier === 'member' ||
+        userData.tier === 'gold' ||
+        userData.tier === 'platinum' ||
+        userData.tier === 'diamond'
+          ? userData.tier
+          : null;
+      const nextTier =
+        userData.tierLockedByAdmin === true && storedTier
+          ? storedTier
+          : getTierForAvailableBalance(nextPoints);
       const settledAt = Date.now();
 
       const brand = String(invData.brand ?? 'VinClub');

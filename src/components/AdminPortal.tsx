@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
   Bell,
   BellRing,
   Building2,
@@ -9,16 +10,21 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Cloud,
   Coins,
+  Crown,
   Eye,
   EyeOff,
   FileCheck2,
+  FileSignature,
   Headset,
   ImagePlus,
   Inbox,
   LayoutDashboard,
+  Lock,
   LogOut,
   Mail,
   Minus,
@@ -31,6 +37,7 @@ import {
   SlidersHorizontal,
   Timer,
   Trash2,
+  Unlock,
   UserCheck,
   Users,
   X,
@@ -50,6 +57,7 @@ import { playSoftNotificationChime } from '../lib/soundAlert';
 import {
   computeDailyInterest,
   computeLockedProjectBalance,
+  DAILY_INTEREST_RATES,
   DAILY_INTEREST_TIER_LABELS,
   getVietnamTimeInfo,
   type DailyInterestBatchSummary,
@@ -60,6 +68,7 @@ import {
 } from '../services/contractPayoutService';
 import type {
   AdminUserRecord,
+  CardTier,
   CskhChatImage,
   DirectMessageKind,
   InvestmentBrand,
@@ -101,35 +110,59 @@ interface AdminPortalProps {
 
 const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof Users }[] = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
-  { id: 'users', label: 'Người dùng & KYC', icon: Users },
-  { id: 'approvals', label: 'Phê duyệt Nạp / Rút', icon: CheckCircle2 },
-  { id: 'contracts', label: 'Hợp đồng & Tất toán', icon: FileCheck2 },
+  { id: 'users', label: 'Hội viên', icon: Users },
+  { id: 'approvals', label: 'Nạp / Rút', icon: CheckCircle2 },
+  { id: 'contracts', label: 'Hợp đồng', icon: FileCheck2 },
   { id: 'projects', label: 'Gói dự án', icon: Building2 },
-  { id: 'cskh', label: 'CSKH trực tiếp', icon: Headset },
-  { id: 'broadcast', label: 'Thông báo & Hòm thư', icon: Mail },
-  { id: 'system', label: 'Hệ thống & Nhật ký', icon: SlidersHorizontal },
+  { id: 'cskh', label: 'CSKH', icon: Headset },
+  { id: 'broadcast', label: 'Hòm thư & HĐ ký', icon: Mail },
+  { id: 'system', label: 'Hệ thống', icon: SlidersHorizontal },
 ];
 
-const BROADCAST_TEMPLATES = [
+const BROADCAST_TEMPLATES: {
+  label: string;
+  kind: DirectMessageKind;
+  requiresSignature?: boolean;
+  title: string;
+  body: string;
+}[] = [
+  {
+    label: 'Hợp đồng cần ký',
+    kind: 'inbox',
+    requiresSignature: true,
+    title: 'Hợp đồng thỏa thuận quyền lợi Hội viên VinClub',
+    body: 'Kính gửi Quý hội viên,\n\nBan Quản trị VinClub gửi tới Quý khách bản Hợp đồng xác nhận quyền lợi hội viên & điều khoản hưởng lãi suất ưu đãi theo hạng thẻ.\n\nVui lòng kiểm tra kỹ nội dung và thực hiện ký điện tử trực tiếp ngay bên dưới để hợp đồng chính thức có hiệu lực.',
+  },
   {
     label: 'Thông báo bảo trì',
-    kind: 'notification' as DirectMessageKind,
+    kind: 'notification',
     title: 'Thông báo nâng cấp hệ thống đối soát VNĐ',
     body: 'Hệ thống VinClub vừa hoàn tất nâng cấp tốc độ xử lý nạp tiền và rút tiền VNĐ. Mọi quyền lợi hội viên được giữ nguyên và bảo mật tuyệt đối.',
   },
   {
     label: 'Thư ưu đãi đặc quyền',
-    kind: 'inbox' as DirectMessageKind,
+    kind: 'inbox',
     title: 'Thư mời trải nghiệm gói đầu tư ưu đãi mới',
     body: 'Kính gửi Quý hội viên, VinClub trân trọng giới thiệu các gói dự án đầu tư mới thuộc hệ sinh thái Vinhomes, VinFast và Vinpearl với mức lợi nhuận hấp dẫn. Vui lòng truy cập mục Trang chủ để xem chi tiết.',
   },
   {
     label: 'Nhắc định danh KYC',
-    kind: 'inbox' as DirectMessageKind,
+    kind: 'inbox',
     title: 'Hướng dẫn hoàn tất định danh CCCD (KYC)',
     body: 'Để đảm bảo an toàn giao dịch rút tiền VNĐ và ký kết hợp đồng điện tử, Quý hội viên vui lòng hoàn tất cập nhật thông tin cá nhân và xác thực CCCD trong mục Cá nhân.',
   },
 ];
+
+const TIER_BADGE_META: Record<CardTier, { label: string; cls: string }> = {
+  member: { label: 'Member', cls: 'bg-slate-100 text-slate-700' },
+  gold: { label: 'Gold', cls: 'bg-amber-50 text-amber-800 border border-amber-200' },
+  platinum: { label: 'Platinum', cls: 'bg-sky-50 text-sky-800 border border-sky-200' },
+  diamond: { label: 'Diamond', cls: 'bg-violet-50 text-violet-800 border border-violet-200' },
+};
+
+function getEffectiveUserTier(user: AdminUserRecord): CardTier {
+  return user.tierLockedByAdmin && user.tier ? user.tier : getTierForPoints(user.points);
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -160,7 +193,14 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
   const [tierFilter, setTierFilter] = useState<'all' | 'member' | 'gold' | 'platinum' | 'diamond'>('all');
   const [userKycFilter, setUserKycFilter] = useState<'all' | 'pending' | 'verified' | 'unverified'>('all');
   const [interestFilter, setInterestFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [lockFilter, setLockFilter] = useState<'all' | 'account_locked' | 'withdraw_locked'>('all');
+  const [showOverviewAnalytics, setShowOverviewAnalytics] = useState(false);
   const [detailUserId, setDetailUserId] = useState<string | null>(null);
+  const [detailModalTab, setDetailModalTab] = useState<'controls' | 'profile' | 'history'>('controls');
+  const [tierBusy, setTierBusy] = useState(false);
+  const [lockBusy, setLockBusy] = useState<'account' | 'withdraw' | null>(null);
+  const [accountLockReasonDraft, setAccountLockReasonDraft] = useState('');
+  const [withdrawLockReasonDraft, setWithdrawLockReasonDraft] = useState('');
   const [adjustTargetId, setAdjustTargetId] = useState<string | null>(null);
   const [adjustOp, setAdjustOp] = useState<'add' | 'sub'>('add');
   const [adjustRawAmount, setAdjustRawAmount] = useState('500000');
@@ -232,12 +272,15 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
   const [cskhOnlyUnread, setCskhOnlyUnread] = useState(false);
   const prevAdminUnreadRef = useRef<number | null>(null);
 
-  // 5. Broadcast 1-way notifications & inbox state
-  const [msgKind, setMsgKind] = useState<DirectMessageKind>('notification');
+  // 5. Broadcast 1-way notifications, inbox & e-sign contracts state
+  const [msgKind, setMsgKind] = useState<DirectMessageKind>('inbox');
   const [msgTargetId, setMsgTargetId] = useState<'all' | string>('all');
   const [msgSender, setMsgSender] = useState('Ban Quản trị VinClub');
   const [msgTitle, setMsgTitle] = useState('');
   const [msgBody, setMsgBody] = useState('');
+  const [msgRequiresSignature, setMsgRequiresSignature] = useState(false);
+  const [msgContractCode, setMsgContractCode] = useState('');
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
 
   // Computed aggregates
   const allPointRequests = useMemo(() => {
@@ -363,11 +406,6 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     [admin.directMessages],
   );
 
-  const totalSystemBalance = useMemo(
-    () => admin.users.reduce((sum, u) => sum + u.points, 0),
-    [admin.users],
-  );
-
   const enabledDailyInterestCount = useMemo(
     () => admin.users.filter((u) => Boolean(u.dailyInterestEnabled)).length,
     [admin.users],
@@ -380,7 +418,9 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
         if (userKycFilter !== 'all' && u.kyc.status !== userKycFilter) return false;
         if (interestFilter === 'enabled' && !u.dailyInterestEnabled) return false;
         if (interestFilter === 'disabled' && Boolean(u.dailyInterestEnabled)) return false;
-        const tierKey = getTierForPoints(u.points);
+        if (lockFilter === 'account_locked' && !u.accountLocked) return false;
+        if (lockFilter === 'withdraw_locked' && !u.withdrawLocked) return false;
+        const tierKey = getEffectiveUserTier(u);
         if (tierFilter !== 'all' && tierKey !== tierFilter) return false;
         if (!q) return true;
         return (
@@ -400,7 +440,7 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
         if (aPend !== bPend) return aPend - bPend;
         return 0;
       });
-  }, [admin.users, userSearch, tierFilter, userKycFilter, interestFilter]);
+  }, [admin.users, userSearch, tierFilter, userKycFilter, interestFilter, lockFilter]);
 
   const filteredApprovals = useMemo(
     () =>
@@ -792,28 +832,123 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     }
   };
 
-  const handleSendOneWay = (e: FormEvent) => {
+  const openUserDetail = (user: AdminUserRecord) => {
+    setDetailUserId(user.id);
+    setDetailModalTab('controls');
+    setAccountLockReasonDraft(user.accountLockReason ?? '');
+    setWithdrawLockReasonDraft(user.withdrawLockReason ?? '');
+  };
+
+  const handleChangeUserTier = async (user: AdminUserRecord, nextTier: CardTier | 'auto') => {
+    if (tierBusy) return;
+    setTierBusy(true);
+    try {
+      const res = await admin.updateUserTier(user.id, nextTier);
+      if (res.ok) {
+        const label =
+          nextTier === 'auto'
+            ? 'Tự động theo số dư'
+            : `${DAILY_INTEREST_TIER_LABELS[nextTier]} (${DAILY_INTEREST_RATES[nextTier]}%/ngày)`;
+        onNotify(
+          `Đã cập nhật hạng thẻ ${user.fullName} → ${label}${res.synced ? ' (đã đồng bộ)' : ''}`,
+        );
+      } else if (res.error) {
+        onNotify(`Lỗi đổi hạng thẻ: ${res.error}`);
+      }
+    } finally {
+      setTierBusy(false);
+    }
+  };
+
+  const handleToggleAccountLock = async (user: AdminUserRecord, locked: boolean) => {
+    if (lockBusy) return;
+    setLockBusy('account');
+    try {
+      const res = await admin.setUserAccountLock(
+        user.id,
+        locked,
+        locked ? accountLockReasonDraft : undefined,
+      );
+      if (res.ok) {
+        onNotify(
+          locked
+            ? `Đã khóa tài khoản ${user.fullName}`
+            : `Đã mở khóa tài khoản ${user.fullName}`,
+        );
+      } else if (res.error) {
+        onNotify(`Lỗi cập nhật khóa tài khoản: ${res.error}`);
+      }
+    } finally {
+      setLockBusy(null);
+    }
+  };
+
+  const handleToggleWithdrawLock = async (user: AdminUserRecord, locked: boolean) => {
+    if (lockBusy) return;
+    setLockBusy('withdraw');
+    try {
+      const res = await admin.setUserWithdrawLock(
+        user.id,
+        locked,
+        locked ? withdrawLockReasonDraft : undefined,
+      );
+      if (res.ok) {
+        onNotify(
+          locked
+            ? `Đã khóa tính năng rút tiền của ${user.fullName}`
+            : `Đã mở lại tính năng rút tiền cho ${user.fullName}`,
+        );
+      } else if (res.error) {
+        onNotify(`Lỗi cập nhật khóa rút tiền: ${res.error}`);
+      }
+    } finally {
+      setLockBusy(null);
+    }
+  };
+
+  const handleSendOneWay = async (e: FormEvent) => {
     e.preventDefault();
+    if (sendingBroadcast) return;
     if (!msgTitle.trim() || !msgBody.trim()) {
       onNotify('Vui lòng nhập đầy đủ tiêu đề và nội dung');
       return;
     }
-    admin.sendOneWayMessage({
-      kind: msgKind,
-      targetUserId: msgTargetId,
-      title: msgTitle,
-      body: msgBody,
-      sender: msgSender,
-    });
-    const targetName =
-      msgTargetId === 'all'
-        ? 'toàn bộ hội viên'
-        : admin.users.find((u) => u.id === msgTargetId)?.fullName ?? 'hội viên';
-    onNotify(
-      `Đã gửi ${msgKind === 'inbox' ? 'hòm thư 1 chiều' : 'thông báo'} đến ${targetName}`,
-    );
-    setMsgTitle('');
-    setMsgBody('');
+    const isContract = msgKind === 'inbox' && msgRequiresSignature;
+    if (isContract && msgTargetId === 'all') {
+      onNotify('Hợp đồng yêu cầu ký điện tử phải chọn cụ thể 1 hội viên nhận');
+      return;
+    }
+    setSendingBroadcast(true);
+    try {
+      const res = await admin.sendOneWayMessage({
+        kind: msgKind,
+        targetUserId: msgTargetId,
+        title: msgTitle,
+        body: msgBody,
+        sender: msgSender,
+        requiresSignature: isContract,
+        contractCode: isContract ? msgContractCode.trim() || undefined : undefined,
+      });
+      if (!res.ok) {
+        onNotify(res.error || 'Không thể gửi tin nhắn. Vui lòng thử lại.');
+        return;
+      }
+      const targetName =
+        msgTargetId === 'all'
+          ? 'toàn bộ hội viên'
+          : admin.users.find((u) => u.id === msgTargetId)?.fullName ?? 'hội viên';
+      onNotify(
+        isContract
+          ? `Đã gửi bản hợp đồng cần ký tới hòm thư của ${targetName}`
+          : `Đã gửi ${msgKind === 'inbox' ? 'hòm thư' : 'thông báo'} đến ${targetName}`,
+      );
+      setMsgTitle('');
+      setMsgBody('');
+      setMsgContractCode('');
+      setMsgRequiresSignature(false);
+    } finally {
+      setSendingBroadcast(false);
+    }
   };
 
   const handleApproveKyc = async (user: AdminUserRecord) => {
@@ -1263,40 +1398,71 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
         {/* Nội dung chính */}
         <main className="no-scrollbar flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
-            {/* Tab 0: Tổng quan hệ thống */}
+            {/* Tab 0: Tổng quan hệ thống (Gọn gàng, KPI bấm trực tiếp) */}
             {tab === 'overview' && (
               <>
-                <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Tổng hội viên</dt>
-                    <dd className="mt-1 text-[22px] font-bold text-slate-900 tabular-nums">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => setTab('users')}
+                    className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-[#077d8e]/45 hover:bg-slate-50/50"
+                  >
+                    <p className="text-[12px] font-medium text-slate-500">Tổng hội viên</p>
+                    <p className="mt-1 text-[22px] font-bold text-slate-900 tabular-nums">
                       {admin.users.length}
-                    </dd>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                      {verifiedKycUsersCount} đã định danh · {pendingKycUsersCount} chờ duyệt
                     </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Tổng số dư khả dụng</dt>
-                    <dd className="mt-1 truncate text-[20px] font-bold text-[#083a56] tabular-nums">
+                    <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
+                      {verifiedKycUsersCount} KYC · {pendingKycUsersCount} chờ duyệt
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTab('approvals')}
+                    className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-[#077d8e]/45 hover:bg-slate-50/50"
+                  >
+                    <p className="text-[12px] font-medium text-slate-500">Tổng số dư khả dụng</p>
+                    <p className="mt-1 truncate text-[19px] font-bold text-[#083a56] tabular-nums">
                       {formatVnd(totalAvailableBalanceAll)}
-                    </dd>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500">
-                      Toàn bộ tài khoản hội viên
                     </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Vốn dự án đang chạy</dt>
-                    <dd className="mt-1 truncate text-[20px] font-bold text-emerald-700 tabular-nums">
-                      {formatVnd(totalActivePrincipal)}
-                    </dd>
                     <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                      {activeContractsCount} hợp đồng đang chạy · {settledContractsCount} đã tất toán
+                      {pendingApprovalsCount} lệnh nạp/rút chờ duyệt
                     </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Tác vụ cần xử lý</dt>
-                    <dd
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTab('contracts')}
+                    className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-[#077d8e]/45 hover:bg-slate-50/50"
+                  >
+                    <p className="text-[12px] font-medium text-slate-500">Vốn dự án đang chạy</p>
+                    <p className="mt-1 truncate text-[19px] font-bold text-emerald-700 tabular-nums">
+                      {formatVnd(totalActivePrincipal)}
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
+                      {activeContractsCount} đang chạy · {settledContractsCount} tất toán
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (pendingApprovalsCount > 0) {
+                        setApprovalStatusFilter('pending');
+                        setTab('approvals');
+                      } else if (pendingKycUsersCount > 0) {
+                        setUserKycFilter('pending');
+                        setTab('users');
+                      } else if (totalAdminUnreadCskh > 0) {
+                        setTab('cskh');
+                      } else {
+                        setTab('users');
+                      }
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-[#077d8e]/45 hover:bg-slate-50/50"
+                  >
+                    <p className="text-[12px] font-medium text-slate-500">Cần xử lý ngay</p>
+                    <p
                       className={`mt-1 text-[22px] font-bold tabular-nums ${
                         pendingKycUsersCount + pendingApprovalsCount + totalAdminUnreadCskh > 0
                           ? 'text-amber-700'
@@ -1304,154 +1470,120 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                       }`}
                     >
                       {pendingKycUsersCount + pendingApprovalsCount + totalAdminUnreadCskh}
-                    </dd>
+                    </p>
                     <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
                       {pendingApprovalsCount} nạp/rút · {pendingKycUsersCount} KYC · {totalAdminUnreadCskh} CSKH
                     </p>
-                  </div>
-                </dl>
+                  </button>
+                </div>
 
-                {/* Biểu đồ dòng tiền, phân bố hạng thẻ & vốn hệ sinh thái */}
-                <AdminAnalyticsSection users={admin.users} />
-
-                {/* Lối tắt điều hành nhanh */}
-                <section className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Biểu đồ phân tích dạng thu gọn (tránh rối mắt khi mới mở) */}
+                <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setShowOverviewAnalytics((v) => !v)}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-slate-50"
+                  >
                     <div>
-                      <h2 className="text-[14.5px] font-bold text-slate-900">Điều hành nhanh</h2>
-                      <p className="text-[12px] text-slate-500">
-                        Truy cập trực tiếp các khu vực cần duyệt và theo dõi dự án
+                      <h2 className="text-[14px] font-bold text-slate-900">
+                        Biểu đồ phân tích dòng tiền & hạng thẻ
+                      </h2>
+                      <p className="text-[11.5px] text-slate-500">
+                        {showOverviewAnalytics
+                          ? 'Nhấn để thu gọn biểu đồ'
+                          : `Nhấn để mở biểu đồ chi tiết · ${openProjectsCount} dự án đang mở`}
                       </p>
                     </div>
-                    <span className="text-[12px] text-slate-500 tabular-nums">
-                      {openProjectsCount} dự án đang mở · {scheduledProjectsCount} đã hẹn giờ
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[12px] font-semibold text-slate-700">
+                      {showOverviewAnalytics ? (
+                        <>
+                          <span>Thu gọn</span>
+                          <ChevronUp size={14} />
+                        </>
+                      ) : (
+                        <>
+                          <span>Mở biểu đồ</span>
+                          <ChevronDown size={14} />
+                        </>
+                      )}
                     </span>
-                  </div>
-
-                  <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserKycFilter('pending');
-                        setTab('users');
-                      }}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-left transition hover:border-[#077d8e]/40 hover:bg-[#d7f3f6]/30"
-                    >
-                      <div>
-                        <p className="text-[13px] font-semibold text-slate-900">Duyệt hồ sơ KYC</p>
-                        <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                          {pendingKycUsersCount} hồ sơ chờ duyệt
-                        </p>
-                      </div>
-                      <UserCheck size={18} className="shrink-0 text-[#077d8e]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setApprovalStatusFilter('pending');
-                        setTab('approvals');
-                      }}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-left transition hover:border-[#077d8e]/40 hover:bg-[#d7f3f6]/30"
-                    >
-                      <div>
-                        <p className="text-[13px] font-semibold text-slate-900">Duyệt Nạp / Rút VNĐ</p>
-                        <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                          {pendingApprovalsCount} lệnh chờ xử lý
-                        </p>
-                      </div>
-                      <CheckCircle2 size={18} className="shrink-0 text-[#077d8e]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setContractStatusFilter('active');
-                        setTab('contracts');
-                      }}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-left transition hover:border-[#077d8e]/40 hover:bg-[#d7f3f6]/30"
-                    >
-                      <div>
-                        <p className="text-[13px] font-semibold text-slate-900">Tất toán hợp đồng</p>
-                        <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                          {activeContractsCount} hợp đồng đang chạy
-                        </p>
-                      </div>
-                      <FileCheck2 size={18} className="shrink-0 text-[#077d8e]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setTab('cskh')}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-left transition hover:border-[#077d8e]/40 hover:bg-[#d7f3f6]/30"
-                    >
-                      <div>
-                        <p className="text-[13px] font-semibold text-slate-900">Phản hồi CSKH</p>
-                        <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                          {totalAdminUnreadCskh} tin nhắn chưa đọc
-                        </p>
-                      </div>
-                      <Headset size={18} className="shrink-0 text-[#077d8e]" />
-                    </button>
-                  </div>
+                  </button>
+                  {showOverviewAnalytics && (
+                    <div className="border-t border-slate-200 p-4">
+                      <AdminAnalyticsSection users={admin.users} />
+                    </div>
+                  )}
                 </section>
 
-                {/* Danh sách hội viên mới đăng ký gần đây */}
+                {/* Danh sách hội viên gần đây */}
                 <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                   <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-                    <div>
-                      <h2 className="text-[14.5px] font-bold text-slate-900">Hội viên gần đây</h2>
-                      <p className="text-[12px] text-slate-500">
-                        Tài khoản mới đăng ký và trạng thái xác thực gần nhất
-                      </p>
-                    </div>
+                    <h2 className="text-[14px] font-bold text-slate-900">Hội viên gần đây</h2>
                     <button
                       type="button"
                       onClick={() => setTab('users')}
                       className="text-[12.5px] font-semibold whitespace-nowrap text-[#077d8e] hover:underline"
                     >
-                      Xem tất cả
+                      Quản lý tất cả ({admin.users.length})
                     </button>
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[600px] border-collapse text-left text-[13px]">
+                    <table className="w-full min-w-[560px] border-collapse text-left text-[13px]">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-[11.5px] font-semibold text-slate-500">
                           <th className="px-4 py-2.5">Hội viên</th>
-                          <th className="px-4 py-2.5">Tài khoản</th>
-                          <th className="px-4 py-2.5">Định danh</th>
+                          <th className="px-4 py-2.5">Hạng thẻ</th>
+                          <th className="px-4 py-2.5">Trạng thái</th>
                           <th className="px-4 py-2.5 text-right">Số dư khả dụng</th>
-                          <th className="px-4 py-2.5 text-right">Ngày đăng ký</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {admin.users.slice(0, 6).map((u) => {
                           const kycMeta = getKycLabel(u.kyc.status);
+                          const effTier = getEffectiveUserTier(u);
+                          const tierMeta = TIER_BADGE_META[effTier];
                           return (
                             <tr
                               key={u.id}
                               onClick={() => {
-                                setDetailUserId(u.id);
                                 setTab('users');
+                                openUserDetail(u);
                               }}
                               className="cursor-pointer transition-colors hover:bg-slate-50"
                             >
-                              <td className="px-4 py-2.5 font-semibold text-slate-900">
-                                {u.fullName}
-                                <span className="ml-2 text-[11.5px] font-normal text-slate-500 tabular-nums">
-                                  {u.memberCode}
+                              <td className="px-4 py-2.5">
+                                <p className="font-semibold text-slate-900">{u.fullName}</p>
+                                <p className="text-[11.5px] text-slate-500 tabular-nums">
+                                  @{u.username} · {u.phone}
+                                </p>
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${tierMeta.cls}`}
+                                >
+                                  {tierMeta.label} · {DAILY_INTEREST_RATES[effTier]}%
                                 </span>
                               </td>
-                              <td className="px-4 py-2.5 text-slate-600">{u.username}</td>
-                              <td className={`px-4 py-2.5 font-medium ${kycMeta.cls}`}>
-                                {kycMeta.text}
+                              <td className="px-4 py-2.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className={`text-[12px] font-medium ${kycMeta.cls}`}>
+                                    {kycMeta.text}
+                                  </span>
+                                  {u.accountLocked && (
+                                    <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-bold text-red-700">
+                                      Khóa TK
+                                    </span>
+                                  )}
+                                  {u.withdrawLocked && (
+                                    <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10.5px] font-bold text-orange-800">
+                                      Khóa rút
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
                                 {formatVnd(u.availableBalance ?? u.points)}
-                              </td>
-                              <td className="px-4 py-2.5 text-right text-[12px] text-slate-500 tabular-nums">
-                                {u.registeredAt}
                               </td>
                             </tr>
                           );
@@ -1463,299 +1595,208 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
               </>
             )}
 
-            {/* Dải KPI tổng quan ở mục Người dùng */}
+            {/* Tab 1: Quản lý Hội viên (Gọn gàng: Hạng thẻ, Khóa TK/Rút, Lãi 09:00, KYC) */}
             {tab === 'users' && (
               <>
-                <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Tổng người dùng</dt>
-                    <dd className="mt-1 text-[22px] font-bold text-slate-900 tabular-nums">
-                      {admin.users.length}
-                    </dd>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500">Tài khoản đã đăng ký</p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Chờ duyệt KYC CCCD</dt>
-                    <dd
-                      className={`mt-1 text-[22px] font-bold tabular-nums ${
-                        pendingKycUsersCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      {pendingKycUsersCount}
-                    </dd>
-                    <button
-                      type="button"
-                      onClick={() => setUserKycFilter('pending')}
-                      className="mt-0.5 text-[11.5px] font-semibold text-[#077d8e] hover:underline"
-                    >
-                      Lọc hồ sơ chờ duyệt
-                    </button>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">HĐ chờ tất toán</dt>
-                    <dd className="mt-1 text-[22px] font-bold text-[#077d8e] tabular-nums">
-                      {activeContractsCount}
-                    </dd>
-                    <button
-                      type="button"
-                      onClick={() => setTab('contracts')}
-                      className="mt-0.5 text-[11.5px] font-semibold text-[#077d8e] hover:underline"
-                    >
-                      Mở bảng tất toán HĐ
-                    </button>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Chờ duyệt nạp / rút</dt>
-                    <dd className="mt-1 text-[22px] font-bold text-amber-700 tabular-nums">
-                      {pendingApprovalsCount}
-                    </dd>
-                    <button
-                      type="button"
-                      onClick={() => setTab('approvals')}
-                      className="mt-0.5 text-[11.5px] font-semibold text-[#077d8e] hover:underline"
-                    >
-                      Mở hàng đợi ({formatVnd(totalSystemBalance)})
-                    </button>
-                  </div>
-                </dl>
-
-                {/* Bộ điều phối chốt lãi 09:00 (Asia/Ho_Chi_Minh) theo trạng thái bật/tắt từng người chơi */}
-                <section className="rounded-xl border border-[#077d8e]/20 bg-white p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <CalendarClock size={17} className="shrink-0 text-[#077d8e]" />
-                        <h2 className="text-[14.5px] font-bold text-slate-900">
-                          Tự động tính lãi 09:00 mỗi ngày (Asia/Ho_Chi_Minh)
-                        </h2>
-                        <span className="rounded-md bg-[#f0f9fa] px-2 py-0.5 text-[11px] font-semibold text-[#083a56] tabular-nums">
-                          {getVietnamTimeInfo(new Date(nowMs)).dateKey} · {getVietnamTimeInfo(new Date(nowMs)).timeLabel} GMT+7
-                        </span>
-                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">
-                          Đang bật: {enabledDailyInterestCount}/{admin.users.length} hội viên
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[12px] text-slate-600">
-                        Chỉ những người chơi được Admin{' '}
-                        <strong className="font-semibold text-emerald-700">bật nút tính lãi 09:00</strong>{' '}
-                        bên dưới mới được hệ thống tự động cộng lãi hàng ngày vào 09:00 sáng (Member 0,2% · Gold 0,4% · Platinum 0,8% · Diamond 1,2% trên{' '}
-                        <strong className="font-semibold text-slate-800">số dư khả dụng</strong>, chống trùng theo khóa{' '}
-                        <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">{'{uid}_{YYYY-MM-DD}'}</code>).
-                      </p>
+                {/* Dải chốt lãi 09:00 gọn 1 hàng */}
+                <section className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                      <CalendarClock size={16} className="shrink-0 text-[#077d8e]" />
+                      <span className="font-bold text-slate-900">Lãi 09:00 hằng ngày</span>
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11.5px] font-semibold text-slate-700 tabular-nums">
+                        {getVietnamTimeInfo(new Date(nowMs)).timeLabel} GMT+7
+                      </span>
+                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-700 tabular-nums">
+                        Đang bật: {enabledDailyInterestCount}/{admin.users.length}
+                      </span>
                     </div>
                     <button
                       type="button"
                       disabled={interestBatchBusy || !account.isFirebaseAdmin}
                       onClick={handleRunDailyInterestBatch}
-                      className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#083a56] px-4 text-[12.5px] font-semibold text-white transition hover:bg-[#077d8e] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#083a56] px-3.5 text-[12px] font-semibold text-white transition hover:bg-[#077d8e] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <Timer size={15} />
-                      <span>
-                        {interestBatchBusy
-                          ? 'Đang chốt lãi các tài khoản bật...'
-                          : 'Chốt lãi 09:00 ngay'}
-                      </span>
+                      <Timer size={14} />
+                      <span>{interestBatchBusy ? 'Đang chốt lãi...' : 'Chốt lãi 09:00 ngay'}</span>
                     </button>
                   </div>
 
                   {interestBatchSummary && (
-                    <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-[12px] tabular-nums sm:grid-cols-4">
-                      <div>
-                        <p className="text-slate-500">Đã cộng lãi</p>
-                        <p className="font-bold text-emerald-800">
-                          {interestBatchSummary.creditedCount}/{interestBatchSummary.totalUsers} tài khoản
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Đã chốt trước đó</p>
-                        <p className="font-semibold text-slate-800">
-                          {interestBatchSummary.alreadyProcessedCount} tài khoản
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Đang tắt / 0 đ</p>
-                        <p className="font-semibold text-slate-800">
-                          {interestBatchSummary.skippedCount} tài khoản
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Tổng lãi đã cộng</p>
-                        <p className="font-bold text-[#077d8e]">
-                          +{formatVnd(interestBatchSummary.totalInterestPaid)}
-                        </p>
-                      </div>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-emerald-50/80 px-3 py-2 text-[12px] tabular-nums">
+                      <span className="font-semibold text-emerald-800">
+                        Đã cộng: {interestBatchSummary.creditedCount}/{interestBatchSummary.totalUsers} TK
+                      </span>
+                      <span className="text-slate-600">
+                        Trước đó: {interestBatchSummary.alreadyProcessedCount} · Bỏ qua: {interestBatchSummary.skippedCount}
+                      </span>
+                      <span className="font-bold text-[#077d8e]">
+                        Tổng lãi: +{formatVnd(interestBatchSummary.totalInterestPaid)}
+                      </span>
                     </div>
                   )}
                 </section>
 
-                {/* Thanh tìm kiếm, lọc KYC, lọc tính lãi 09:00 & lọc hạng */}
+                {/* Bảng danh sách hội viên với thanh lọc gọn 1 hàng */}
                 <section className="rounded-xl border border-slate-200 bg-white">
-                  <div className="flex flex-col gap-3 border-b border-slate-200 p-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="relative flex-1 sm:max-w-sm">
-                        <Search
-                          size={16}
-                          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
-                        />
-                        <input
-                          type="text"
-                          value={userSearch}
-                          onChange={(e) => setUserSearch(e.target.value)}
-                          placeholder="Tìm họ tên, SĐT, username, CCCD, mã GT..."
-                          className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-[13.5px] outline-none focus:border-[#077d8e] focus:bg-white"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(
-                          [
-                            { id: 'all', label: 'Tất cả' },
-                            { id: 'diamond', label: 'Diamond' },
-                            { id: 'platinum', label: 'Platinum' },
-                            { id: 'gold', label: 'Gold' },
-                            { id: 'member', label: 'Member' },
-                          ] as const
-                        ).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => setTierFilter(item.id)}
-                            className={`h-8 rounded-lg px-2.5 text-[12px] font-semibold transition ${
-                              tierFilter === item.id
-                                ? 'bg-[#077d8e] text-white'
-                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
+                  <div className="flex flex-col gap-2.5 border-b border-slate-200 p-3.5 lg:flex-row lg:items-center">
+                    <div className="relative min-w-0 flex-1">
+                      <Search
+                        size={15}
+                        className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
+                      />
+                      <input
+                        type="text"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Tìm họ tên, SĐT, username, CCCD..."
+                        className="h-9.5 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-[13px] outline-none focus:border-[#077d8e] focus:bg-white"
+                      />
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="mr-1 text-[11.5px] font-semibold text-slate-500">
-                          Trạng thái KYC:
-                        </span>
-                        {(
-                          [
-                            { id: 'all', label: 'Tất cả' },
-                            { id: 'pending', label: `Chờ duyệt KYC (${pendingKycUsersCount})` },
-                            { id: 'verified', label: 'Đã định danh' },
-                            { id: 'unverified', label: 'Chưa định danh' },
-                          ] as const
-                        ).map((item) => {
-                          const active = userKycFilter === item.id;
-                          const highlightPending = item.id === 'pending' && pendingKycUsersCount > 0;
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => setUserKycFilter(item.id)}
-                              className={`h-7.5 rounded-lg px-2.5 text-[11.5px] font-semibold transition ${
-                                active
-                                  ? 'bg-slate-900 text-white'
-                                  : highlightPending
-                                    ? 'border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              {item.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:flex lg:items-center">
+                      <select
+                        aria-label="Lọc theo hạng thẻ"
+                        value={tierFilter}
+                        onChange={(e) =>
+                          setTierFilter(e.target.value as typeof tierFilter)
+                        }
+                        className="h-9.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] font-medium text-slate-700 outline-none focus:border-[#077d8e]"
+                      >
+                        <option value="all">Hạng: Tất cả</option>
+                        <option value="diamond">Diamond (1,2%)</option>
+                        <option value="platinum">Platinum (0,8%)</option>
+                        <option value="gold">Gold (0,4%)</option>
+                        <option value="member">Member (0,2%)</option>
+                      </select>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="mr-1 text-[11.5px] font-semibold text-slate-500">
-                          Lãi 09:00:
-                        </span>
-                        {(
-                          [
-                            { id: 'all', label: 'Tất cả' },
-                            { id: 'enabled', label: `Đang bật (${enabledDailyInterestCount})` },
-                            {
-                              id: 'disabled',
-                              label: `Đang tắt (${Math.max(0, admin.users.length - enabledDailyInterestCount)})`,
-                            },
-                          ] as const
-                        ).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => setInterestFilter(item.id)}
-                            className={`h-7.5 rounded-lg px-2.5 text-[11.5px] font-semibold transition ${
-                              interestFilter === item.id
-                                ? 'bg-emerald-700 text-white'
-                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
+                      <select
+                        aria-label="Lọc theo trạng thái KYC"
+                        value={userKycFilter}
+                        onChange={(e) =>
+                          setUserKycFilter(e.target.value as typeof userKycFilter)
+                        }
+                        className="h-9.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] font-medium text-slate-700 outline-none focus:border-[#077d8e]"
+                      >
+                        <option value="all">KYC: Tất cả</option>
+                        <option value="pending">Chờ duyệt ({pendingKycUsersCount})</option>
+                        <option value="verified">Đã định danh</option>
+                        <option value="unverified">Chưa định danh</option>
+                      </select>
+
+                      <select
+                        aria-label="Lọc theo lãi 09:00"
+                        value={interestFilter}
+                        onChange={(e) =>
+                          setInterestFilter(e.target.value as typeof interestFilter)
+                        }
+                        className="h-9.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] font-medium text-slate-700 outline-none focus:border-[#077d8e]"
+                      >
+                        <option value="all">Lãi 09:00: Tất cả</option>
+                        <option value="enabled">Đang bật ({enabledDailyInterestCount})</option>
+                        <option value="disabled">Đang tắt</option>
+                      </select>
+
+                      <select
+                        aria-label="Lọc theo trạng thái khóa"
+                        value={lockFilter}
+                        onChange={(e) =>
+                          setLockFilter(e.target.value as typeof lockFilter)
+                        }
+                        className="h-9.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] font-medium text-slate-700 outline-none focus:border-[#077d8e]"
+                      >
+                        <option value="all">Khóa: Tất cả</option>
+                        <option value="account_locked">Đang khóa tài khoản</option>
+                        <option value="withdraw_locked">Đang khóa rút tiền</option>
+                      </select>
+
+                      {(userSearch ||
+                        tierFilter !== 'all' ||
+                        userKycFilter !== 'all' ||
+                        interestFilter !== 'all' ||
+                        lockFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserSearch('');
+                            setTierFilter('all');
+                            setUserKycFilter('all');
+                            setInterestFilter('all');
+                            setLockFilter('all');
+                          }}
+                          className="h-9.5 rounded-lg bg-slate-100 px-2.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-200"
+                        >
+                          Đặt lại
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Bảng người dùng (Desktop) & Thẻ (Mobile) */}
+                  {/* Bảng người dùng (Desktop) */}
                   <div className="hidden overflow-x-auto md:block">
                     <table className="w-full border-collapse text-left text-[13px]">
                       <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-bold text-slate-600">
-                          <th className="px-4 py-3">Hội viên</th>
-                          <th className="px-4 py-3">Tài khoản & SĐT</th>
-                          <th className="px-4 py-3">Định danh / Email</th>
-                          <th className="px-4 py-3">Số dư (VNĐ)</th>
-                          <th className="px-4 py-3">Lãi 09:00</th>
-                          <th className="px-4 py-3 text-right">Thao tác</th>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11.5px] font-semibold text-slate-500">
+                          <th className="px-4 py-2.5">Hội viên</th>
+                          <th className="px-4 py-2.5">Hạng thẻ & Trạng thái</th>
+                          <th className="px-4 py-2.5">Số dư (VNĐ)</th>
+                          <th className="px-4 py-2.5">Lãi 09:00</th>
+                          <th className="px-4 py-2.5 text-right">Thao tác</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-slate-100">
                         {filteredUsers.map((user) => {
                           const kyc = getKycLabel(user.kyc.status);
-                          const isCurrentAppUser = user.id === admin.activeUserId;
+                          const effTier = getEffectiveUserTier(user);
+                          const tierMeta = TIER_BADGE_META[effTier];
                           const interestOn = Boolean(user.dailyInterestEnabled);
                           const toggleBusy = interestToggleBusyId === user.id;
-                          const dailyEst = computeDailyInterest(user.points);
+                          const dailyEst = computeDailyInterest(
+                            user.points,
+                            user.tierLockedByAdmin ? user.tier : null,
+                          );
                           return (
                             <tr key={user.id} className="hover:bg-slate-50/70">
                               <td className="px-4 py-3">
-                                <p className="font-semibold text-slate-900">
-                                  {user.fullName}
-                                  {isCurrentAppUser && (
-                                    <span className="ml-1.5 text-[11px] font-semibold text-[#077d8e]">
-                                      (Đang mở app)
-                                    </span>
-                                  )}
-                                </p>
+                                <p className="font-semibold text-slate-900">{user.fullName}</p>
                                 <p className="text-[11.5px] text-slate-500 tabular-nums">
-                                  {user.memberCode} · ĐK {user.registeredAt}
-                                </p>
-                              </td>
-                              <td className="px-4 py-3 tabular-nums">
-                                <p className="font-medium text-slate-800">{user.phone}</p>
-                                <p className="text-[11.5px] text-slate-500">
-                                  @{user.username}
-                                  {user.referralCode ? ` · GT: ${user.referralCode}` : ''}
+                                  @{user.username} · {user.phone}
                                 </p>
                               </td>
                               <td className="px-4 py-3">
-                                <p className={`text-[12px] font-semibold ${kyc.cls}`}>{kyc.text}</p>
-                                <p className="max-w-[180px] truncate text-[11.5px] text-slate-500">
-                                  {user.info.email || 'Chưa cập nhật email'}
-                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${tierMeta.cls}`}
+                                  >
+                                    {tierMeta.label} · {dailyEst.rate}%
+                                    {user.tierLockedByAdmin && (
+                                      <span className="text-[9.5px] opacity-75">(Gán)</span>
+                                    )}
+                                  </span>
+                                  <span className={`text-[11.5px] font-semibold ${kyc.cls}`}>
+                                    {kyc.text}
+                                  </span>
+                                  {user.accountLocked && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-bold text-red-700">
+                                      <Lock size={10} />
+                                      Khóa TK
+                                    </span>
+                                  )}
+                                  {user.withdrawLocked && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[10.5px] font-bold text-orange-800">
+                                      <Ban size={10} />
+                                      Khóa rút
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-4 py-3 tabular-nums">
                                 <p className="font-bold text-[#077d8e]">{formatVnd(user.points)}</p>
                                 {computeLockedProjectBalance(user.investments) > 0 && (
-                                  <p className="text-[11px] text-slate-600">
-                                    Khóa gói: {formatVnd(computeLockedProjectBalance(user.investments))}
+                                  <p className="text-[11px] text-slate-500">
+                                    Gói: {formatVnd(computeLockedProjectBalance(user.investments))}
                                   </p>
                                 )}
-                                <p className="text-[11px] text-slate-500">
-                                  {user.cards.length} thẻ · {user.investments.length} HĐ
-                                  {user.lastInterestDate ? ` · Lãi ${formatDate(user.lastInterestDate)}` : ''}
-                                </p>
                               </td>
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-2">
@@ -1766,44 +1807,23 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                                     aria-label={`Bật hoặc tắt tự động tính lãi 09:00 cho ${user.fullName}`}
                                     disabled={toggleBusy}
                                     onClick={() => void handleToggleDailyInterest(user)}
-                                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-[#077d8e]/40 disabled:opacity-50 ${
+                                    className={`relative inline-flex h-5.5 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
                                       interestOn ? 'bg-emerald-600' : 'bg-slate-300'
                                     }`}
                                   >
                                     <span
-                                      className={`inline-block size-4.5 transform rounded-full bg-white shadow transition-transform ${
-                                        interestOn ? 'translate-x-5.5' : 'translate-x-0.75'
+                                      className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
+                                        interestOn ? 'translate-x-5' : 'translate-x-0.75'
                                       }`}
                                     />
                                   </button>
-                                  <div className="min-w-0 leading-tight">
-                                    <p
-                                      className={`text-[11.5px] font-bold ${
-                                        interestOn ? 'text-emerald-700' : 'text-slate-500'
-                                      }`}
-                                    >
-                                      {interestOn ? 'Đang bật' : 'Đang tắt'}
-                                    </p>
-                                    <p className="text-[10.5px] text-slate-500 tabular-nums">
-                                      {interestOn
-                                        ? `${dailyEst.rate}% · +${formatVnd(dailyEst.amount)}`
-                                        : 'Không tự cộng'}
-                                    </p>
-                                  </div>
+                                  <span className="text-[11.5px] text-slate-600 tabular-nums">
+                                    {interestOn ? `+${formatVnd(dailyEst.amount)}` : 'Tắt'}
+                                  </span>
                                 </div>
                               </td>
                               <td className="px-4 py-3 text-right">
                                 <div className="inline-flex items-center gap-1.5">
-                                  {user.kyc.status === 'pending' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setDetailUserId(user.id)}
-                                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[12px] font-semibold text-amber-800 hover:bg-amber-100"
-                                    >
-                                      <Eye size={13} />
-                                      <span>Duyệt KYC</span>
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleOpenAdjust(user, 'add')}
@@ -1814,10 +1834,16 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setDetailUserId(user.id)}
-                                    className="inline-flex h-8 items-center rounded-lg bg-[#077d8e] px-2.5 text-[12px] font-semibold text-white hover:bg-[#083a56]"
+                                    onClick={() => openUserDetail(user)}
+                                    className="relative inline-flex h-8 items-center gap-1 rounded-lg bg-[#077d8e] px-3 text-[12px] font-semibold text-white hover:bg-[#083a56]"
                                   >
-                                    Chi tiết
+                                    <span>Quản lý</span>
+                                    {user.kyc.status === 'pending' && (
+                                      <span
+                                        aria-label="Có hồ sơ KYC chờ duyệt"
+                                        className="size-2 rounded-full bg-amber-300"
+                                      />
+                                    )}
                                   </button>
                                 </div>
                               </td>
@@ -1832,11 +1858,16 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                   <ul className="divide-y divide-slate-200 md:hidden">
                     {filteredUsers.map((user) => {
                       const kyc = getKycLabel(user.kyc.status);
+                      const effTier = getEffectiveUserTier(user);
+                      const tierMeta = TIER_BADGE_META[effTier];
                       const interestOn = Boolean(user.dailyInterestEnabled);
                       const toggleBusy = interestToggleBusyId === user.id;
-                      const dailyEst = computeDailyInterest(user.points);
+                      const dailyEst = computeDailyInterest(
+                        user.points,
+                        user.tierLockedByAdmin ? user.tier : null,
+                      );
                       return (
-                        <li key={user.id} className="flex flex-col gap-2.5 p-3.5">
+                        <li key={user.id} className="flex flex-col gap-2 p-3.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <p className="truncate text-[14px] font-bold text-slate-900">
@@ -1844,58 +1875,67 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                               </p>
                               <p className="text-[12px] text-slate-500 tabular-nums">
                                 @{user.username} · {user.phone}
-                                {user.referralCode ? ` · GT: ${user.referralCode}` : ''}
                               </p>
                             </div>
                             <span className="shrink-0 text-[13.5px] font-bold text-[#077d8e] tabular-nums">
                               {formatVnd(user.points)}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-2">
-                            <div className="min-w-0">
-                              <p className="text-[11.5px] font-semibold text-slate-700">
-                                Tính lãi tự động 09:00
-                              </p>
-                              <p className="text-[11px] text-slate-500 tabular-nums">
-                                {interestOn
-                                  ? `Đang bật (${dailyEst.rate}% · +${formatVnd(dailyEst.amount)}/ngày)`
-                                  : 'Đang tắt — không tự cộng lãi'}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={interestOn}
-                              aria-label={`Bật hoặc tắt tự động tính lãi 09:00 cho ${user.fullName}`}
-                              disabled={toggleBusy}
-                              onClick={() => void handleToggleDailyInterest(user)}
-                              className={`relative inline-flex h-6.5 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-                                interestOn ? 'bg-emerald-600' : 'bg-slate-300'
-                              }`}
-                            >
-                              <span
-                                className={`inline-block size-5 transform rounded-full bg-white shadow transition-transform ${
-                                  interestOn ? 'translate-x-6' : 'translate-x-0.75'
-                                }`}
-                              />
-                            </button>
-                          </div>
-                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className={`rounded-md px-2 py-0.5 font-bold ${tierMeta.cls}`}>
+                              {tierMeta.label} · {dailyEst.rate}%
+                            </span>
                             <span className={`font-semibold ${kyc.cls}`}>{kyc.text}</span>
+                            {user.accountLocked && (
+                              <span className="rounded bg-red-100 px-1.5 py-0.5 font-bold text-red-700">
+                                Khóa TK
+                              </span>
+                            )}
+                            {user.withdrawLocked && (
+                              <span className="rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-800">
+                                Khóa rút
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={interestOn}
+                                aria-label={`Bật hoặc tắt lãi 09:00 cho ${user.fullName}`}
+                                disabled={toggleBusy}
+                                onClick={() => void handleToggleDailyInterest(user)}
+                                className={`relative inline-flex h-5.5 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
+                                  interestOn ? 'bg-emerald-600' : 'bg-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
+                                    interestOn ? 'translate-x-5' : 'translate-x-0.75'
+                                  }`}
+                                />
+                              </button>
+                              <span className="text-[11.5px] text-slate-600 tabular-nums">
+                                {interestOn
+                                  ? `09:00 +${formatVnd(dailyEst.amount)}`
+                                  : 'Lãi 09:00: Tắt'}
+                              </span>
+                            </div>
                             <div className="flex gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => handleOpenAdjust(user, 'add')}
-                                className="h-8 rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700"
+                                className="h-8 rounded-lg border border-slate-200 px-2.5 text-[12px] font-semibold text-slate-700"
                               >
                                 +/- VNĐ
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setDetailUserId(user.id)}
-                                className="h-8 rounded-lg bg-[#077d8e] px-2.5 font-semibold text-white"
+                                onClick={() => openUserDetail(user)}
+                                className="h-8 rounded-lg bg-[#077d8e] px-2.5 text-[12px] font-semibold text-white"
                               >
-                                Chi tiết
+                                Quản lý
                               </button>
                             </div>
                           </div>
@@ -2094,106 +2134,53 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
               </section>
             )}
 
-            {/* TAB 2B: QUẢN LÝ HỢP ĐỒNG ĐẦU TƯ & TẤT TOÁN CỘNG VNĐ */}
+            {/* TAB 2B: QUẢN LÝ HỢP ĐỒNG ĐẦU TƯ & TẤT TOÁN */}
             {tab === 'contracts' && (
-              <section className="flex flex-col gap-4">
-                <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">
-                      Hợp đồng đang hiệu lực
-                    </dt>
-                    <dd className="mt-1 text-[22px] font-bold text-[#077d8e] tabular-nums">
-                      {activeContractsCount} HĐ
-                    </dd>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                      Tổng vốn gốc: {formatVnd(totalActivePrincipal)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Hợp đồng đã tất toán</dt>
-                    <dd className="mt-1 text-[22px] font-bold text-emerald-700 tabular-nums">
-                      {settledContractsCount} HĐ
-                    </dd>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
-                      Tổng gốc & lãi đã trả: {formatVnd(totalSettledPayout)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <dt className="text-[12px] font-medium text-slate-500">Cơ chế trả lãi hợp đồng</dt>
-                    <dd className="mt-1 text-[16px] font-bold text-slate-900 tabular-nums">
-                      Tự động 100% đúng HĐ
-                    </dd>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500">
-                      Tự động hoàn trả (Gốc + Lãi) khi đến ngày đáo hạn GMT+7
-                    </p>
-                  </div>
-                </dl>
-
-                {/* Bộ điều phối kiểm tra & tự động trả gốc + lãi hợp đồng đến hạn */}
-                <section className="rounded-xl border border-emerald-200 bg-white p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <FileCheck2 size={17} className="shrink-0 text-emerald-700" />
-                        <h2 className="text-[14.5px] font-bold text-slate-900">
-                          Tự động tính toán & trả lãi đúng bản hợp đồng
-                        </h2>
-                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 tabular-nums">
-                          Ngày đối soát: {getVietnamTimeInfo(new Date(nowMs)).dateKey} (GMT+7)
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[12px] text-slate-600">
-                        Mọi hợp đồng khi đến ngày đáo hạn sẽ tự động cộng đúng{' '}
-                        <strong className="font-semibold text-slate-800">
-                          Vốn gốc + Lợi nhuận cam kết trên hợp đồng
-                        </strong>{' '}
-                        vào số dư hội viên và chống cộng trùng tuyệt đối.
-                      </p>
+              <section className="flex flex-col gap-3.5">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] tabular-nums">
+                      <span>
+                        Đang chạy:{' '}
+                        <strong className="text-[#077d8e]">{activeContractsCount} HĐ</strong> (
+                        {formatVnd(totalActivePrincipal)})
+                      </span>
+                      <span>
+                        Đã tất toán:{' '}
+                        <strong className="text-emerald-700">{settledContractsCount} HĐ</strong> (
+                        {formatVnd(totalSettledPayout)})
+                      </span>
+                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        Đối soát GMT+7: {getVietnamTimeInfo(new Date(nowMs)).dateKey}
+                      </span>
                     </div>
                     <button
                       type="button"
                       disabled={autoContractBusy}
                       onClick={() => void handleRunAutoContractPayouts()}
-                      className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 text-[12.5px] font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50"
+                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-[12px] font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50"
                     >
-                      <Timer size={15} />
+                      <Timer size={14} />
                       <span>
-                        {autoContractBusy
-                          ? 'Đang kiểm tra hợp đồng...'
-                          : 'Kiểm tra & Trả lãi đến hạn ngay'}
+                        {autoContractBusy ? 'Đang kiểm tra...' : 'Trả lãi đến hạn ngay'}
                       </span>
                     </button>
                   </div>
 
                   {autoContractSummary && (
-                    <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-[12px] tabular-nums sm:grid-cols-4">
-                      <div>
-                        <p className="text-slate-500">Hợp đồng đã kiểm tra</p>
-                        <p className="font-bold text-slate-900">
-                          {autoContractSummary.checkedCount} HĐ
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Đã tự động trả</p>
-                        <p className="font-bold text-emerald-800">
-                          {autoContractSummary.settledCount} HĐ
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Tổng lãi đã trả</p>
-                        <p className="font-bold text-emerald-700">
-                          +{formatVnd(autoContractSummary.totalProfitPaid)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Tổng gốc + lãi cộng ví</p>
-                        <p className="font-bold text-[#077d8e]">
-                          +{formatVnd(autoContractSummary.totalPayout)}
-                        </p>
-                      </div>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-emerald-50/80 px-3 py-2 text-[12px] tabular-nums">
+                      <span>
+                        Đã kiểm tra: <strong>{autoContractSummary.checkedCount} HĐ</strong>
+                      </span>
+                      <span className="font-semibold text-emerald-800">
+                        Tự động trả: {autoContractSummary.settledCount} HĐ
+                      </span>
+                      <span className="font-bold text-[#077d8e]">
+                        Cộng ví: +{formatVnd(autoContractSummary.totalPayout)}
+                      </span>
                     </div>
                   )}
-                </section>
+                </div>
 
                 <section className="rounded-xl border border-slate-200 bg-white">
                   <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -2870,7 +2857,7 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDetailUserId(selectedCskhUser.id)}
+                          onClick={() => openUserDetail(selectedCskhUser)}
                           className="h-8 rounded-lg bg-slate-100 px-2.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-200"
                         >
                           Hồ sơ
@@ -3260,16 +3247,16 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
               </section>
             )}
 
-            {/* TAB 5: GỬI THÔNG BÁO & HÒM THƯ 1 CHIỀU ĐẾN NGƯỜI DÙNG */}
+            {/* TAB 5: GỬI THÔNG BÁO, HÒM THƯ & HỢP ĐỒNG KÝ ĐIỆN TỬ */}
             {tab === 'broadcast' && (
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.05fr_1fr]">
-                {/* Form soạn thảo gửi 1 chiều */}
+                {/* Form soạn thảo gửi Thông báo / Hòm thư / Hợp đồng cần ký */}
                 <section className="rounded-xl border border-slate-200 bg-white p-5">
-                  <h2 className="text-[15.5px] font-bold text-slate-900">
-                    Soạn Thông báo / Hòm thư 1 chiều
+                  <h2 className="text-[15px] font-bold text-slate-900">
+                    Gửi Thông báo, Hòm thư & Hợp đồng ký điện tử
                   </h2>
-                  <p className="mt-0.5 text-[12.5px] text-slate-500">
-                    Tin nhắn chỉ hiển thị một chiều tới người dùng (chuông Thông báo hoặc Hòm thư).
+                  <p className="mt-0.5 text-[12px] text-slate-500">
+                    Bật tùy chọn bản hợp đồng để hội viên ký điện tử trực tiếp trong Hòm thư.
                   </p>
 
                   {/* Mẫu soạn nhanh */}
@@ -3282,46 +3269,110 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                           setMsgKind(tpl.kind);
                           setMsgTitle(tpl.title);
                           setMsgBody(tpl.body);
+                          if (tpl.requiresSignature) {
+                            setMsgRequiresSignature(true);
+                            if (msgTargetId === 'all' && admin.users[0]) {
+                              setMsgTargetId(admin.users[0].id);
+                            }
+                          } else {
+                            setMsgRequiresSignature(false);
+                          }
                         }}
-                        className="h-8 rounded-lg bg-slate-100 px-2.5 text-[11.5px] font-semibold text-slate-700 hover:bg-slate-200"
+                        className={`h-8 rounded-lg px-2.5 text-[11.5px] font-semibold transition ${
+                          tpl.requiresSignature
+                            ? 'border border-[#077d8e]/35 bg-[#e6f7f9] text-[#083a56] hover:bg-[#d7f3f6]'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
                       >
                         + {tpl.label}
                       </button>
                     ))}
                   </div>
 
-                  <form onSubmit={handleSendOneWay} className="mt-4 flex flex-col gap-3.5">
-                    <div>
-                      <span className="block text-[12px] font-semibold text-slate-700">
-                        Kênh gửi
-                      </span>
-                      <div className="mt-1.5 grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setMsgKind('notification')}
-                          className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[13px] font-semibold transition ${
-                            msgKind === 'notification'
-                              ? 'border-[#077d8e] bg-[#d7f3f6] text-[#083a56]'
-                              : 'border-slate-200 bg-white text-slate-600'
-                          }`}
-                        >
-                          <Bell size={15} />
-                          <span>Thông báo hệ thống</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMsgKind('inbox')}
-                          className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[13px] font-semibold transition ${
-                            msgKind === 'inbox'
-                              ? 'border-[#077d8e] bg-[#d7f3f6] text-[#083a56]'
-                              : 'border-slate-200 bg-white text-slate-600'
-                          }`}
-                        >
-                          <Inbox size={15} />
-                          <span>Hòm thư 1 chiều</span>
-                        </button>
-                      </div>
+                  <form
+                    onSubmit={(e) => void handleSendOneWay(e)}
+                    className="mt-4 flex flex-col gap-3.5"
+                  >
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setMsgKind('inbox')}
+                        className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[13px] font-semibold transition ${
+                          msgKind === 'inbox'
+                            ? 'border-[#077d8e] bg-[#d7f3f6] text-[#083a56]'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <Inbox size={15} />
+                        <span>Hòm thư / Hợp đồng</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMsgKind('notification');
+                          setMsgRequiresSignature(false);
+                        }}
+                        className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[13px] font-semibold transition ${
+                          msgKind === 'notification'
+                            ? 'border-[#077d8e] bg-[#d7f3f6] text-[#083a56]'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <Bell size={15} />
+                        <span>Thông báo chung</span>
+                      </button>
                     </div>
+
+                    {msgKind === 'inbox' && (
+                      <div
+                        className={`rounded-xl border p-3 transition ${
+                          msgRequiresSignature
+                            ? 'border-[#077d8e]/45 bg-[#eef9fb]'
+                            : 'border-slate-200 bg-slate-50/70'
+                        }`}
+                      >
+                        <label className="flex cursor-pointer items-center justify-between gap-3">
+                          <div className="flex items-center gap-2">
+                            <FileSignature
+                              size={16}
+                              className={msgRequiresSignature ? 'text-[#077d8e]' : 'text-slate-500'}
+                            />
+                            <div>
+                              <p className="text-[12.5px] font-bold text-slate-900">
+                                Yêu cầu hội viên ký điện tử (Bản hợp đồng)
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                Người nhận mở Hòm thư sẽ ký tay trực tiếp hoặc dùng chữ ký đã lưu
+                              </p>
+                            </div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={msgRequiresSignature}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setMsgRequiresSignature(checked);
+                              if (checked && msgTargetId === 'all' && admin.users[0]) {
+                                setMsgTargetId(admin.users[0].id);
+                              }
+                            }}
+                            className="size-4.5 shrink-0 accent-[#077d8e]"
+                          />
+                        </label>
+
+                        {msgRequiresSignature && (
+                          <div className="mt-2.5">
+                            <input
+                              type="text"
+                              value={msgContractCode}
+                              onChange={(e) => setMsgContractCode(e.target.value)}
+                              placeholder="Mã hợp đồng (để trống hệ thống tự sinh, VD: HD-VC-2026)"
+                              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] outline-none focus:border-[#077d8e]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
@@ -3329,7 +3380,7 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                           htmlFor="adm-msg-target"
                           className="block text-[12px] font-semibold text-slate-700"
                         >
-                          Đối tượng nhận
+                          Người nhận
                         </label>
                         <select
                           id="adm-msg-target"
@@ -3337,13 +3388,20 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                           onChange={(e) => setMsgTargetId(e.target.value)}
                           className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-[13px] outline-none focus:border-[#077d8e]"
                         >
-                          <option value="all">Toàn bộ hội viên ({admin.users.length})</option>
+                          {!msgRequiresSignature && (
+                            <option value="all">Toàn bộ hội viên ({admin.users.length})</option>
+                          )}
                           {admin.users.map((u) => (
                             <option key={u.id} value={u.id}>
                               {u.fullName} ({u.phone})
                             </option>
                           ))}
                         </select>
+                        {msgRequiresSignature && (
+                          <p className="mt-1 text-[11px] text-[#083a56]">
+                            Hợp đồng cần ký chỉ gửi tới từng hội viên cụ thể.
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -3375,7 +3433,11 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                         type="text"
                         value={msgTitle}
                         onChange={(e) => setMsgTitle(e.target.value)}
-                        placeholder="Nhập tiêu đề thông báo hoặc thư..."
+                        placeholder={
+                          msgRequiresSignature
+                            ? 'VD: Hợp đồng thỏa thuận quyền lợi Hội viên VinClub'
+                            : 'Nhập tiêu đề thông báo hoặc thư...'
+                        }
                         className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-[13.5px] outline-none focus:border-[#077d8e]"
                       />
                     </div>
@@ -3385,31 +3447,42 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                         htmlFor="adm-msg-body"
                         className="block text-[12px] font-semibold text-slate-700"
                       >
-                        Nội dung chi tiết
+                        {msgRequiresSignature ? 'Nội dung bản hợp đồng' : 'Nội dung chi tiết'}
                       </label>
                       <textarea
                         id="adm-msg-body"
-                        rows={4}
+                        rows={5}
                         value={msgBody}
                         onChange={(e) => setMsgBody(e.target.value)}
-                        placeholder="Nhập nội dung gửi 1 chiều đến hội viên..."
+                        placeholder={
+                          msgRequiresSignature
+                            ? 'Nhập đầy đủ điều khoản hợp đồng để hội viên đọc và ký xác nhận...'
+                            : 'Nhập nội dung gửi đến hội viên...'
+                        }
                         className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white p-3 text-[13.5px] outline-none focus:border-[#077d8e]"
                       />
                     </div>
 
                     <button
                       type="submit"
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[#077d8e] px-5 text-[14px] font-semibold text-white transition hover:bg-[#083a56]"
+                      disabled={sendingBroadcast}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[#077d8e] px-5 text-[14px] font-semibold text-white transition hover:bg-[#083a56] disabled:opacity-55"
                     >
-                      <Send size={16} />
+                      {msgRequiresSignature ? <FileSignature size={16} /> : <Send size={16} />}
                       <span>
-                        Gửi {msgKind === 'inbox' ? 'vào Hòm thư 1 chiều' : 'Thông báo'}
+                        {sendingBroadcast
+                          ? 'Đang gửi...'
+                          : msgRequiresSignature
+                            ? 'Gửi bản hợp đồng cần ký tới Hòm thư'
+                            : msgKind === 'inbox'
+                              ? 'Gửi vào Hòm thư hội viên'
+                              : 'Gửi Thông báo'}
                       </span>
                     </button>
                   </form>
                 </section>
 
-                {/* Nhật ký đã gửi */}
+                {/* Nhật ký đã gửi & trạng thái ký điện tử */}
                 <section className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
                   <div className="border-b border-slate-200 px-5 py-3.5">
                     <h2 className="text-[15px] font-bold text-slate-900">
@@ -3417,22 +3490,47 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                     </h2>
                   </div>
 
-                  <ul className="no-scrollbar max-h-[540px] divide-y divide-slate-200 overflow-y-auto">
+                  <ul className="no-scrollbar max-h-[580px] divide-y divide-slate-200 overflow-y-auto">
                     {admin.directMessages.map((dm) => {
-                      const totalTarget =
-                        dm.targetUserId === 'all' ? admin.users.length : 1;
+                      const totalTarget = dm.targetUserId === 'all' ? admin.users.length : 1;
                       const evMeta = dm.eventType ? PROJECT_EVENT_META[dm.eventType] : null;
+                      const isSignedContract =
+                        dm.requiresSignature && dm.contractStatus === 'signed';
                       return (
                         <li key={dm.id} className="space-y-1.5 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`font-bold ${
-                                  dm.kind === 'inbox' ? 'text-[#077d8e]' : 'text-amber-700'
+                                  dm.requiresSignature
+                                    ? 'text-[#083a56]'
+                                    : dm.kind === 'inbox'
+                                      ? 'text-[#077d8e]'
+                                      : 'text-amber-700'
                                 }`}
                               >
-                                {dm.kind === 'inbox' ? 'HÒM THƯ 1 CHIỀU' : 'THÔNG BÁO'}
+                                {dm.requiresSignature
+                                  ? 'HỢP ĐỒNG KÝ'
+                                  : dm.kind === 'inbox'
+                                    ? 'HÒM THƯ'
+                                    : 'THÔNG BÁO'}
                               </span>
+                              {dm.contractCode && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 tabular-nums">
+                                  {dm.contractCode}
+                                </span>
+                              )}
+                              {dm.requiresSignature && (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                                    isSignedContract
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-amber-50 text-amber-800'
+                                  }`}
+                                >
+                                  {isSignedContract ? 'Đã ký điện tử ✓' : 'Chờ hội viên ký'}
+                                </span>
+                              )}
                               {evMeta && dm.eventType !== 'general' && (
                                 <span
                                   className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${evMeta.badgeBg} ${evMeta.badgeText} ${evMeta.borderColor}`}
@@ -3445,6 +3543,7 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                               {dm.time} · {formatDate(dm.date)}
                             </span>
                           </div>
+
                           <div className="flex items-start gap-3">
                             {dm.image && (
                               <img
@@ -3458,9 +3557,49 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                               <p className="line-clamp-2 text-[12.5px] text-slate-600">{dm.body}</p>
                             </div>
                           </div>
-                          <div className="flex items-center justify-between pt-1 text-[11.5px] text-slate-500 tabular-nums">
+
+                          {isSignedContract && dm.signatureDataUrl && (
+                            <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-2.5 py-1.5">
+                              <div className="min-w-0 text-[11px] text-emerald-900">
+                                <p className="truncate font-semibold">
+                                  Người ký: {dm.signedByName ?? dm.targetUserName ?? 'Hội viên'}
+                                </p>
+                                {dm.signedAt && (
+                                  <p className="text-[10.5px] text-emerald-700 tabular-nums">
+                                    Ký lúc {new Date(dm.signedAt).toLocaleString('vi-VN')}
+                                  </p>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setImageLightbox({
+                                    url: dm.signatureDataUrl!,
+                                    title: `Chữ ký điện tử — ${dm.contractCode ?? dm.title}`,
+                                    subtitle: `${dm.signedByName ?? dm.targetUserName ?? 'Hội viên'}${
+                                      dm.signedAt
+                                        ? ` · ${new Date(dm.signedAt).toLocaleString('vi-VN')}`
+                                        : ''
+                                    }`,
+                                  })
+                                }
+                                className="shrink-0 overflow-hidden rounded border border-emerald-300 bg-white p-0.5 hover:opacity-85"
+                              >
+                                <img
+                                  src={dm.signatureDataUrl}
+                                  alt="Chữ ký hợp đồng"
+                                  className="h-9 w-20 object-contain"
+                                />
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between pt-0.5 text-[11.5px] text-slate-500 tabular-nums">
                             <span>
-                              Tới: <strong className="text-slate-700">{dm.targetUserName ?? 'Hội viên'}</strong>
+                              Tới:{' '}
+                              <strong className="text-slate-700">
+                                {dm.targetUserName ?? 'Hội viên'}
+                              </strong>
                             </span>
                             <span>
                               Đã đọc: {dm.readByUserIds.length}/{totalTarget}
@@ -3489,318 +3628,536 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
         </main>
       </div>
 
-      {/* MODAL CHI TIẾT TOÀN BỘ THÔNG TIN NGƯỜI DÙNG */}
-      {detailUser && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Hồ sơ ${detailUser.fullName}`}
-          className="fixed inset-0 z-80 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-6"
-          onClick={() => setDetailUserId(null)}
-        >
+      {/* MODAL QUẢN LÝ CHI TIẾT HỘI VIÊN (3 TAB GỌN GÀNG) */}
+      {detailUser && (() => {
+        const detailInterestOn = Boolean(detailUser.dailyInterestEnabled);
+        const effTier = getEffectiveUserTier(detailUser);
+        const detailDailyEst = computeDailyInterest(
+          detailUser.points,
+          detailUser.tierLockedByAdmin ? detailUser.tier : null,
+        );
+        const lockedVnd = computeLockedProjectBalance(detailUser.investments);
+        const detailInterestLogs = detailUser.interestLogs ?? [];
+        const tierMeta = TIER_BADGE_META[effTier];
+        return (
           <div
-            className="flex max-h-[88dvh] w-full animate-rise flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-w-2xl"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Quản lý ${detailUser.fullName}`}
+            className="fixed inset-0 z-80 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-6"
+            onClick={() => setDetailUserId(null)}
           >
-            <header className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
-              <div className="min-w-0">
-                <h2 className="truncate text-[16px] font-bold text-slate-900">
-                  {detailUser.fullName}
-                </h2>
-                <p className="truncate text-[12px] text-slate-500 tabular-nums">
-                  {detailUser.memberCode} · Số dư: {formatVnd(detailUser.points)}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Đóng"
-                onClick={() => setDetailUserId(null)}
-                className="grid size-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"
-              >
-                <X size={18} />
-              </button>
-            </header>
-
-            <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto p-5 text-[13px]">
-              {/* Tác vụ nhanh trên người dùng */}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDetailUserId(null);
-                    handleOpenAdjust(detailUser, 'add');
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#077d8e] px-3 text-[12.5px] font-semibold text-white"
-                >
-                  <Coins size={14} />
-                  <span>Cộng / Trừ VNĐ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDetailUserId(null);
-                    setCskhUserId(detailUser.id);
-                    setTab('cskh');
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Headset size={14} />
-                  <span>Nhắn CSKH</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDetailUserId(null);
-                    setMsgKind('inbox');
-                    setMsgTargetId(detailUser.id);
-                    setTab('broadcast');
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Inbox size={14} />
-                  <span>Gửi hòm thư 1 chiều</span>
-                </button>
-                {detailUser.id !== admin.activeUserId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      admin.switchActiveUser(detailUser.id);
-                      onNotify(`App hội viên đã chuyển sang tài khoản ${detailUser.fullName}`);
-                    }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <UserCheck size={14} />
-                    <span>Xem app bằng tài khoản này</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Hồ sơ CCCD (KYC) & Duyệt / Từ chối */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-[12.5px] font-bold text-slate-700">
-                      Xác minh định danh CCCD (KYC)
-                    </h3>
-                    <p className={`mt-0.5 text-[13px] font-bold ${getKycLabel(detailUser.kyc.status).cls}`}>
-                      {getKycLabel(detailUser.kyc.status).text}
-                      {detailUser.kyc.submittedAt
-                        ? ` · Nộp lúc ${new Date(detailUser.kyc.submittedAt).toLocaleString('vi-VN')}`
-                        : ''}
-                    </p>
-                    {detailUser.kyc.rejectReason && detailUser.kyc.status !== 'verified' && (
-                      <p className="mt-1 text-[12px] text-red-700">
-                        Lý do từ chối gần nhất: {detailUser.kyc.rejectReason}
-                      </p>
-                    )}
-                  </div>
-
+            <div
+              className="flex max-h-[88dvh] w-full animate-rise flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-w-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    {detailUser.kyc.status !== 'verified' && (
-                      <button
-                        type="button"
-                        disabled={kycBusy || (!detailUser.kyc.frontImage && !detailUser.kyc.backImage)}
-                        onClick={() => void handleApproveKyc(detailUser)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-[12.5px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-45"
-                      >
-                        <Check size={14} />
-                        <span>Duyệt KYC (Tích xanh)</span>
-                      </button>
+                    <h2 className="truncate text-[16px] font-bold text-slate-900">
+                      {detailUser.fullName}
+                    </h2>
+                    <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${tierMeta.cls}`}>
+                      {tierMeta.label} · {detailDailyEst.rate}%
+                    </span>
+                    {detailUser.accountLocked && (
+                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-bold text-red-700">
+                        Khóa TK
+                      </span>
                     )}
-                    {(detailUser.kyc.status === 'pending' || detailUser.kyc.status === 'verified') && (
-                      <button
-                        type="button"
-                        disabled={kycBusy}
-                        onClick={() => {
-                          setKycRejectTarget(detailUser);
-                          setKycRejectReason('');
-                        }}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-[12.5px] font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-45"
-                      >
-                        <XCircle size={14} />
-                        <span>
-                          {detailUser.kyc.status === 'verified' ? 'Thu hồi / Yêu cầu lại' : 'Từ chối KYC'}
-                        </span>
-                      </button>
+                    {detailUser.withdrawLocked && (
+                      <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10.5px] font-bold text-orange-800">
+                        Khóa rút
+                      </span>
                     )}
                   </div>
+                  <p className="mt-0.5 truncate text-[12px] text-slate-500 tabular-nums">
+                    @{detailUser.username} · {detailUser.phone} · Số dư:{' '}
+                    <strong className="text-[#077d8e]">{formatVnd(detailUser.points)}</strong>
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  aria-label="Đóng"
+                  onClick={() => setDetailUserId(null)}
+                  className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"
+                >
+                  <X size={18} />
+                </button>
+              </header>
 
-                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {[
-                    { label: 'Mặt trước CCCD', src: detailUser.kyc.frontImage },
-                    { label: 'Mặt sau CCCD', src: detailUser.kyc.backImage },
-                  ].map((side) => (
-                    <div
-                      key={side.label}
-                      className="overflow-hidden rounded-lg border border-slate-200 bg-white"
-                    >
-                      <p className="border-b border-slate-100 px-2.5 py-1.5 text-[11.5px] font-semibold text-slate-600">
-                        {side.label}
-                      </p>
-                      {side.src ? (
+              {/* Tab điều hướng bên trong modal (gọn, không phải cuộn dài) */}
+              <div className="flex gap-1.5 border-b border-slate-200 bg-slate-50 px-5 py-2">
+                {(
+                  [
+                    { id: 'controls', label: 'Điều khiển & KYC' },
+                    { id: 'profile', label: 'Hồ sơ & Ngân hàng' },
+                    { id: 'history', label: `Lịch sử (${detailUser.history.length})` },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setDetailModalTab(item.id)}
+                    className={`h-8.5 rounded-lg px-3 text-[12.5px] font-semibold transition ${
+                      detailModalTab === item.id
+                        ? 'bg-[#077d8e] text-white'
+                        : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="no-scrollbar flex-1 space-y-4 overflow-y-auto p-5 text-[13px]">
+                {detailModalTab === 'controls' && (
+                  <>
+                    {/* Tác vụ nhanh */}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailUserId(null);
+                          handleOpenAdjust(detailUser, 'add');
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#077d8e] px-3 text-[12.5px] font-semibold text-white hover:bg-[#083a56]"
+                      >
+                        <Coins size={14} />
+                        <span>Cộng / Trừ VNĐ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = detailUser;
+                          setDetailUserId(null);
+                          setMsgKind('inbox');
+                          setMsgTargetId(target.id);
+                          setMsgRequiresSignature(true);
+                          if (!msgTitle.trim()) {
+                            const tpl = BROADCAST_TEMPLATES[0];
+                            setMsgTitle(tpl.title);
+                            setMsgBody(tpl.body);
+                          }
+                          setTab('broadcast');
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#077d8e]/40 bg-[#eef9fb] px-3 text-[12.5px] font-semibold text-[#083a56] hover:bg-[#d7f3f6]"
+                      >
+                        <FileSignature size={14} className="text-[#077d8e]" />
+                        <span>Gửi hợp đồng ký</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailUserId(null);
+                          setCskhUserId(detailUser.id);
+                          setTab('cskh');
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Headset size={14} />
+                        <span>CSKH</span>
+                      </button>
+                      {detailUser.id !== admin.activeUserId && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setImageLightbox({
-                              url: side.src!,
-                              title: `${side.label} — ${detailUser.fullName}`,
-                              subtitle: `Số CCCD: ${detailUser.info.cccd || 'Chưa cập nhật'}`,
-                            })
-                          }
-                          className="group relative block aspect-16/10 w-full bg-slate-100"
+                          onClick={() => {
+                            admin.switchActiveUser(detailUser.id);
+                            onNotify(`Đã chuyển app sang tài khoản ${detailUser.fullName}`);
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
                         >
-                          <img
-                            src={side.src}
-                            alt={side.label}
-                            className="h-full w-full object-cover transition group-hover:opacity-90"
-                          />
-                          <span className="absolute right-2 bottom-2 rounded bg-black/70 px-2 py-0.5 text-[10.5px] font-semibold text-white">
-                            Phóng to
-                          </span>
+                          <UserCheck size={14} />
+                          <span>Xem app</span>
                         </button>
-                      ) : (
-                        <div className="grid aspect-16/10 place-items-center bg-slate-50 text-[12px] text-slate-400">
-                          Hội viên chưa tải ảnh
-                        </div>
                       )}
                     </div>
-                  ))}
-                </div>
-              </div>
 
-              {/* Bật / Tắt tự động tính lãi 09:00 mỗi ngày */}
-              {(() => {
-                const detailInterestOn = Boolean(detailUser.dailyInterestEnabled);
-                const detailDailyEst = computeDailyInterest(detailUser.points);
-                const lockedVnd = computeLockedProjectBalance(detailUser.investments);
-                const detailInterestLogs = detailUser.interestLogs ?? [];
-                return (
-                  <>
-                    <div
-                      className={`rounded-xl border p-4 ${
-                        detailInterestOn
-                          ? 'border-emerald-200 bg-emerald-50/70'
-                          : 'border-slate-200 bg-slate-50/70'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <CalendarClock
-                              size={16}
-                              className={detailInterestOn ? 'text-emerald-700' : 'text-slate-500'}
-                            />
-                            <h3 className="text-[13px] font-bold text-slate-900">
-                              Tự động tính lãi 09:00 mỗi ngày
-                            </h3>
+                    {/* 1. Đổi Hạng thẻ & Lãi suất 09:00 */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Crown size={16} className="text-amber-600" />
+                          <h3 className="text-[13px] font-bold text-slate-900">
+                            Hạng thẻ & Lãi suất 09:00 hằng ngày
+                          </h3>
+                        </div>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-slate-700">
+                          <span>Tự động cộng 09:00</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={detailInterestOn}
+                            disabled={interestToggleBusyId === detailUser.id}
+                            onClick={() => void handleToggleDailyInterest(detailUser)}
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
+                              detailInterestOn ? 'bg-emerald-600' : 'bg-slate-300'
+                            }`}
+                          >
                             <span
-                              className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                                detailInterestOn
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-200 text-slate-600'
+                              className={`inline-block size-4.5 transform rounded-full bg-white shadow transition-transform ${
+                                detailInterestOn ? 'translate-x-5.5' : 'translate-x-0.75'
+                              }`}
+                            />
+                          </button>
+                        </label>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                        {(
+                          [
+                            { id: 'auto', label: 'Tự động', sub: 'Theo số dư' },
+                            { id: 'member', label: 'Member', sub: '0,2%/ngày' },
+                            { id: 'gold', label: 'Gold', sub: '0,4%/ngày' },
+                            { id: 'platinum', label: 'Platinum', sub: '0,8%/ngày' },
+                            { id: 'diamond', label: 'Diamond', sub: '1,2%/ngày' },
+                          ] as const
+                        ).map((opt) => {
+                          const isSelected =
+                            opt.id === 'auto'
+                              ? !detailUser.tierLockedByAdmin
+                              : Boolean(detailUser.tierLockedByAdmin && detailUser.tier === opt.id);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={tierBusy}
+                              onClick={() => void handleChangeUserTier(detailUser, opt.id)}
+                              className={`flex flex-col items-center justify-center rounded-lg border px-2 py-2 text-center transition disabled:opacity-50 ${
+                                isSelected
+                                  ? 'border-[#077d8e] bg-[#077d8e] text-white shadow-xs'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-[#077d8e]/50 hover:bg-slate-50'
                               }`}
                             >
-                              {detailInterestOn ? 'ĐANG BẬT' : 'ĐANG TẮT'}
-                            </span>
+                              <span className="text-[12px] font-bold">{opt.label}</span>
+                              <span
+                                className={`text-[10.5px] tabular-nums ${
+                                  isSelected ? 'text-white/90' : 'text-slate-500'
+                                }`}
+                              >
+                                {opt.sub}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <p className="mt-2.5 text-[12px] text-slate-600 tabular-nums">
+                        Đang áp dụng:{' '}
+                        <strong className="text-slate-900">
+                          {DAILY_INTEREST_TIER_LABELS[detailDailyEst.tier]} ({detailDailyEst.rate}%/ngày)
+                        </strong>{' '}
+                        · Dự kiến cộng 09:00:{' '}
+                        <strong className="text-emerald-700">
+                          +{formatVnd(detailDailyEst.amount)}
+                        </strong>
+                        /ngày
+                      </p>
+                    </div>
+
+                    {/* 2. Khóa tài khoản & Khóa rút tiền */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {/* Khóa tài khoản */}
+                      <div
+                        className={`rounded-xl border p-3.5 ${
+                          detailUser.accountLocked
+                            ? 'border-red-200 bg-red-50/70'
+                            : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {detailUser.accountLocked ? (
+                              <Lock size={15} className="text-red-600" />
+                            ) : (
+                              <Unlock size={15} className="text-emerald-600" />
+                            )}
+                            <h4 className="text-[12.5px] font-bold text-slate-900">
+                              Khóa tài khoản
+                            </h4>
                           </div>
-                          <p className="mt-1 text-[12px] text-slate-600 tabular-nums">
-                            Hạng hiện tại:{' '}
-                            <strong className="text-slate-900">
-                              {DAILY_INTEREST_TIER_LABELS[detailDailyEst.tier]}
-                            </strong>{' '}
-                            ({detailDailyEst.rate}%/ngày) · Dự kiến cộng 09:00:{' '}
-                            <strong className="text-emerald-700">
-                              +{formatVnd(detailDailyEst.amount)}
-                            </strong>
-                            /ngày
-                          </p>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                              detailUser.accountLocked
+                                ? 'bg-red-600 text-white'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {detailUser.accountLocked ? 'ĐANG KHÓA' : 'HOẠT ĐỘNG'}
+                          </span>
                         </div>
+                        <input
+                          type="text"
+                          value={accountLockReasonDraft}
+                          onChange={(e) => setAccountLockReasonDraft(e.target.value)}
+                          placeholder="Lý do khóa tài khoản (tùy chọn)..."
+                          className="mt-2.5 h-8.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] outline-none focus:border-[#077d8e]"
+                        />
                         <button
                           type="button"
-                          role="switch"
-                          aria-checked={detailInterestOn}
-                          aria-label={`Bật hoặc tắt tính lãi 09:00 cho ${detailUser.fullName}`}
-                          disabled={interestToggleBusyId === detailUser.id}
-                          onClick={() => void handleToggleDailyInterest(detailUser)}
-                          className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-                            detailInterestOn ? 'bg-emerald-600' : 'bg-slate-300'
+                          disabled={lockBusy === 'account'}
+                          onClick={() =>
+                            void handleToggleAccountLock(detailUser, !detailUser.accountLocked)
+                          }
+                          className={`mt-2.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-[12px] font-semibold transition disabled:opacity-50 ${
+                            detailUser.accountLocked
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : 'bg-red-600 text-white hover:bg-red-700'
                           }`}
                         >
+                          {detailUser.accountLocked ? <Unlock size={13.5} /> : <Lock size={13.5} />}
+                          <span>
+                            {lockBusy === 'account'
+                              ? 'Đang cập nhật...'
+                              : detailUser.accountLocked
+                                ? 'Mở khóa tài khoản'
+                                : 'Khóa tài khoản ngay'}
+                          </span>
+                        </button>
+                      </div>
+
+                      {/* Khóa rút tiền */}
+                      <div
+                        className={`rounded-xl border p-3.5 ${
+                          detailUser.withdrawLocked
+                            ? 'border-orange-200 bg-orange-50/70'
+                            : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Ban
+                              size={15}
+                              className={
+                                detailUser.withdrawLocked ? 'text-orange-700' : 'text-slate-500'
+                              }
+                            />
+                            <h4 className="text-[12.5px] font-bold text-slate-900">
+                              Khóa tính năng rút tiền
+                            </h4>
+                          </div>
                           <span
-                            className={`inline-block size-5.5 transform rounded-full bg-white shadow transition-transform ${
-                              detailInterestOn ? 'translate-x-6.5' : 'translate-x-0.75'
+                            className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                              detailUser.withdrawLocked
+                                ? 'bg-orange-600 text-white'
+                                : 'bg-emerald-50 text-emerald-700'
                             }`}
-                          />
+                          >
+                            {detailUser.withdrawLocked ? 'ĐANG KHÓA RÚT' : 'CHO PHÉP RÚT'}
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={withdrawLockReasonDraft}
+                          onChange={(e) => setWithdrawLockReasonDraft(e.target.value)}
+                          placeholder="Lý do khóa rút tiền (tùy chọn)..."
+                          className="mt-2.5 h-8.5 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] outline-none focus:border-[#077d8e]"
+                        />
+                        <button
+                          type="button"
+                          disabled={lockBusy === 'withdraw'}
+                          onClick={() =>
+                            void handleToggleWithdrawLock(detailUser, !detailUser.withdrawLocked)
+                          }
+                          className={`mt-2.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-[12px] font-semibold transition disabled:opacity-50 ${
+                            detailUser.withdrawLocked
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : 'bg-orange-600 text-white hover:bg-orange-700'
+                          }`}
+                        >
+                          {detailUser.withdrawLocked ? <Unlock size={13.5} /> : <Ban size={13.5} />}
+                          <span>
+                            {lockBusy === 'withdraw'
+                              ? 'Đang cập nhật...'
+                              : detailUser.withdrawLocked
+                                ? 'Mở lại rút tiền'
+                                : 'Khóa rút tiền ngay'}
+                          </span>
                         </button>
                       </div>
                     </div>
 
-                    {/* Toàn bộ thông tin đăng ký & hồ sơ hội viên */}
-                    <div>
-                      <h3 className="text-[12.5px] font-bold text-slate-700">
-                        Toàn bộ thông tin đăng ký & Hồ sơ hội viên
-                      </h3>
-                      <dl className="mt-2 grid grid-cols-1 divide-y divide-slate-100 rounded-xl border border-slate-200 px-3.5 sm:grid-cols-2 sm:gap-x-6">
+                    {/* 3. Hồ sơ CCCD (KYC) */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-[12.5px] font-bold text-slate-700">
+                            Định danh CCCD (KYC)
+                          </h3>
+                          <p
+                            className={`mt-0.5 text-[13px] font-bold ${getKycLabel(detailUser.kyc.status).cls}`}
+                          >
+                            {getKycLabel(detailUser.kyc.status).text}
+                            {detailUser.kyc.submittedAt
+                              ? ` · Nộp ${new Date(detailUser.kyc.submittedAt).toLocaleString('vi-VN')}`
+                              : ''}
+                          </p>
+                          {detailUser.kyc.rejectReason && detailUser.kyc.status !== 'verified' && (
+                            <p className="mt-0.5 text-[11.5px] text-red-700">
+                              Lý do từ chối: {detailUser.kyc.rejectReason}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {detailUser.kyc.status !== 'verified' && (
+                            <button
+                              type="button"
+                              disabled={
+                                kycBusy || (!detailUser.kyc.frontImage && !detailUser.kyc.backImage)
+                              }
+                              onClick={() => void handleApproveKyc(detailUser)}
+                              className="inline-flex h-8.5 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[12px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-45"
+                            >
+                              <Check size={14} />
+                              <span>Duyệt KYC</span>
+                            </button>
+                          )}
+                          {(detailUser.kyc.status === 'pending' ||
+                            detailUser.kyc.status === 'verified') && (
+                            <button
+                              type="button"
+                              disabled={kycBusy}
+                              onClick={() => {
+                                setKycRejectTarget(detailUser);
+                                setKycRejectReason('');
+                              }}
+                              className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-[12px] font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-45"
+                            >
+                              <XCircle size={14} />
+                              <span>
+                                {detailUser.kyc.status === 'verified' ? 'Thu hồi' : 'Từ chối'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {[
-                          ['Họ và tên', detailUser.fullName],
-                          ['Tên tài khoản', `@${detailUser.username}`],
-                          ['Mã hội viên', detailUser.memberCode],
-                          ['UID hệ thống', detailUser.id],
-                          ['Số điện thoại', detailUser.phone || 'Chưa cập nhật'],
-                          ['Mã giới thiệu', detailUser.referralCode || 'Không có'],
-                          ['Thời gian đăng ký', detailUser.registeredAt || 'Chưa rõ'],
-                          ['Email', detailUser.info.email || 'Chưa cập nhật'],
-                          ['Số CCCD / CMND', detailUser.info.cccd || 'Chưa cập nhật'],
-                          ['Ngày sinh', detailUser.info.birthday || 'Chưa cập nhật'],
-                          ['Giới tính', detailUser.info.gender || 'Chưa cập nhật'],
-                          ['Nghề nghiệp', detailUser.info.occupation || 'Chưa cập nhật'],
-                          ['Địa chỉ', detailUser.info.address || 'Chưa cập nhật'],
-                          ['Tỉnh / Thành phố', detailUser.info.province || 'Chưa cập nhật'],
-                          [
-                            'Trạng thái khóa hồ sơ',
-                            detailUser.infoLocked ? 'Đã khóa hồ sơ' : 'Đang mở chỉnh sửa',
-                          ],
-                          [
-                            'Mật khẩu đăng nhập',
-                            detailUser.passwordHash ? 'Đã thiết lập' : 'Tài khoản Google / Chưa đặt',
-                          ],
-                          [
-                            'Mật khẩu rút tiền',
-                            detailUser.hasWithdrawPin ? 'Đã thiết lập' : 'Chưa thiết lập',
-                          ],
-                          ['Định danh KYC', getKycLabel(detailUser.kyc.status).text],
-                          [
-                            'Tính lãi tự động 09:00',
-                            detailInterestOn ? 'Đang bật (tự động cộng 09:00)' : 'Đang tắt',
-                          ],
-                          ['Số dư khả dụng', formatVnd(detailUser.points)],
-                          ['Vốn khóa gói dự án', formatVnd(lockedVnd)],
-                          [
-                            'Tổng lãi tích lũy',
-                            formatVnd(detailUser.totalProfitAccumulated ?? 0),
-                          ],
-                          [
-                            'Ngày chốt lãi gần nhất',
-                            detailUser.lastInterestDate
-                              ? formatDate(detailUser.lastInterestDate)
-                              : 'Chưa chốt lãi',
-                          ],
-                        ].map(([k, v]) => (
-                          <div key={k} className="flex justify-between gap-2 py-2">
-                            <dt className="shrink-0 text-slate-500">{k}</dt>
-                            <dd className="min-w-0 break-all text-right font-semibold text-slate-900 tabular-nums">
-                              {v}
-                            </dd>
+                          { label: 'Mặt trước CCCD', src: detailUser.kyc.frontImage },
+                          { label: 'Mặt sau CCCD', src: detailUser.kyc.backImage },
+                        ].map((side) => (
+                          <div
+                            key={side.label}
+                            className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+                          >
+                            <p className="border-b border-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                              {side.label}
+                            </p>
+                            {side.src ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setImageLightbox({
+                                    url: side.src!,
+                                    title: `${side.label} — ${detailUser.fullName}`,
+                                    subtitle: `Số CCCD: ${detailUser.info.cccd || 'Chưa cập nhật'}`,
+                                  })
+                                }
+                                className="group relative block aspect-16/10 w-full bg-slate-100"
+                              >
+                                <img
+                                  src={side.src}
+                                  alt={side.label}
+                                  className="h-full w-full object-cover transition group-hover:opacity-90"
+                                />
+                                <span className="absolute right-2 bottom-2 rounded bg-black/70 px-2 py-0.5 text-[10.5px] font-semibold text-white">
+                                  Phóng to
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="grid aspect-16/10 place-items-center bg-slate-50 text-[12px] text-slate-400">
+                                Chưa tải ảnh
+                              </div>
+                            )}
                           </div>
                         ))}
-                      </dl>
+                      </div>
                     </div>
+                  </>
+                )}
 
-                    {/* Nhật ký cộng lãi 09:00 gần đây */}
+                {detailModalTab === 'profile' && (
+                  <>
+                    <dl className="grid grid-cols-1 divide-y divide-slate-100 rounded-xl border border-slate-200 px-3.5 sm:grid-cols-2 sm:gap-x-6">
+                      {[
+                        ['Họ và tên', detailUser.fullName],
+                        ['Tài khoản', `@${detailUser.username}`],
+                        ['Mã hội viên', detailUser.memberCode],
+                        ['Số điện thoại', detailUser.phone || 'Chưa cập nhật'],
+                        ['Email', detailUser.info.email || 'Chưa cập nhật'],
+                        ['Số CCCD / CMND', detailUser.info.cccd || 'Chưa cập nhật'],
+                        ['Ngày sinh', detailUser.info.birthday || 'Chưa cập nhật'],
+                        ['Giới tính', detailUser.info.gender || 'Chưa cập nhật'],
+                        ['Nghề nghiệp', detailUser.info.occupation || 'Chưa cập nhật'],
+                        ['Địa chỉ', detailUser.info.address || 'Chưa cập nhật'],
+                        ['Tỉnh / Thành phố', detailUser.info.province || 'Chưa cập nhật'],
+                        ['Mã giới thiệu', detailUser.referralCode || 'Không có'],
+                        ['Ngày đăng ký', detailUser.registeredAt || 'Chưa rõ'],
+                        ['Vốn khóa gói', formatVnd(lockedVnd)],
+                        ['Tổng lãi tích lũy', formatVnd(detailUser.totalProfitAccumulated ?? 0)],
+                        [
+                          'Mật khẩu rút tiền',
+                          detailUser.hasWithdrawPin ? 'Đã thiết lập' : 'Chưa thiết lập',
+                        ],
+                      ].map(([k, v]) => (
+                        <div key={k} className="flex justify-between gap-2 py-2">
+                          <dt className="shrink-0 text-slate-500">{k}</dt>
+                          <dd className="min-w-0 break-all text-right font-semibold text-slate-900 tabular-nums">
+                            {v}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200 p-3.5">
+                        <h4 className="text-[12.5px] font-bold text-slate-700">
+                          Thẻ ngân hàng liên kết ({detailUser.cards.length})
+                        </h4>
+                        {detailUser.cards.length > 0 ? (
+                          <ul className="mt-2 space-y-1.5">
+                            {detailUser.cards.map((c) => (
+                              <li key={c.id} className="text-[12.5px]">
+                                <span className="font-semibold text-slate-900">{c.bank}</span> · ••••{' '}
+                                <span className="tabular-nums">{c.last4}</span>
+                                {c.isDefault ? ' (Mặc định)' : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-2 text-[12px] text-slate-500">Chưa liên kết thẻ.</p>
+                        )}
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 p-3.5">
+                        <h4 className="text-[12.5px] font-bold text-slate-700">
+                          Chữ ký điện tử đã lưu
+                        </h4>
+                        <p className="mt-1.5 text-[12px] text-slate-600 tabular-nums">
+                          {detailUser.investments.length} HĐ đầu tư ·{' '}
+                          {detailUser.signedContractIds.length} văn bản đã ký
+                        </p>
+                        {detailUser.signature ? (
+                          <img
+                            src={detailUser.signature.dataUrl}
+                            alt="Chữ ký hội viên"
+                            className="mt-2 h-14 rounded border border-slate-200 bg-slate-50 px-2 object-contain"
+                          />
+                        ) : (
+                          <p className="mt-1 text-[12px] text-slate-500">Chưa tạo chữ ký.</p>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {detailModalTab === 'history' && (
+                  <>
                     <div>
                       <h3 className="text-[12.5px] font-bold text-slate-700">
-                        Nhật ký cộng lãi 09:00 gần đây ({detailInterestLogs.length})
+                        Nhật ký cộng lãi 09:00 ({detailInterestLogs.length})
                       </h3>
                       {detailInterestLogs.length > 0 ? (
                         <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
@@ -3811,11 +4168,11 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                             >
                               <div className="min-w-0">
                                 <p className="truncate font-semibold text-slate-900">
-                                  Lãi 09:00 ngày {formatDate(log.date)} (
+                                  Lãi {formatDate(log.date)} (
                                   {DAILY_INTEREST_TIER_LABELS[log.tier]} · {log.rate}%)
                                 </p>
                                 <p className="text-[11.5px] text-slate-500 tabular-nums">
-                                  Gốc tính lãi: {formatVnd(log.baseBalance)} → Sau cộng:{' '}
+                                  Gốc: {formatVnd(log.baseBalance)} →{' '}
                                   {formatVnd(log.baseBalance + log.amount)}
                                 </p>
                               </div>
@@ -3826,96 +4183,55 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                           ))}
                         </ul>
                       ) : (
-                        <p className="mt-2 text-[12px] text-slate-500">
-                          Chưa có kỳ cộng lãi 09:00 nào cho hội viên này.
-                        </p>
+                        <p className="mt-2 text-[12px] text-slate-500">Chưa có kỳ cộng lãi 09:00.</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <h3 className="text-[12.5px] font-bold text-slate-700">
+                        Giao dịch VNĐ gần đây ({detailUser.history.length})
+                      </h3>
+                      {detailUser.history.length > 0 ? (
+                        <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                          {detailUser.history.slice(0, 10).map((h) => (
+                            <li
+                              key={h.id}
+                              className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-slate-900">{h.title}</p>
+                                <p className="text-[11.5px] text-slate-500 tabular-nums">
+                                  {h.txCode ? `${h.txCode} · ` : ''}
+                                  {formatDate(h.date)} {h.time ?? ''} ·{' '}
+                                  {h.status === 'pending'
+                                    ? 'Chờ duyệt'
+                                    : h.status === 'failed'
+                                      ? 'Từ chối'
+                                      : 'Hoàn tất'}
+                                </p>
+                              </div>
+                              <span
+                                className={`shrink-0 font-bold tabular-nums ${
+                                  h.points >= 0 ? 'text-emerald-700' : 'text-slate-900'
+                                }`}
+                              >
+                                {h.points >= 0 ? '+' : ''}
+                                {formatVnd(h.points)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-[12px] text-slate-500">Chưa có giao dịch phát sinh.</p>
                       )}
                     </div>
                   </>
-                );
-              })()}
-
-              {/* Thẻ liên kết & Chữ ký */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-3.5">
-                  <h4 className="text-[12.5px] font-bold text-slate-700">
-                    Thẻ ngân hàng liên kết ({detailUser.cards.length})
-                  </h4>
-                  {detailUser.cards.length > 0 ? (
-                    <ul className="mt-2 space-y-1.5">
-                      {detailUser.cards.map((c) => (
-                        <li key={c.id} className="text-[12.5px]">
-                          <span className="font-semibold text-slate-900">{c.bank}</span> · ••••{' '}
-                          <span className="tabular-nums">{c.last4}</span>
-                          {c.isDefault ? ' (Mặc định)' : ''}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="mt-2 text-[12px] text-slate-500">Chưa liên kết thẻ.</p>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-slate-200 p-3.5">
-                  <h4 className="text-[12.5px] font-bold text-slate-700">
-                    Hợp đồng & Chữ ký điện tử
-                  </h4>
-                  <p className="mt-2 text-[12.5px] text-slate-700 tabular-nums">
-                    Hợp đồng đầu tư đã ký: <strong>{detailUser.investments.length}</strong> · Văn bản:{' '}
-                    <strong>{detailUser.signedContractIds.length}</strong>
-                  </p>
-                  {detailUser.signature ? (
-                    <img
-                      src={detailUser.signature.dataUrl}
-                      alt="Chữ ký hội viên"
-                      className="mt-2 h-12 rounded border border-slate-200 bg-slate-50 px-2 object-contain"
-                    />
-                  ) : (
-                    <p className="mt-1 text-[12px] text-slate-500">Chưa tạo chữ ký điện tử.</p>
-                  )}
-                </div>
-              </div>
-
-              {/* Lịch sử giao dịch VNĐ */}
-              <div>
-                <h3 className="text-[12.5px] font-bold text-slate-700">
-                  Lịch sử giao dịch VNĐ ({detailUser.history.length})
-                </h3>
-                {detailUser.history.length > 0 ? (
-                  <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                    {detailUser.history.slice(0, 8).map((h) => (
-                      <li key={h.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-slate-900">{h.title}</p>
-                          <p className="text-[11.5px] text-slate-500 tabular-nums">
-                            {h.txCode ? `${h.txCode} · ` : ''}
-                            {formatDate(h.date)} {h.time ?? ''} ·{' '}
-                            {h.status === 'pending'
-                              ? 'Chờ duyệt'
-                              : h.status === 'failed'
-                                ? 'Từ chối'
-                                : 'Hoàn tất'}
-                          </p>
-                        </div>
-                        <span
-                          className={`shrink-0 font-bold tabular-nums ${
-                            h.points >= 0 ? 'text-emerald-700' : 'text-slate-900'
-                          }`}
-                        >
-                          {h.points >= 0 ? '+' : ''}
-                          {formatVnd(h.points)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-[12px] text-slate-500">Chưa có giao dịch phát sinh.</p>
                 )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL CỘNG / TRỪ TRỰC TIẾP SỐ DƯ VNĐ */}
       {adjustUser && (

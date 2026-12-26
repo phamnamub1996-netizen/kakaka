@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRight, Headset, Lock, LogOut, X } from 'lucide-react';
 import HeroBanner from './components/HeroBanner.jsx';
 import MemberCard from './components/MemberCard.jsx';
 import FeatureGrid from './components/FeatureGrid.jsx';
@@ -373,6 +373,9 @@ export default function App() {
               cards={account.cards}
               hasWithdrawPin={account.hasWithdrawPin}
               hasWithdrawPinHash={account.hasWithdrawPinHash}
+              withdrawLocked={account.withdrawLocked}
+              withdrawLockReason={account.withdrawLockReason}
+              onOpenChat={openChat}
               onVerifyPin={account.verifyWithdrawPin}
               onConfirmWithdraw={(vndAmount, bankName, last4, txCode) =>
                 account.withdrawPoints(vndAmount, bankName, last4, txCode)
@@ -458,13 +461,18 @@ export default function App() {
           {tab === 'home' && homeView === 'inbox' && (
             <InboxPage
               activeUserId={account.activeUserId}
+              memberName={member.name}
               messages={account.directMessages}
+              savedSignature={account.signature}
+              onSaveSignature={account.saveSignature}
+              onSignContract={account.signInboxContract}
               onMarkRead={account.markDirectMessageRead}
               onMarkAllRead={() => {
                 account.markAllDirectMessagesRead('inbox');
                 notify('Đã đánh dấu đọc tất cả thư');
               }}
               onOpenProject={(pid) => navigateToProjectById(pid)}
+              onNotify={notify}
               onBack={() => setHomeView(null)}
             />
           )}
@@ -472,6 +480,51 @@ export default function App() {
             <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
           )}
         </div>
+        )}
+
+        {/* Màn hình khóa tài khoản tức thời nếu Quản trị viên khóa tài khoản hội viên */}
+        {account.isAuthenticated && !adminOpen && !account.isAdminAccess && account.accountLocked && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Tài khoản đang bị tạm khóa"
+            className="fixed inset-0 z-[55] flex items-center justify-center bg-slate-950/80 p-5 backdrop-blur-sm"
+          >
+            <div className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl">
+              <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-red-50 text-red-600">
+                <Lock size={28} />
+              </span>
+              <h2 className="mt-4 text-[18px] font-bold text-slate-900">
+                Tài khoản đang tạm khóa
+              </h2>
+              <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600">
+                {account.accountLockReason ||
+                  'Tài khoản của bạn hiện đang được Quản trị viên tạm khóa để kiểm tra bảo mật. Vui lòng liên hệ bộ phận CSKH để được hỗ trợ mở khóa.'}
+              </p>
+              <div className="mt-5 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openChat(
+                      'Chào CSKH, tài khoản của tôi đang bị tạm khóa. Nhờ tư vấn viên kiểm tra và hỗ trợ mở khóa giúp tôi.',
+                    )
+                  }
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand-deep text-[14px] font-semibold text-white transition hover:bg-brand"
+                >
+                  <Headset size={17} />
+                  <span>Liên hệ CSKH ngay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <LogOut size={16} />
+                  <span>Đăng xuất</span>
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {activeProjectPopup && (

@@ -41,6 +41,8 @@ import type {
 } from '../types';
 import { getTierForAvailableBalance } from '../services/dailyInterestService';
 
+import { isSafeDisplayImage } from './imageCompress';
+
 export function sanitizeId(raw: string, fallbackPrefix = 'id'): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
   return cleaned.length > 0 ? cleaned : `${fallbackPrefix}_${Date.now()}`;
@@ -53,9 +55,10 @@ export function clampStr(value: unknown, maxLen: number, fallback = ''): string 
 
 export function sanitizeAvatarUrl(url: string | null | undefined): string | null {
   if (!url || typeof url !== 'string') return null;
-  if (url.startsWith('data:') || url.startsWith('blob:')) return null;
-  if (url.length > 500) return null;
-  return url;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('blob:')) return null;
+  if (isSafeDisplayImage(trimmed, 140_000)) return trimmed;
+  return null;
 }
 
 export function sanitizePersonalInfo(info: Partial<PersonalInfo> | undefined): PersonalInfo {
@@ -198,9 +201,29 @@ export function firestoreDocToAdminUser(
     referralCode: clampStr(data.referralCode, 40, '') || existingLocal?.referralCode || '',
     registeredAt: clampStr(data.registeredAt, 40, ''),
     memberCode: clampStr(data.memberCode, 32, `VC-${uid.slice(0, 8).toUpperCase()}`),
-    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : existingLocal?.avatarUrl ?? null,
+    avatarUrl:
+      typeof data.avatarUrl === 'string' && isSafeDisplayImage(data.avatarUrl, 140_000)
+        ? data.avatarUrl
+        : existingLocal?.avatarUrl && isSafeDisplayImage(existingLocal.avatarUrl, 140_000)
+          ? existingLocal.avatarUrl
+          : null,
     points,
     tier,
+    tierLockedByAdmin: Boolean(data.tierLockedByAdmin),
+    accountLocked: Boolean(data.accountLocked),
+    accountLockReason:
+      typeof data.accountLockReason === 'string'
+        ? data.accountLockReason
+        : data.accountLockReason === null
+          ? null
+          : existingLocal?.accountLockReason ?? null,
+    withdrawLocked: Boolean(data.withdrawLocked),
+    withdrawLockReason:
+      typeof data.withdrawLockReason === 'string'
+        ? data.withdrawLockReason
+        : data.withdrawLockReason === null
+          ? null
+          : existingLocal?.withdrawLockReason ?? null,
     availableBalance,
     lockedProjectBalance,
     totalProfitAccumulated,
@@ -393,11 +416,19 @@ export async function syncUserProfileFields(
   if (patch.kycStatus !== undefined) payload.kycStatus = patch.kycStatus;
   if (patch.kycFrontImage !== undefined) {
     payload.kycFrontImage =
-      patch.kycFrontImage === null ? null : clampStr(patch.kycFrontImage, 260_000);
+      patch.kycFrontImage === null
+        ? null
+        : isSafeDisplayImage(patch.kycFrontImage, 260_000)
+          ? patch.kycFrontImage.trim()
+          : null;
   }
   if (patch.kycBackImage !== undefined) {
     payload.kycBackImage =
-      patch.kycBackImage === null ? null : clampStr(patch.kycBackImage, 260_000);
+      patch.kycBackImage === null
+        ? null
+        : isSafeDisplayImage(patch.kycBackImage, 260_000)
+          ? patch.kycBackImage.trim()
+          : null;
   }
   if (patch.kycSubmittedAt !== undefined) {
     payload.kycSubmittedAt =
@@ -453,11 +484,63 @@ export async function adminSetUserDailyInterestDoc(uid: string, enabled: boolean
   }
 }
 
+export async function adminUpdateUserTierDoc(
+  uid: string,
+  tier: CardTier,
+  tierLockedByAdmin: boolean,
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      tier,
+      tierLockedByAdmin: Boolean(tierLockedByAdmin),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminSetUserAccountLockDoc(
+  uid: string,
+  locked: boolean,
+  reason: string | null,
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      accountLocked: Boolean(locked),
+      accountLockReason: locked ? clampStr(reason ?? '', 300) || null : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminSetUserWithdrawLockDoc(
+  uid: string,
+  locked: boolean,
+  reason: string | null,
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      withdrawLocked: Boolean(locked),
+      withdrawLockReason: locked ? clampStr(reason ?? '', 300) || null : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 /** Action B: Owner/Admin wallet update — đồng bộ points, availableBalance, lockedProjectBalance, tier */
 export async function syncUserWalletFields(
   uid: string,
   patch: Partial<{
     points: number;
+    preserveTier: CardTier | null;
     lockedProjectBalance: number;
     totalProfitAccumulated: number;
     vouchers: Voucher[];
@@ -472,7 +555,7 @@ export async function syncUserWalletFields(
     const cleanPoints = Math.max(0, Math.min(1_000_000_000_000, Math.round(patch.points)));
     payload.points = cleanPoints;
     payload.availableBalance = cleanPoints;
-    payload.tier = getTierForAvailableBalance(cleanPoints);
+    payload.tier = patch.preserveTier ?? getTierForAvailableBalance(cleanPoints);
   }
   if (patch.lockedProjectBalance !== undefined) {
     payload.lockedProjectBalance = Math.max(
@@ -713,11 +796,50 @@ export async function createDirectMessageDoc(msg: DirectInboxMessage): Promise<v
   if (msg.projectName && msg.projectName.trim().length > 0) {
     payload.projectName = clampStr(msg.projectName.trim(), 200);
   }
+  if (msg.requiresSignature) {
+    payload.requiresSignature = true;
+    payload.contractStatus = msg.contractStatus === 'signed' ? 'signed' : 'pending_signature';
+    if (msg.contractCode && msg.contractCode.trim().length > 0) {
+      payload.contractCode = clampStr(msg.contractCode.trim(), 64);
+    }
+  }
 
   try {
     await setDoc(doc(db, 'directMessages', msgId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function signInboxContractDoc(
+  messageId: string,
+  payload: {
+    uid: string;
+    signerName: string;
+    signatureDataUrl: string;
+    signedAt: number;
+  },
+): Promise<void> {
+  const cleanId = sanitizeId(messageId, 'dm');
+  const path = `directMessages/${cleanId}`;
+  if (!isSafeDisplayImage(payload.signatureDataUrl, 180_000)) {
+    throw new Error('Ảnh chữ ký điện tử vượt quá kích thước cho phép.');
+  }
+  try {
+    await updateDoc(doc(db, 'directMessages', cleanId), {
+      contractStatus: 'signed',
+      signedAt: Math.round(payload.signedAt),
+      signedByUserId: payload.uid,
+      signedByName: clampStr(payload.signerName.trim(), 120, 'Hội viên VinClub'),
+      signatureDataUrl: payload.signatureDataUrl.trim(),
+      readByUserIds: arrayUnion(payload.uid),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('No document to update')) {
+      return;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -890,6 +1012,24 @@ export function firestoreDocToDirectMessage(
       typeof data.projectName === 'string' && data.projectName.length > 0
         ? clampStr(data.projectName, 200)
         : undefined,
+    requiresSignature: Boolean(data.requiresSignature),
+    contractCode:
+      typeof data.contractCode === 'string' && data.contractCode.length > 0
+        ? clampStr(data.contractCode, 64)
+        : undefined,
+    contractStatus:
+      data.contractStatus === 'signed'
+        ? 'signed'
+        : data.requiresSignature
+          ? 'pending_signature'
+          : undefined,
+    signedAt: typeof data.signedAt === 'number' && Number.isFinite(data.signedAt) ? data.signedAt : null,
+    signedByUserId: typeof data.signedByUserId === 'string' ? data.signedByUserId : null,
+    signedByName: typeof data.signedByName === 'string' ? clampStr(data.signedByName, 120) : null,
+    signatureDataUrl:
+      typeof data.signatureDataUrl === 'string' && isSafeDisplayImage(data.signatureDataUrl, 180_000)
+        ? data.signatureDataUrl.trim()
+        : null,
   };
 }
 
