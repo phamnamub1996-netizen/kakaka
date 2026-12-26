@@ -869,7 +869,7 @@ export default function VinClubCard3DSheet({
 
   return (
     <div
-      className="absolute inset-0 z-[75] flex items-end justify-center bg-[#061826]/60 backdrop-blur-[3px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[88] flex items-end justify-center bg-[#061826]/60 backdrop-blur-[3px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div

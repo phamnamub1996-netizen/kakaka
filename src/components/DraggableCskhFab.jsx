@@ -16,9 +16,15 @@ export default function DraggableCskhFab({ onOpen, unreadCount = 0 }) {
   const [position, setPosition] = useState(null); // null: vị trí mặc định theo CSS
   const [dragging, setDragging] = useState(false);
 
+  const getContainer = (el) => el?.offsetParent || el?.parentElement || null;
+
   const snap = (x, y) => {
     const el = ref.current;
-    const { clientWidth: width, clientHeight: height } = el.offsetParent;
+    const container = getContainer(el);
+    if (!el || !container || !container.clientWidth || !container.clientHeight) {
+      return { x, y };
+    }
+    const { clientWidth: width, clientHeight: height } = container;
     const toLeft = x + el.offsetWidth / 2 < width / 2;
     return {
       x: toLeft ? EDGE : width - el.offsetWidth - EDGE,
@@ -28,18 +34,23 @@ export default function DraggableCskhFab({ onOpen, unreadCount = 0 }) {
 
   // Khung đổi kích thước (xoay máy, thu cửa sổ) thì hít lại vào cạnh.
   useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const target = getContainer(ref.current);
+    if (!(target instanceof Element)) return undefined;
     const observer = new ResizeObserver(() => {
-      if (!drag.current) setPosition((p) => p && snap(p.x, p.y));
+      if (!drag.current) setPosition((p) => (p ? snap(p.x, p.y) : p));
     });
-    observer.observe(ref.current.offsetParent);
+    observer.observe(target);
     return () => observer.disconnect();
   }, []);
 
   const handlePointerDown = (event) => {
     if (event.button !== 0 || drag.current) return;
     const el = event.currentTarget;
+    const container = getContainer(el);
+    if (!container) return;
     const rect = el.getBoundingClientRect();
-    const parent = el.offsetParent.getBoundingClientRect();
+    const parent = container.getBoundingClientRect();
     el.setPointerCapture(event.pointerId);
     wasDragged.current = false;
     drag.current = {
@@ -60,7 +71,9 @@ export default function DraggableCskhFab({ onOpen, unreadCount = 0 }) {
     wasDragged.current = true;
     setDragging(true);
     const el = event.currentTarget;
-    const { clientWidth, clientHeight } = el.offsetParent;
+    const container = getContainer(el);
+    if (!container) return;
+    const { clientWidth, clientHeight } = container;
     setPosition({
       x: clamp(d.originX + dx, 0, clientWidth - el.offsetWidth),
       y: clamp(d.originY + dy, 0, clientHeight - el.offsetHeight),
@@ -71,7 +84,7 @@ export default function DraggableCskhFab({ onOpen, unreadCount = 0 }) {
     if (drag.current?.id !== event.pointerId) return;
     drag.current = null;
     setDragging(false);
-    if (wasDragged.current) setPosition((p) => snap(p.x, p.y));
+    if (wasDragged.current) setPosition((p) => (p ? snap(p.x, p.y) : p));
   };
 
   const handleClick = (event) => {

@@ -61,16 +61,17 @@ export function saveCardSecurityState(
 }
 
 /** Tạo bộ số thẻ & CVV giả lập ổn định theo mã hội viên (tabular-nums). */
-export function getSimulatedCardCredentials(memberCode: string): {
+export function getSimulatedCardCredentials(memberCode?: string | null): {
   fullNumber: string;
   maskedNumber: string;
   cvv: string;
   expiry: string;
 } {
-  const digits = memberCode.replace(/\D/g, '');
+  const safeCode = String(memberCode ?? '');
+  const digits = safeCode.replace(/\D/g, '');
   let seed = 7381;
-  for (let i = 0; i < memberCode.length; i += 1) {
-    seed = (seed * 31 + memberCode.charCodeAt(i)) % 100_000;
+  for (let i = 0; i < safeCode.length; i += 1) {
+    seed = (seed * 31 + safeCode.charCodeAt(i)) % 100_000;
   }
   const mid1 = String(3200 + (seed % 6700)).padStart(4, '0');
   const mid2 = String(1400 + ((seed * 7) % 8500)).padStart(4, '0');
