@@ -32,13 +32,15 @@ export default function App() {
   const [themeId, setThemeId] = useState<HeartThemeId>('ruby');
   const [burstMode, setBurstMode] = useState<BurstMode>('instant');
   const [muted, setMuted] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(
+    () => window.innerWidth < 768 || window.innerHeight < 560
+  );
   const [hoveredHeart, setHoveredHeart] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
 
   const [presetIndex, setPresetIndex] = useState(0);
   const [messageText, setMessageText] = useState(PRESET_MESSAGES[0]);
-  const [subtitleText, setSubtitleText] = useState('NHỊP ĐẬP PHA LÊ 3D');
+  const [subtitleText, setSubtitleText] = useState('');
   const [svgLayers, setSvgLayers] = useState<SvgLayerItem[]>(DEFAULT_SVG_LAYERS);
 
   // Isolated Three.js scene mount — never recreated on React UI state changes
@@ -155,11 +157,11 @@ export default function App() {
   }, [phase, studioOpen]);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#0d050c]">
+    <main className="fixed inset-0 overflow-hidden bg-[#0d050c]">
       {/* Isolated WebGL Canvas Container */}
       <div
         ref={canvasMountRef}
-        className="absolute inset-0 h-full w-full"
+        className="absolute inset-0 h-full w-full touch-none"
         aria-label="Khung cảnh 3D Trái Tim Pha Lê"
       />
 
@@ -185,7 +187,6 @@ export default function App() {
         onToggleMute={handleToggleMute}
         onToggleDock={() => setDockCollapsed((p) => !p)}
         onOpenLayerStudio={() => setStudioOpen(true)}
-        onMessageChange={setMessageText}
         onCyclePresetMessage={handleCyclePresetMessage}
       />
 
