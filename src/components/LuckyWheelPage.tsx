@@ -250,7 +250,7 @@ export default function LuckyWheelPage({
         }}
       >
         {/* Đầu trang gọn */}
-        <header className="shrink-0 px-2 pt-3 pb-1 sm:px-4">
+        <header className="shrink-0 px-2 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] pb-1 sm:px-4">
           <div className="mx-auto flex w-full max-w-2xl items-center">
             <button
               type="button"

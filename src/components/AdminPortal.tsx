@@ -1361,7 +1361,7 @@ export default function AdminPortal({
       {/* Khung nội dung chính */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
+        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 pt-[calc(env(safe-area-inset-top,0px)+0.625rem)] pb-2.5 sm:px-6 lg:pt-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"

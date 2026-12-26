@@ -265,7 +265,7 @@ export default function CardPrivilegesBookPage({
       className="absolute inset-0 z-20 flex flex-col bg-[#f5f3ee] text-ink"
     >
       {/* Compact editorial header */}
-      <header className="shrink-0 border-b border-brand/10 bg-[#fbfaf6]/95 backdrop-blur-sm">
+      <header className="shrink-0 border-b border-brand/10 bg-[#fbfaf6]/95 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] backdrop-blur-sm">
         <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-2 px-3 sm:px-6">
           <button
             type="button"

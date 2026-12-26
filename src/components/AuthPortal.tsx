@@ -557,18 +557,18 @@ export default function AuthPortal({
   };
 
   return (
-    <div className="bg-aurora-light font-aurora-sans relative h-dvh w-full overflow-y-auto text-[#1B0B66]">
+    <div className="bg-aurora-light font-aurora-sans relative h-full w-full overflow-y-auto text-[#1B0B66]">
       {/* Màn hình chính Cực quang sáng */}
       <div
         aria-hidden={introStage === 'playing'}
-        className={`relative min-h-dvh w-full overflow-x-hidden transition-opacity duration-500 ${
+        className={`relative min-h-full w-full overflow-x-hidden transition-opacity duration-500 ${
           introStage === 'playing' ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
       >
         <AuroraCanvas power={auroraPower} bandOffsetY={auroraOffsetY} />
 
         {/* Nút xem lại hiệu ứng mở đầu tinh tế ở góc trên phải */}
-        <div className="relative z-10 mx-auto flex w-full max-w-[440px] justify-end px-4 pt-3">
+        <div className="relative z-10 mx-auto flex w-full max-w-[440px] justify-end px-4 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)]">
           <button
             type="button"
             onClick={replayIntro}

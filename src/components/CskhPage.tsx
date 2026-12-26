@@ -289,7 +289,7 @@ export default function CskhPage({
           }
         }}
       >
-        <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-[max(1rem,env(safe-area-inset-top))] pb-3 text-white sm:px-4">
+        <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] pb-3 text-white sm:px-4">
           <img src={THEME_WAVE_ART} alt="" className="absolute inset-0 size-full object-cover object-center opacity-90" />
           <div className="absolute inset-0 bg-linear-to-r from-[#083a56]/72 via-[#06697f]/45 to-[#0bb8c4]/25" />
 

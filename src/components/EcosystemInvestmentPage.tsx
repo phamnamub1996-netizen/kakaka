@@ -382,8 +382,8 @@ export default function EcosystemInvestmentPage({
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col overflow-hidden bg-ivory text-ink animate-rise">
-      {/* Thanh điều hướng trên cùng đồng bộ tông màu sóng đại dương chủ đạo */}
-      <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-3 py-2 text-white sm:px-6">
+      {/* Thanh điều hướng trên cùng đồng bộ tông màu sóng đại dương chủ đạo — luôn nằm dưới thanh trạng thái / tai thỏ */}
+      <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-3 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] pb-2.5 text-white sm:px-6">
         <img
           src={THEME_WAVE_ART}
           alt=""
@@ -419,7 +419,7 @@ export default function EcosystemInvestmentPage({
         </div>
       </header>
 
-      <main className="no-scrollbar flex-1 overflow-y-auto px-4 pt-5 pb-24 sm:px-6 sm:pt-7">
+      <main className="no-scrollbar flex-1 overflow-y-auto px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] sm:px-6 sm:pt-7">
         {/* BƯỚC 1: DANH SÁCH GÓI ĐẦU TƯ — THÔNG TIN ĐÈ LÊN ẢNH, TIẾN ĐỘ 1-100% VÀ NÚT ĐẦU TƯ FULL CHIỀU RỘNG ẢNH */}
         {step === 'list' && (
           <div className="mx-auto w-full max-w-5xl space-y-6">

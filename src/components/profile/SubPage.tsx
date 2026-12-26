@@ -25,7 +25,7 @@ export default function SubPage({ title, onBack, action, children }: SubPageProp
       className="absolute inset-0 z-50 flex animate-rise flex-col bg-canvas"
       onKeyDown={(event) => event.key === 'Escape' && !event.defaultPrevented && onBack()}
     >
-      <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-[max(0.875rem,env(safe-area-inset-top))] pb-2 text-white sm:px-4">
+      <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] pb-2.5 text-white sm:px-4">
         <img src={THEME_WAVE_ART} alt="" className="absolute inset-0 size-full object-cover object-center opacity-90" />
         <div className="absolute inset-0 bg-linear-to-r from-[#083a56]/70 via-[#06697f]/45 to-[#0bb8c4]/25" />
         <div className="relative mx-auto flex w-full max-w-4xl items-center gap-1">

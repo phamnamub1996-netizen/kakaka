@@ -29,7 +29,7 @@ export default function CrystalHeartModal({ onClose }: CrystalHeartModalProps) {
       className="fixed inset-0 z-[95] flex h-[100dvh] w-screen items-center justify-center overflow-hidden overscroll-none bg-[#070207] text-[#fdf2f8] sm:p-4"
     >
       {/* Khung mobile-first 100dvh tôn trọng vùng an toàn tai thỏ / Dynamic Island */}
-      <div className="relative flex h-full w-full max-w-[430px] flex-col justify-between overflow-hidden overscroll-none bg-[#0d050c] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] sm:h-[min(100dvh-2rem,844px)] sm:rounded-[28px] sm:border sm:border-rose-300/20 sm:p-0 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+      <div className="relative flex h-full w-full max-w-[430px] flex-col justify-between overflow-hidden overscroll-none bg-[#0d050c] pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] sm:h-[min(100dvh-2rem,844px)] sm:rounded-[28px] sm:border sm:border-rose-300/20 sm:p-0 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
         <header className="flex min-h-[48px] shrink-0 items-center justify-between gap-2 border-b border-rose-300/15 bg-[#140712] px-3 sm:px-4">
           <button
             type="button"

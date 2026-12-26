@@ -189,7 +189,7 @@ export default function ProfilePage({
   return (
     <>
       <main inert={view !== null} className="no-scrollbar h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-24">
-        <div className="relative overflow-hidden bg-ocean-gradient px-3.5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-12 text-white sm:px-4">
+        <div className="relative overflow-hidden bg-ocean-gradient px-3.5 pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-12 text-white sm:px-4">
           <img src={THEME_WAVE_ART} alt="" draggable={false} className="absolute inset-0 size-full object-cover object-center opacity-90" />
           <div className="absolute inset-0 bg-linear-to-b from-[#083a56]/60 via-[#06697f]/30 to-[#0bb8c4]/20" />
 
