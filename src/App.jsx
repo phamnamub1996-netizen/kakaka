@@ -37,7 +37,6 @@ import HomeSearchBar from './components/HomeSearchBar';
 import CrystalHeartModal from './components/CrystalHeartModal';
 import { useAccount } from './hooks/useAccount';
 import { formatVnd } from './lib/format';
-import { PROJECT_EVENT_META } from './lib/projectSchedule';
 import { playSoftNotificationChime } from './lib/soundAlert';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
@@ -68,12 +67,12 @@ export default function App() {
   const [walletProfitScrollToken, setWalletProfitScrollToken] = useState(0);
   const [card3dOpen, setCard3dOpen] = useState(false);
   const [crystalHeartOpen, setCrystalHeartOpen] = useState(false);
+  const [policyNoticeOpen, setPolicyNoticeOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(
     () =>
       typeof window !== 'undefined' &&
       (window.location.search.includes('admin=1') || window.location.hash === '#admin'),
   );
-  const [dismissedPopupIds, setDismissedPopupIds] = useState([]);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   const prevKycStatusRef = useRef(account.kyc.status);
@@ -83,6 +82,7 @@ export default function App() {
   const balanceInitUidRef = useRef(null);
   const prevBalanceValRef = useRef(account.availableBalance);
   const lastBalanceAlertAtRef = useRef(0);
+  const policyShownForUidRef = useRef(null);
 
   useEffect(() => {
     if (cskhInitUidRef.current !== account.activeUserId) {
@@ -199,20 +199,19 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  const activeProjectPopup = useMemo(() => {
-    if (adminOpen || !account.isAuthenticated) return null;
-    return (
-      account.directMessages.find(
-        (m) =>
-          m.kind === 'notification' &&
-          (m.eventType === 'project_open' ||
-            m.eventType === 'project_closing_soon' ||
-            m.eventType === 'project_closed') &&
-          !m.readByUserIds.includes(account.activeUserId) &&
-          !dismissedPopupIds.includes(m.id),
-      ) ?? null
-    );
-  }, [account.directMessages, account.activeUserId, account.isAuthenticated, adminOpen, dismissedPopupIds]);
+  // Mỗi khi hội viên đăng nhập vào ứng dụng, hiển thị ảnh thông báo Cập nhật chính sách
+  useEffect(() => {
+    if (!account.isAuthenticated) {
+      policyShownForUidRef.current = null;
+      setPolicyNoticeOpen(false);
+      return;
+    }
+    if (adminOpen) return;
+    if (policyShownForUidRef.current !== account.activeUserId) {
+      policyShownForUidRef.current = account.activeUserId;
+      setPolicyNoticeOpen(true);
+    }
+  }, [account.isAuthenticated, account.activeUserId, adminOpen]);
 
   const cardProfitSummary = useMemo(
     () =>
@@ -651,162 +650,42 @@ export default function App() {
           </div>
         )}
 
-        {activeProjectPopup && (
+        {policyNoticeOpen && !adminOpen && account.isAuthenticated && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={activeProjectPopup.title}
+            aria-label="Thông báo cập nhật chính sách"
             className="fixed inset-0 z-[82] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
-            onClick={() => {
-              account.markDirectMessageRead(activeProjectPopup.id);
-              setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-            }}
+            onClick={() => setPolicyNoticeOpen(false)}
           >
-            {activeProjectPopup.image ? (
-              <div
-                className="relative flex min-h-[250px] w-full max-w-sm animate-rise flex-col justify-between overflow-hidden rounded-3xl bg-[#083a56] shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
+            <div
+              className="relative w-full max-w-[360px] animate-rise overflow-hidden rounded-3xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                aria-label="Đóng thông báo"
+                onClick={() => setPolicyNoticeOpen(false)}
+                className="absolute top-3 right-3 z-20 grid size-8 place-items-center rounded-full bg-slate-900/10 text-slate-600 transition hover:bg-slate-900/20 active:scale-95"
               >
-                <img
-                  src={activeProjectPopup.image}
-                  alt={activeProjectPopup.title}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-                {/* Lớp phủ chuyển sắc tối để chữ nội dung nổi rõ đè lên trước ảnh */}
-                <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-slate-950/95 via-slate-950/65 to-slate-950/25" />
+                <X size={16} />
+              </button>
 
-                <div className="relative z-10 flex items-center justify-between gap-2 p-3.5">
-                  {activeProjectPopup.eventType ? (
-                    <span
-                      className={`rounded-md border px-2.5 py-0.5 text-[11px] font-bold shadow-sm ${
-                        PROJECT_EVENT_META[activeProjectPopup.eventType].badgeBg
-                      } ${PROJECT_EVENT_META[activeProjectPopup.eventType].badgeText} ${
-                        PROJECT_EVENT_META[activeProjectPopup.eventType].borderColor
-                      }`}
-                    >
-                      {PROJECT_EVENT_META[activeProjectPopup.eventType].shortLabel}
-                    </span>
-                  ) : (
-                    <span />
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Đóng thông báo"
-                    onClick={() => {
-                      account.markDirectMessageRead(activeProjectPopup.id);
-                      setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-                    }}
-                    className="grid size-8 place-items-center rounded-full bg-black/45 text-white backdrop-blur-xs hover:bg-black/65"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
+              <img
+                src="/assets/policy-update-notice.webp"
+                alt="Thông báo cập nhật chính sách VinClub"
+                draggable={false}
+                className="block w-full select-none object-contain"
+              />
 
-                <div className="relative z-10 mt-10 px-4 pb-4 text-white">
-                  <p className="text-[11.5px] font-semibold text-cyan-200">
-                    {activeProjectPopup.projectName || 'Thông báo dự án VinClub'}
-                  </p>
-                  <h2 className="mt-0.5 text-[16px] leading-snug font-bold text-white drop-shadow-xs">
-                    {activeProjectPopup.title}
-                  </h2>
-                  <p className="mt-1 line-clamp-3 text-[12.5px] leading-relaxed text-white/90">
-                    {activeProjectPopup.body}
-                  </p>
-
-                  <div className="mt-3.5 flex gap-2">
-                    {activeProjectPopup.projectId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const pid = activeProjectPopup.projectId;
-                          account.markDirectMessageRead(activeProjectPopup.id);
-                          setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-                          navigateToProjectById(pid);
-                        }}
-                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-ocean-cta text-[13px] font-semibold text-white shadow-md transition active:scale-[0.98]"
-                      >
-                        <span>Xem dự án ngay</span>
-                        <ArrowRight size={15} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        account.markDirectMessageRead(activeProjectPopup.id);
-                        setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-                      }}
-                      className={`h-10 rounded-xl text-[13px] font-semibold transition active:scale-[0.98] ${
-                        activeProjectPopup.projectId
-                          ? 'border border-white/30 bg-white/15 px-4 text-white backdrop-blur-xs hover:bg-white/25'
-                          : 'w-full bg-white text-slate-900'
-                      }`}
-                    >
-                      Đóng
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div
-                className="w-full max-w-sm animate-rise overflow-hidden rounded-3xl bg-white p-4 shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-[12px] font-semibold text-brand">
-                    {activeProjectPopup.projectName || 'Thông báo dự án VinClub'}
-                  </p>
-                  <button
-                    type="button"
-                    aria-label="Đóng thông báo"
-                    onClick={() => {
-                      account.markDirectMessageRead(activeProjectPopup.id);
-                      setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-                    }}
-                    className="grid size-7 place-items-center rounded-full text-muted hover:bg-canvas"
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-                <h2 className="mt-1 text-[16px] leading-snug font-bold text-ink">
-                  {activeProjectPopup.title}
-                </h2>
-                <p className="mt-1.5 max-h-32 overflow-y-auto text-[13px] leading-relaxed text-muted">
-                  {activeProjectPopup.body}
-                </p>
-                <div className="mt-4 flex gap-2">
-                  {activeProjectPopup.projectId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pid = activeProjectPopup.projectId;
-                        account.markDirectMessageRead(activeProjectPopup.id);
-                        setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-                        navigateToProjectById(pid);
-                      }}
-                      className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-ocean-cta text-[13px] font-semibold text-white transition active:scale-[0.98]"
-                    >
-                      <span>Xem dự án ngay</span>
-                      <ArrowRight size={15} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      account.markDirectMessageRead(activeProjectPopup.id);
-                      setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
-                    }}
-                    className={`h-10 rounded-xl text-[13px] font-semibold transition active:scale-[0.98] ${
-                      activeProjectPopup.projectId
-                        ? 'border border-brand/20 bg-white px-4 text-brand-deep'
-                        : 'w-full bg-brand text-white'
-                    }`}
-                  >
-                    Đóng
-                  </button>
-                </div>
-              </div>
-            )}
+              {/* Vùng bấm phủ chính xác lên nút "Tôi đã hiểu" trên ảnh */}
+              <button
+                type="button"
+                aria-label="Tôi đã hiểu"
+                onClick={() => setPolicyNoticeOpen(false)}
+                className="absolute inset-x-[4%] bottom-[2%] z-20 h-[12%] cursor-pointer rounded-xl bg-transparent transition active:bg-black/10"
+              />
+            </div>
           </div>
         )}
 

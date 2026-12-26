@@ -83,6 +83,10 @@ import type {
   ProjectNotificationEventType,
 } from '../types';
 import AdminAnalyticsSection from './admin/AdminAnalyticsSection';
+import AdminMemberCard3D, {
+  formatUnmaskedBankAccount,
+  getRawBankAccount,
+} from './admin/AdminMemberCard3D';
 import AdminSystemPanel from './admin/AdminSystemPanel';
 import {
   ProjectDeleteModal,
@@ -125,7 +129,6 @@ type AdminTab =
   | 'approvals'
   | 'contracts'
   | 'projects'
-  | 'cskh'
   | 'broadcast'
   | 'system';
 
@@ -140,10 +143,9 @@ interface AdminPortalProps {
 const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof Users }[] = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'users', label: 'Hội viên', icon: Users },
-  { id: 'approvals', label: 'Nạp / Rút', icon: CheckCircle2 },
+  { id: 'approvals', label: 'Nạp / Rút & CSKH', icon: CheckCircle2 },
   { id: 'contracts', label: 'Hợp đồng', icon: FileCheck2 },
   { id: 'projects', label: 'Gói dự án', icon: Building2 },
-  { id: 'cskh', label: 'CSKH', icon: Headset },
   { id: 'broadcast', label: 'Hòm thư & HĐ ký', icon: Mail },
   { id: 'system', label: 'Hệ thống', icon: SlidersHorizontal },
 ];
@@ -211,6 +213,7 @@ function getKycLabel(status: AdminUserRecord['kyc']['status']) {
 export default function AdminPortal({ open, account, onClose, onLogout, onNotify }: AdminPortalProps) {
   const { admin } = account;
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [opsSubTab, setOpsSubTab] = useState<'approvals' | 'cskh'>('approvals');
   const [adminUserInput, setAdminUserInput] = useState('');
   const [adminPassInput, setAdminPassInput] = useState('');
   const [showAdminPass, setShowAdminPass] = useState(false);
@@ -530,19 +533,19 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
   );
 
   useEffect(() => {
-    if (!open || tab !== 'cskh' || !selectedCskhUser) return;
+    if (!open || tab !== 'approvals' || opsSubTab !== 'cskh' || !selectedCskhUser) return;
     if ((admin.cskhUnreadByAdmin[selectedCskhUser.id] ?? 0) > 0) {
       admin.markAdminThreadRead(selectedCskhUser.id);
     }
-  }, [open, tab, selectedCskhUser, admin]);
+  }, [open, tab, opsSubTab, selectedCskhUser, admin]);
 
   useEffect(() => {
-    if (!open || tab !== 'cskh') return;
+    if (!open || tab !== 'approvals' || opsSubTab !== 'cskh') return;
     cskhListRef.current?.scrollTo({
       top: cskhListRef.current.scrollHeight,
       behavior: 'smooth',
     });
-  }, [open, tab, selectedCskhMessages.length, cskhUserId]);
+  }, [open, tab, opsSubTab, selectedCskhMessages.length, cskhUserId]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -915,11 +918,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     if (lockBusy) return;
     setLockBusy('account');
     try {
-      const res = await admin.setUserAccountLock(
-        user.id,
-        locked,
-        locked ? accountLockReasonDraft : undefined,
-      );
+      const reason = locked && detailUserId === user.id ? accountLockReasonDraft : undefined;
+      const res = await admin.setUserAccountLock(user.id, locked, reason);
       if (res.ok) {
         onNotify(
           locked
@@ -938,11 +938,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     if (lockBusy) return;
     setLockBusy('withdraw');
     try {
-      const res = await admin.setUserWithdrawLock(
-        user.id,
-        locked,
-        locked ? withdrawLockReasonDraft : undefined,
-      );
+      const reason = locked && detailUserId === user.id ? withdrawLockReasonDraft : undefined;
+      const res = await admin.setUserWithdrawLock(user.id, locked, reason);
       if (res.ok) {
         onNotify(
           locked
@@ -1260,13 +1257,11 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
             const badge =
               id === 'users' && pendingKycUsersCount > 0
                 ? pendingKycUsersCount
-                : id === 'approvals' && pendingApprovalsCount > 0
-                  ? pendingApprovalsCount
+                : id === 'approvals' && pendingApprovalsCount + totalAdminUnreadCskh > 0
+                  ? pendingApprovalsCount + totalAdminUnreadCskh
                   : id === 'contracts' && activeContractsCount > 0
                     ? activeContractsCount
-                    : id === 'cskh' && totalAdminUnreadCskh > 0
-                      ? totalAdminUnreadCskh
-                      : 0;
+                    : 0;
             return (
               <button
                 key={id}
@@ -1408,13 +1403,11 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
             const badge =
               id === 'users' && pendingKycUsersCount > 0
                 ? pendingKycUsersCount
-                : id === 'approvals' && pendingApprovalsCount > 0
-                  ? pendingApprovalsCount
+                : id === 'approvals' && pendingApprovalsCount + totalAdminUnreadCskh > 0
+                  ? pendingApprovalsCount + totalAdminUnreadCskh
                   : id === 'contracts' && activeContractsCount > 0
                     ? activeContractsCount
-                    : id === 'cskh' && totalAdminUnreadCskh > 0
-                      ? totalAdminUnreadCskh
-                      : 0;
+                    : 0;
             return (
               <button
                 key={id}
@@ -1500,12 +1493,14 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                     onClick={() => {
                       if (pendingApprovalsCount > 0) {
                         setApprovalStatusFilter('pending');
+                        setOpsSubTab('approvals');
                         setTab('approvals');
                       } else if (pendingKycUsersCount > 0) {
                         setUserKycFilter('pending');
                         setTab('users');
                       } else if (totalAdminUnreadCskh > 0) {
-                        setTab('cskh');
+                        setOpsSubTab('cskh');
+                        setTab('approvals');
                       } else {
                         setTab('users');
                       }
@@ -1783,266 +1778,109 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                     </div>
                   </div>
 
-                  {/* Bảng người dùng (Desktop) */}
-                  <div className="hidden overflow-x-auto md:block">
-                    <table className="w-full border-collapse text-left text-[13px]">
-                      <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 text-[11.5px] font-semibold text-slate-500">
-                          <th className="px-4 py-2.5">Hội viên</th>
-                          <th className="px-4 py-2.5">Hạng thẻ & Trạng thái</th>
-                          <th className="px-4 py-2.5">Số dư (VNĐ)</th>
-                          <th className="px-4 py-2.5">Lãi 09:00</th>
-                          <th className="px-4 py-2.5 text-right">Thao tác</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {filteredUsers.map((user) => {
-                          const kyc = getKycLabel(user.kyc.status);
-                          const effTier = getEffectiveUserTier(user);
-                          const tierMeta = TIER_BADGE_META[effTier];
-                          const interestOn = Boolean(user.dailyInterestEnabled);
-                          const toggleBusy = interestToggleBusyId === user.id;
-                          const dailyEst = computeDailyInterest(
-                            user.points,
-                            user.tierLockedByAdmin ? user.tier : null,
-                          );
-                          const defaultCard =
-                            user.cards.find((c) => c.isDefault) ?? user.cards[0] ?? null;
-                          return (
-                            <tr key={user.id} className="hover:bg-slate-50/70">
-                              <td className="px-4 py-3">
-                                <p className="font-semibold text-slate-900">{user.fullName}</p>
-                                <p className="text-[11.5px] text-slate-500 tabular-nums">
-                                  @{user.username} · {user.phone}
-                                </p>
-                                {defaultCard && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openUserDetail(user, 'profile')}
-                                    title="Xem đầy đủ thông tin thẻ ngân hàng"
-                                    className="mt-1 inline-flex max-w-full items-center gap-1 rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-[#083a56] ring-1 ring-cyan-200/80 transition hover:bg-cyan-100"
-                                  >
-                                    <CreditCard size={11} className="shrink-0 text-[#077d8e]" />
-                                    <span className="truncate tabular-nums">
-                                      {defaultCard.bank} ·{' '}
-                                      {defaultCard.accountNumber
-                                        ? formatBankAccountNumber(defaultCard.accountNumber)
-                                        : `•••• ${defaultCard.last4}`}
-                                      {user.cards.length > 1 ? ` (+${user.cards.length - 1})` : ''}
-                                    </span>
-                                  </button>
-                                )}
-                              </td>
-                              <td className="px-4 py-3">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${tierMeta.cls}`}
-                                  >
-                                    {tierMeta.label} · {dailyEst.rate}%
-                                    {user.tierLockedByAdmin && (
-                                      <span className="text-[9.5px] opacity-75">(Gán)</span>
-                                    )}
-                                  </span>
-                                  <span className={`text-[11.5px] font-semibold ${kyc.cls}`}>
-                                    {kyc.text}
-                                  </span>
-                                  {user.accountLocked && (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-red-100 px-1.5 py-0.5 text-[10.5px] font-bold text-red-700">
-                                      <Lock size={10} />
-                                      Khóa TK
-                                    </span>
-                                  )}
-                                  {user.withdrawLocked && (
-                                    <span className="inline-flex items-center gap-0.5 rounded bg-orange-100 px-1.5 py-0.5 text-[10.5px] font-bold text-orange-800">
-                                      <Ban size={10} />
-                                      Khóa rút
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="px-4 py-3 tabular-nums">
-                                <p className="font-bold text-[#077d8e]">{formatVnd(user.points)}</p>
-                                {computeLockedProjectBalance(user.investments) > 0 && (
-                                  <p className="text-[11px] text-slate-500">
-                                    Gói: {formatVnd(computeLockedProjectBalance(user.investments))}
-                                  </p>
-                                )}
-                              </td>
-                              <td className="px-4 py-3">
-                                <div className="flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={interestOn}
-                                    aria-label={`Bật hoặc tắt tự động tính lãi 09:00 cho ${user.fullName}`}
-                                    disabled={toggleBusy}
-                                    onClick={() => void handleToggleDailyInterest(user)}
-                                    className={`relative inline-flex h-5.5 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-                                      interestOn ? 'bg-emerald-600' : 'bg-slate-300'
-                                    }`}
-                                  >
-                                    <span
-                                      className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
-                                        interestOn ? 'translate-x-5' : 'translate-x-0.75'
-                                      }`}
-                                    />
-                                  </button>
-                                  <span className="text-[11.5px] text-slate-600 tabular-nums">
-                                    {interestOn ? `+${formatVnd(dailyEst.amount)}` : 'Tắt'}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="px-4 py-3 text-right">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenAdjust(user, 'add')}
-                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-50"
-                                  >
-                                    <Coins size={13} className="text-[#077d8e]" />
-                                    <span>+/- VNĐ</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openUserDetail(user)}
-                                    className="relative inline-flex h-8 items-center gap-1 rounded-lg bg-[#077d8e] px-3 text-[12px] font-semibold text-white hover:bg-[#083a56]"
-                                  >
-                                    <span>Quản lý</span>
-                                    {user.kyc.status === 'pending' && (
-                                      <span
-                                        aria-label="Có hồ sơ KYC chờ duyệt"
-                                        className="size-2 rounded-full bg-amber-300"
-                                      />
-                                    )}
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                  {/* Lưới Thẻ Ngân Hàng 3D lật trước / sau (1 thẻ 3D tương ứng 1 hội viên) */}
+                  <div className="p-3.5 sm:p-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500">
+                      <span>
+                        Hiển thị <strong className="text-slate-800">{filteredUsers.length}</strong> thẻ
+                        hội viên 3D · Chạm vào thẻ để lật mặt sau xem toàn bộ hồ sơ cá nhân
+                      </span>
+                      <span className="font-medium text-[#077d8e]">
+                        Số tài khoản ngân hàng hiển thị đầy đủ (không che)
+                      </span>
+                    </div>
+
+                    {filteredUsers.length > 0 ? (
+                      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                        {filteredUsers.map((user) => (
+                          <AdminMemberCard3D
+                            key={user.id}
+                            user={user}
+                            effectiveTier={getEffectiveUserTier(user)}
+                            kycLabel={getKycLabel(user.kyc.status)}
+                            interestToggleBusy={interestToggleBusyId === user.id}
+                            lockBusy={lockBusy !== null}
+                            onToggleDailyInterest={(u) => void handleToggleDailyInterest(u)}
+                            onToggleAccountLock={(u, locked) =>
+                              void handleToggleAccountLock(u, locked)
+                            }
+                            onToggleWithdrawLock={(u, locked) =>
+                              void handleToggleWithdrawLock(u, locked)
+                            }
+                            onOpenAdjust={(u) => handleOpenAdjust(u, 'add')}
+                            onOpenDetail={(u, targetTab) => openUserDetail(u, targetTab)}
+                            onCopyValue={(label, val) => void handleCopyBankValue(label, val)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="p-8 text-center text-[13.5px] text-slate-500">
+                        Không tìm thấy tài khoản hội viên phù hợp.
+                      </p>
+                    )}
                   </div>
-
-                  {/* Danh sách người dùng (Mobile) */}
-                  <ul className="divide-y divide-slate-200 md:hidden">
-                    {filteredUsers.map((user) => {
-                      const kyc = getKycLabel(user.kyc.status);
-                      const effTier = getEffectiveUserTier(user);
-                      const tierMeta = TIER_BADGE_META[effTier];
-                      const interestOn = Boolean(user.dailyInterestEnabled);
-                      const toggleBusy = interestToggleBusyId === user.id;
-                      const dailyEst = computeDailyInterest(
-                        user.points,
-                        user.tierLockedByAdmin ? user.tier : null,
-                      );
-                      const defaultCard =
-                        user.cards.find((c) => c.isDefault) ?? user.cards[0] ?? null;
-                      return (
-                        <li key={user.id} className="flex flex-col gap-2 p-3.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="truncate text-[14px] font-bold text-slate-900">
-                                {user.fullName}
-                              </p>
-                              <p className="text-[12px] text-slate-500 tabular-nums">
-                                @{user.username} · {user.phone}
-                              </p>
-                              {defaultCard && (
-                                <button
-                                  type="button"
-                                  onClick={() => openUserDetail(user, 'profile')}
-                                  className="mt-1 inline-flex max-w-full items-center gap-1 rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-[#083a56] ring-1 ring-cyan-200/80"
-                                >
-                                  <CreditCard size={11} className="shrink-0 text-[#077d8e]" />
-                                  <span className="truncate tabular-nums">
-                                    {defaultCard.bank} ·{' '}
-                                    {defaultCard.accountNumber
-                                      ? formatBankAccountNumber(defaultCard.accountNumber)
-                                      : `•••• ${defaultCard.last4}`}
-                                    {user.cards.length > 1 ? ` (+${user.cards.length - 1})` : ''}
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                            <span className="shrink-0 text-[13.5px] font-bold text-[#077d8e] tabular-nums">
-                              {formatVnd(user.points)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className={`rounded-md px-2 py-0.5 font-bold ${tierMeta.cls}`}>
-                              {tierMeta.label} · {dailyEst.rate}%
-                            </span>
-                            <span className={`font-semibold ${kyc.cls}`}>{kyc.text}</span>
-                            {user.accountLocked && (
-                              <span className="rounded bg-red-100 px-1.5 py-0.5 font-bold text-red-700">
-                                Khóa TK
-                              </span>
-                            )}
-                            {user.withdrawLocked && (
-                              <span className="rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-800">
-                                Khóa rút
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={interestOn}
-                                aria-label={`Bật hoặc tắt lãi 09:00 cho ${user.fullName}`}
-                                disabled={toggleBusy}
-                                onClick={() => void handleToggleDailyInterest(user)}
-                                className={`relative inline-flex h-5.5 w-10 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-                                  interestOn ? 'bg-emerald-600' : 'bg-slate-300'
-                                }`}
-                              >
-                                <span
-                                  className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
-                                    interestOn ? 'translate-x-5' : 'translate-x-0.75'
-                                  }`}
-                                />
-                              </button>
-                              <span className="text-[11.5px] text-slate-600 tabular-nums">
-                                {interestOn
-                                  ? `09:00 +${formatVnd(dailyEst.amount)}`
-                                  : 'Lãi 09:00: Tắt'}
-                              </span>
-                            </div>
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenAdjust(user, 'add')}
-                                className="h-8 rounded-lg border border-slate-200 px-2.5 text-[12px] font-semibold text-slate-700"
-                              >
-                                +/- VNĐ
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openUserDetail(user)}
-                                className="h-8 rounded-lg bg-[#077d8e] px-2.5 text-[12px] font-semibold text-white"
-                              >
-                                Quản lý
-                              </button>
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-
-                  {filteredUsers.length === 0 && (
-                    <p className="p-8 text-center text-[13.5px] text-slate-500">
-                      Không tìm thấy tài khoản hội viên phù hợp.
-                    </p>
-                  )}
                 </section>
               </>
             )}
 
-            {/* TAB 2: PHÊ DUYỆT NẠP & RÚT TIỀN VNĐ */}
+            {/* TAB 2 (GỘP): NẠP / RÚT TIỀN & HỖ TRỢ CSKH TRỰC TUYẾN */}
             {tab === 'approvals' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2">
+                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setOpsSubTab('approvals')}
+                    className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-bold transition ${
+                      opsSubTab === 'approvals'
+                        ? 'bg-[#077d8e] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <CheckCircle2 size={15} />
+                    <span>Duyệt Nạp / Rút</span>
+                    {pendingApprovalsCount > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold tabular-nums ${
+                          opsSubTab === 'approvals'
+                            ? 'bg-white/25 text-white'
+                            : 'bg-red-600 text-white'
+                        }`}
+                      >
+                        {pendingApprovalsCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpsSubTab('cskh')}
+                    className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-bold transition ${
+                      opsSubTab === 'cskh'
+                        ? 'bg-[#077d8e] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Headset size={15} />
+                    <span>Hỗ trợ CSKH</span>
+                    {totalAdminUnreadCskh > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold tabular-nums ${
+                          opsSubTab === 'cskh'
+                            ? 'bg-white/25 text-white'
+                            : 'bg-red-600 text-white'
+                        }`}
+                      >
+                        {totalAdminUnreadCskh}
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <p className="hidden pr-2 text-[12px] text-slate-500 md:block">
+                  Gộp gọn giao dịch Nạp / Rút VNĐ & Nhắn tin CSKH trực tuyến theo thời gian thực
+                </p>
+              </div>
+            )}
+
+            {tab === 'approvals' && opsSubTab === 'approvals' && (
               <section className="rounded-xl border border-slate-200 bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
                   <div className="flex flex-wrap gap-1.5">
@@ -2135,7 +1973,11 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                             </p>
 
                             <p className="text-[12.5px] text-slate-600">
-                              {entry.channel ? `${entry.channel} · ` : ''}
+                              {!isDeposit && withdrawCard && withdrawCard.accountNumber
+                                ? `${withdrawCard.bank} ${formatBankAccountNumber(withdrawCard.accountNumber)} · `
+                                : entry.channel
+                                  ? `${entry.channel.replace(/••••\s*/g, 'STK đuôi ')} · `
+                                  : ''}
                               {entry.note || entry.title}
                             </p>
 
@@ -2169,17 +2011,15 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                                   <span className="inline-flex items-center gap-1.5">
                                     <span className="text-slate-500">STK / Số thẻ:</span>
                                     <strong className="font-mono text-[12.5px] tracking-wide text-slate-900 tabular-nums">
-                                      {withdrawCard.accountNumber
-                                        ? formatBankAccountNumber(withdrawCard.accountNumber)
-                                        : `•••• ${withdrawCard.last4}`}
+                                      {formatUnmaskedBankAccount(withdrawCard)}
                                     </strong>
-                                    {withdrawCard.accountNumber && (
+                                    {getRawBankAccount(withdrawCard) && (
                                       <button
                                         type="button"
                                         onClick={() =>
                                           void handleCopyBankValue(
                                             'số tài khoản',
-                                            withdrawCard.accountNumber!,
+                                            getRawBankAccount(withdrawCard),
                                           )
                                         }
                                         className="inline-flex h-6 items-center gap-1 rounded-md bg-white px-2 text-[11px] font-semibold text-[#077d8e] ring-1 ring-cyan-200 hover:bg-cyan-100"
@@ -2898,9 +2738,9 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
               </section>
             )}
 
-            {/* TAB 4: NHẮN TIN TRỰC TIẾP VỚI KHÁCH HÀNG QUA CSKH THEO THỜI GIAN THỰC */}
-            {tab === 'cskh' && (
-              <section className="grid h-[calc(100dvh-11rem)] min-h-[460px] grid-cols-1 overflow-hidden rounded-xl border border-slate-200 bg-white md:grid-cols-[280px_1fr]">
+            {/* TAB 2B (GỘP): NHẮN TIN TRỰC TIẾP VỚI KHÁCH HÀNG QUA CSKH THEO THỜI GIAN THỰC */}
+            {tab === 'approvals' && opsSubTab === 'cskh' && (
+              <section className="grid h-[calc(100dvh-14.5rem)] min-h-[460px] grid-cols-1 overflow-hidden rounded-xl border border-slate-200 bg-white md:grid-cols-[280px_1fr]">
                 {/* Cột trái: Danh sách khách hàng */}
                 <div className="flex flex-col border-b border-slate-200 md:border-r md:border-b-0">
                   <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-2.5 text-[12.5px] font-bold text-slate-600">
@@ -3910,7 +3750,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                         onClick={() => {
                           setDetailUserId(null);
                           setCskhUserId(detailUser.id);
-                          setTab('cskh');
+                          setOpsSubTab('cskh');
+                          setTab('approvals');
                         }}
                         className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-50"
                       >
@@ -4345,8 +4186,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
 
                                   <dl className="mt-2.5 divide-y divide-slate-100 rounded-lg border border-slate-100 bg-slate-50/70 px-3 text-[12px]">
                                     <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                      <dt className="text-slate-500">Số tài khoản / Số thẻ</dt>
-                                      <dd className="flex items-center gap-1.5 font-mono text-[13px] font-bold tracking-wide text-slate-900 tabular-nums">
+                                      <dt className="text-slate-500">Số tài khoản / Số thẻ (Lộ rõ)</dt>
+                                      <dd className="flex items-center gap-1.5 font-mono text-[13.5px] font-bold tracking-wide text-slate-900 tabular-nums">
                                         {displayFullNum ? (
                                           <>
                                             <span>{displayFullNum}</span>
@@ -4362,11 +4203,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                                             </button>
                                           </>
                                         ) : (
-                                          <span className="font-sans text-[12px] font-semibold text-slate-600">
-                                            •••• {c.last4}{' '}
-                                            <span className="font-normal text-slate-400">
-                                              (liên kết trước bản cập nhật)
-                                            </span>
+                                          <span className="font-sans text-[12px] font-semibold text-slate-700">
+                                            {formatUnmaskedBankAccount(c)}
                                           </span>
                                         )}
                                       </dd>
@@ -4392,13 +4230,14 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                                         )}
                                       </dd>
                                     </div>
-                                    <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11.5px]">
-                                      <dt className="text-slate-500">4 số cuối / Thời gian liên kết</dt>
-                                      <dd className="font-medium text-slate-700 tabular-nums">
-                                        •••• {c.last4}
-                                        {c.linkedAt ? ` · ${c.linkedAt}` : ''}
-                                      </dd>
-                                    </div>
+                                    {c.linkedAt && (
+                                      <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11.5px]">
+                                        <dt className="text-slate-500">Thời gian liên kết</dt>
+                                        <dd className="font-medium text-slate-700 tabular-nums">
+                                          {c.linkedAt}
+                                        </dd>
+                                      </div>
+                                    )}
                                   </dl>
                                 </li>
                               );
