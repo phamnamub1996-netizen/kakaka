@@ -134,6 +134,8 @@ type AdminTab =
 
 interface AdminPortalProps {
   open: boolean;
+  /** True khi chạy như một trang độc lập (/admin) tách biệt hoàn toàn khỏi app hội viên. */
+  standalone?: boolean;
   account: Account;
   serverCronStatus?: {
     timezone: string;
@@ -226,6 +228,7 @@ function getKycLabel(status: AdminUserRecord['kyc']['status']) {
 
 export default function AdminPortal({
   open,
+  standalone = false,
   account,
   serverCronStatus,
   onClose,
@@ -643,7 +646,11 @@ export default function AdminPortal({
 
   if (!account.isAdminAccess) {
     return (
-      <div className="fixed inset-0 z-75 flex items-center justify-center bg-[#f4f6f9] p-4 text-slate-900">
+      <div
+        className={`${
+          standalone ? 'absolute inset-0' : 'fixed inset-0 z-75'
+        } flex items-center justify-center overflow-y-auto bg-[#f4f6f9] p-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] text-slate-900`}
+      >
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
           <div className="flex items-center gap-3">
             <img
@@ -1253,7 +1260,11 @@ export default function AdminPortal({
   };
 
   return (
-    <div className="fixed inset-0 z-75 flex bg-[#f4f6f9] text-slate-900">
+    <div
+      className={`${
+        standalone ? 'absolute inset-0' : 'fixed inset-0 z-75'
+      } flex bg-[#f4f6f9] text-slate-900`}
+    >
       {/* Sidebar trái cố định trên Desktop */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="flex h-14 items-center gap-2.5 border-b border-slate-200 px-5">

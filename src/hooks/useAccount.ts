@@ -439,6 +439,30 @@ function loadSharedState(): VinClubSharedState {
   }
 }
 
+const ADMIN_LOCAL_SESSION_KEY = 'vinclub.admin.local_session.v1';
+
+function readPersistedAdminSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(ADMIN_LOCAL_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePersistedAdminSession(active: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (active) {
+      window.sessionStorage.setItem(ADMIN_LOCAL_SESSION_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(ADMIN_LOCAL_SESSION_KEY);
+    }
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn sessionStorage
+  }
+}
+
 /** Trạng thái tài khoản & hệ thống dùng chung, đồng bộ thời gian thực qua Firebase Firestore + BroadcastChannel. */
 export function useAccount() {
   const [shared, setShared] = useState<VinClubSharedState>(() => loadSharedState());
@@ -447,9 +471,11 @@ export function useAccount() {
 
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => readPersistedAdminSession());
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
-  const [isLocalAdminSession, setIsLocalAdminSession] = useState(false);
+  const [isLocalAdminSession, setIsLocalAdminSession] = useState(() =>
+    readPersistedAdminSession(),
+  );
   const [remoteUserIds, setRemoteUserIds] = useState<string[]>([]);
   const remoteUserIdsRef = useRef<Set<string>>(new Set());
   const remoteDirectMsgIdsRef = useRef<Set<string>>(new Set());
@@ -735,7 +761,8 @@ export function useAccount() {
       setFirebaseUser(user);
       setIsAuthenticated(true);
       setIsFirebaseAdmin(adminFlag);
-      if (user.uid === BOOTSTRAP_ADMIN_UID) {
+      if (user.uid === BOOTSTRAP_ADMIN_UID || isReservedAdminUsername(cleanUsernameFromEmail)) {
+        writePersistedAdminSession(true);
         setIsLocalAdminSession(true);
       }
       setAuthReady(true);
@@ -1998,6 +2025,7 @@ export function useAccount() {
     signInWithGoogle: firebaseSignInWithGoogle,
     signOutFirebase: firebaseSignOut,
     logoutAccount: async () => {
+      writePersistedAdminSession(false);
       setIsAuthenticated(false);
       setIsLocalAdminSession(false);
       setWheelState(createFreshWheelState());
@@ -2689,6 +2717,7 @@ export function useAccount() {
             signedContractIds: [],
           };
 
+        writePersistedAdminSession(true);
         setIsLocalAdminSession(true);
         setIsAuthenticated(true);
         return {
@@ -2733,6 +2762,7 @@ export function useAccount() {
             ...prev,
             activeUserId: resolvedUid,
           }));
+          writePersistedAdminSession(false);
           setIsLocalAdminSession(false);
           setIsAuthenticated(true);
           return { ok: true, user: match };

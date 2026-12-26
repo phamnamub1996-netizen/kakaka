@@ -561,7 +561,7 @@ function sendFile(res, filePath, isHead, cacheControl, extraHeaders = {}) {
   });
 }
 
-function sendIndexHtml(req, res, isHead) {
+function sendIndexHtml(req, res, isHead, pathname = '/') {
   let html = cachedIndexHtml;
   if (!html) {
     try {
@@ -572,6 +572,14 @@ function sendIndexHtml(req, res, isHead) {
       res.end('Not Found');
       return;
     }
+  }
+
+  const cleanPath = String(pathname || '/').replace(/\/+$/, '') || '/';
+  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    html = html.replace(
+      /<title>[^<]*<\/title>/i,
+      '<title>VinClub Admin — Cổng Quản trị viên</title>',
+    );
   }
 
   const forwardedHost = req.headers['x-forwarded-host'] || req.headers.host;
@@ -682,7 +690,7 @@ const server = http.createServer((req, res) => {
   ) {
     const ext = path.extname(candidate).toLowerCase();
     if (candidate === INDEX_FILE) {
-      sendIndexHtml(req, res, method === 'HEAD');
+      sendIndexHtml(req, res, method === 'HEAD', pathname);
       return;
     }
     if (normalized === 'sw.js') {
@@ -701,7 +709,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  sendIndexHtml(req, res, method === 'HEAD');
+  sendIndexHtml(req, res, method === 'HEAD', pathname);
 });
 
 server.listen(PORT, HOST, () => {

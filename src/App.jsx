@@ -32,12 +32,21 @@ import TopUpPage from './components/profile/TopUpPage';
 import WithdrawPage from './components/profile/WithdrawPage';
 import EcosystemInvestmentPage from './components/EcosystemInvestmentPage';
 import VinhomesProjectsPage from './components/VinhomesProjectsPage';
-import AdminPortal from './components/AdminPortal';
+import AdminAppPage from './pages/AdminAppPage';
 import AuthPortal from './components/AuthPortal';
 import HomeSearchBar from './components/HomeSearchBar';
 import CrystalHeartModal from './components/CrystalHeartModal';
 import { useAccount } from './hooks/useAccount';
 import { useLiveAppSync } from './hooks/useLiveAppSync';
+import {
+  getCurrentAppRoute,
+  isAdminMemberPreviewEnabled,
+  navigateToAdminRoute,
+  navigateToMemberRoute,
+  normalizeAdminRouteIfNeeded,
+  setAdminMemberPreviewEnabled,
+  subscribeAppRoute,
+} from './lib/appRoute';
 import { formatVnd } from './lib/format';
 import { initPwaInstallCapture, sendSystemPushNotification } from './lib/pwaPush';
 import { playSoftNotificationChime } from './lib/soundAlert';
@@ -73,11 +82,8 @@ export default function App() {
   const [card3dOpen, setCard3dOpen] = useState(false);
   const [crystalHeartOpen, setCrystalHeartOpen] = useState(false);
   const [policyNoticeOpen, setPolicyNoticeOpen] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      (window.location.search.includes('admin=1') || window.location.hash === '#admin'),
-  );
+  const [routeMode, setRouteMode] = useState(() => getCurrentAppRoute());
+  const isAdminRoute = routeMode === 'admin';
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   const prevKycStatusRef = useRef(account.kyc.status);
@@ -88,6 +94,23 @@ export default function App() {
   const prevBalanceValRef = useRef(account.availableBalance);
   const lastBalanceAlertAtRef = useRef(0);
   const policyShownForUidRef = useRef(null);
+
+  // Đồng bộ đường dẫn riêng biệt /admin với lịch sử trình duyệt và tự động chuyển luồng khi đăng nhập tài khoản Quản trị viên.
+  useEffect(() => {
+    normalizeAdminRouteIfNeeded();
+    return subscribeAppRoute(setRouteMode);
+  }, []);
+
+  useEffect(() => {
+    if (
+      account.isAuthenticated &&
+      account.isAdminAccess &&
+      !isAdminRoute &&
+      !isAdminMemberPreviewEnabled()
+    ) {
+      navigateToAdminRoute(true);
+    }
+  }, [account.isAuthenticated, account.isAdminAccess, isAdminRoute]);
 
   // Khởi tạo lắng nghe sự kiện cài app PWA toàn cục + điều hướng khi chạm vào thông báo đẩy hệ thống
   useEffect(() => {
@@ -122,7 +145,7 @@ export default function App() {
     if (newlyArrived.length === 0) return;
 
     newlyArrived.forEach((m) => seenAdminMsgIdsRef.current.add(m.id));
-    if (adminOpen || !account.isAuthenticated) return;
+    if (isAdminRoute || !account.isAuthenticated) return;
 
     const latest = newlyArrived[newlyArrived.length - 1];
     const preview = latest?.text
@@ -144,7 +167,7 @@ export default function App() {
     setMemberCskhUnread((prev) => prev + newlyArrived.length);
     playSoftNotificationChime();
     setToast({ id: Date.now(), text: `CSKH VinClub: ${preview}` });
-  }, [account.cskhMessages, account.activeUserId, account.isAuthenticated, chatOpen, adminOpen]);
+  }, [account.cskhMessages, account.activeUserId, account.isAuthenticated, chatOpen, isAdminRoute]);
 
   // Theo dõi thông báo biến động số dư kiểu ngân hàng theo thời gian thực + đẩy PWA Notification
   useEffect(() => {
@@ -162,7 +185,7 @@ export default function App() {
     if (freshNotices.length > 0) {
       freshNotices.forEach((m) => seenBalanceMsgIdsRef.current.add(m.id));
       prevBalanceValRef.current = account.availableBalance;
-      if (adminOpen || !account.isAuthenticated) return;
+      if (isAdminRoute || !account.isAuthenticated) return;
       const latest = freshNotices[0];
       const isDebit =
         latest.title.includes('-') ||
@@ -199,7 +222,7 @@ export default function App() {
     const nextVal = account.availableBalance;
     if (prevVal !== nextVal) {
       prevBalanceValRef.current = nextVal;
-      if (adminOpen || !account.isAuthenticated) return;
+      if (isAdminRoute || !account.isAuthenticated) return;
       if (Date.now() - lastBalanceAlertAtRef.current < 1500) return;
       const diff = nextVal - prevVal;
       const isDebit = diff < 0;
@@ -231,7 +254,7 @@ export default function App() {
     account.availableBalance,
     account.activeUserId,
     account.isAuthenticated,
-    adminOpen,
+    isAdminRoute,
   ]);
 
   useEffect(() => {
@@ -278,12 +301,12 @@ export default function App() {
       setPolicyNoticeOpen(false);
       return;
     }
-    if (adminOpen) return;
+    if (isAdminRoute) return;
     if (policyShownForUidRef.current !== account.activeUserId) {
       policyShownForUidRef.current = account.activeUserId;
       setPolicyNoticeOpen(true);
     }
-  }, [account.isAuthenticated, account.activeUserId, adminOpen]);
+  }, [account.isAuthenticated, account.activeUserId, isAdminRoute]);
 
   const cardProfitSummary = useMemo(
     () =>
@@ -331,7 +354,7 @@ export default function App() {
 
   const notify = (text) => setToast({ id: Date.now(), text });
   const handleLogout = () => {
-    setAdminOpen(false);
+    setAdminMemberPreviewEnabled(false);
     setWalletOpen(false);
     setCard3dOpen(false);
     setCrystalHeartOpen(false);
@@ -340,7 +363,14 @@ export default function App() {
     setHomeView(null);
     setTab('home');
     void account.logoutAccount();
+    navigateToMemberRoute(true);
     notify('Đã đăng xuất khỏi tài khoản');
+  };
+  const handleSwitchToMemberApp = () => {
+    if (account.isAdminAccess) {
+      setAdminMemberPreviewEnabled(true);
+    }
+    navigateToMemberRoute();
   };
   const openChat = (initialText) => {
     if (typeof initialText === 'string' && initialText.trim()) {
@@ -355,6 +385,23 @@ export default function App() {
     setHomeView(null);
   };
   const openWallet = () => setWalletOpen(true);
+
+  // Tách biệt hoàn toàn Trang Quản trị viên (/admin) thành một trang độc lập, không gắn giao diện hội viên bên dưới.
+  if (isAdminRoute) {
+    return (
+      <AdminAppPage
+        account={account}
+        serverCronStatus={liveSync.serverCronStatus}
+        updatingVersion={liveSync.updatingVersion}
+        deferredUpdateReady={liveSync.deferredUpdateReady}
+        onApplyUpdateNow={liveSync.applyUpdateNow}
+        toast={toast}
+        onNotify={notify}
+        onSwitchToMemberApp={handleSwitchToMemberApp}
+        onLogout={handleLogout}
+      />
+    );
+  }
 
   return (
     <APIProvider
@@ -409,7 +456,7 @@ export default function App() {
           </div>
         )}
         <div className="relative h-full w-full overflow-hidden">
-        {!account.isAuthenticated && !adminOpen ? (
+        {!account.isAuthenticated ? (
           <AuthPortal
             onLogin={account.loginWithCredentials}
             onRegister={account.registerWithCredentials}
@@ -421,13 +468,16 @@ export default function App() {
               setHomeView(null);
               setProfileView(null);
               if (meta?.isAdmin) {
-                setAdminOpen(true);
+                setAdminMemberPreviewEnabled(false);
+                navigateToAdminRoute();
+              } else {
+                setAdminMemberPreviewEnabled(false);
               }
               notify(message);
             }}
           />
         ) : (
-        <div inert={chatOpen || walletOpen || card3dOpen || adminOpen || crystalHeartOpen} className="absolute inset-0">
+        <div inert={chatOpen || walletOpen || card3dOpen || crystalHeartOpen} className="absolute inset-0">
           {tab === 'home' ? (
             <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
               <HeroBanner
@@ -502,7 +552,7 @@ export default function App() {
               onNotify={notify}
               onOpenChat={openChat}
               onInspectCard={() => setCard3dOpen(true)}
-              onOpenAdmin={() => setAdminOpen(true)}
+              onOpenAdmin={() => navigateToAdminRoute()}
               onLogout={handleLogout}
             />
           )}
@@ -707,7 +757,7 @@ export default function App() {
         )}
 
         {/* Màn hình khóa tài khoản tức thời nếu Quản trị viên khóa tài khoản hội viên */}
-        {account.isAuthenticated && !adminOpen && !account.isAdminAccess && account.accountLocked && (
+        {account.isAuthenticated && !account.isAdminAccess && account.accountLocked && (
           <div
             role="alertdialog"
             aria-modal="true"
@@ -751,7 +801,7 @@ export default function App() {
           </div>
         )}
 
-        {policyNoticeOpen && !adminOpen && account.isAuthenticated && (
+        {policyNoticeOpen && account.isAuthenticated && (
           <div
             role="dialog"
             aria-modal="true"
@@ -791,7 +841,7 @@ export default function App() {
         )}
 
         {/* Banner thông báo biến động số dư kiểu Ngân hàng (trượt từ đỉnh màn hình) */}
-        {bankAlert && !adminOpen && account.isAuthenticated && (
+        {bankAlert && account.isAuthenticated && (
           <div
             role="alert"
             aria-live="assertive"
@@ -924,15 +974,6 @@ export default function App() {
           }}
           onNotify={notify}
           onClose={() => setCard3dOpen(false)}
-        />
-
-        <AdminPortal
-          open={adminOpen}
-          account={account}
-          serverCronStatus={liveSync.serverCronStatus}
-          onClose={() => setAdminOpen(false)}
-          onLogout={handleLogout}
-          onNotify={notify}
         />
 
         {crystalHeartOpen && (
