@@ -429,7 +429,7 @@ export default function App() {
         ) : (
         <div inert={chatOpen || walletOpen || card3dOpen || adminOpen || crystalHeartOpen} className="absolute inset-0">
           {tab === 'home' ? (
-            <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-y-auto scroll-smooth pb-24">
+            <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-24">
               <HeroBanner
                 slides={heroSlides}
                 unread={account.unreadNotificationCount > 0 ? String(account.unreadNotificationCount) : '0'}

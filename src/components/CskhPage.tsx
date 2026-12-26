@@ -289,7 +289,7 @@ export default function CskhPage({
           }
         }}
       >
-        <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-5 pb-3 text-white sm:px-4">
+        <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-[max(1rem,env(safe-area-inset-top))] pb-3 text-white sm:px-4">
           <img src={THEME_WAVE_ART} alt="" className="absolute inset-0 size-full object-cover object-center opacity-90" />
           <div className="absolute inset-0 bg-linear-to-r from-[#083a56]/72 via-[#06697f]/45 to-[#0bb8c4]/25" />
 
@@ -298,24 +298,24 @@ export default function CskhPage({
               type="button"
               aria-label="Quay lại"
               onClick={onClose}
-              className="grid size-11 shrink-0 place-items-center rounded-full transition active:bg-white/15 focus-visible:outline-white"
+              className="grid size-10 shrink-0 place-items-center rounded-full transition active:bg-white/15 focus-visible:outline-white sm:size-11"
             >
-              <ChevronLeft size={24} strokeWidth={1.75} />
+              <ChevronLeft size={23} strokeWidth={1.75} />
             </button>
 
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-white shadow-sm">
                 <CskhRobot className="size-8" />
               </span>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="truncate text-[16px] leading-tight font-semibold outline-none"
+                  className="truncate text-[clamp(0.92rem,4vw,1.02rem)] leading-tight font-semibold outline-none"
                 >
                   Chăm sóc khách hàng
                 </h1>
-                <p className="truncate text-[11.5px] leading-tight text-white/85">
+                <p className="truncate text-[clamp(0.68rem,2.9vw,0.75rem)] leading-tight text-white/85">
                   {isLiveMode
                     ? 'Trực tuyến 24/7 · Tự động xóa 1 chiều sau 10 phút rời khung chat'
                     : 'Trợ lý hỗ trợ VinClub'}
@@ -328,16 +328,16 @@ export default function CskhPage({
       <ul
         ref={listRef}
         aria-live="polite"
-        className="no-scrollbar flex-1 overflow-y-auto px-4 py-4 text-sm leading-5 sm:px-6"
+        className="no-scrollbar flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-4 text-[clamp(0.84rem,3.6vw,0.9rem)] leading-5 sm:px-6"
       >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+        <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-3">
           {renderedMessages.map((message) => {
             const isUser = message.from === 'user';
             const images = message.images ?? [];
             return (
               <li
                 key={message.id}
-                className={`flex max-w-[85%] flex-col gap-1 sm:max-w-[70%] ${
+                className={`flex min-w-0 max-w-[88%] flex-col gap-1 sm:max-w-[70%] ${
                   isUser ? 'self-end items-end' : 'self-start items-start'
                 }`}
               >
@@ -349,7 +349,7 @@ export default function CskhPage({
 
                 {images.length > 0 && (
                   <div
-                    className={`grid gap-1.5 ${
+                    className={`grid w-full max-w-full gap-1.5 ${
                       images.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
                     }`}
                   >
@@ -359,13 +359,15 @@ export default function CskhPage({
                         type="button"
                         onClick={() => setPreviewImage(img)}
                         aria-label={`Xem hình ảnh ${img.name}`}
-                        className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-black/5 transition active:scale-[0.98]"
+                        className="min-w-0 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-black/5 transition active:scale-[0.98]"
                       >
                         <img
                           src={img.url}
                           alt={img.name}
                           className={`block object-cover ${
-                            images.length === 1 ? 'max-h-56 w-full min-w-[160px]' : 'size-28'
+                            images.length === 1
+                              ? 'max-h-56 w-full max-w-[260px]'
+                              : 'aspect-square w-full max-w-[128px]'
                           }`}
                         />
                       </button>
@@ -375,7 +377,7 @@ export default function CskhPage({
 
                 {message.text && (
                   <div
-                    className={`rounded-2xl px-3.5 py-2.5 break-words whitespace-pre-line ${
+                    className={`max-w-full rounded-2xl px-3.5 py-2.5 break-words whitespace-pre-line ${
                       isUser
                         ? 'bg-brand text-white shadow-sm'
                         : 'bg-white text-ink shadow-sm'
@@ -400,7 +402,7 @@ export default function CskhPage({
         </div>
       </ul>
 
-      <div className="shrink-0 border-t border-brand/10 bg-white px-4 pt-3 pb-1 sm:px-6">
+      <div className="shrink-0 border-t border-brand/10 bg-white px-3.5 pt-2.5 pb-1 sm:px-6">
         <div className="no-scrollbar mx-auto flex w-full max-w-3xl gap-2 overflow-x-auto">
           {activeQuickQuestions.map((question, idx) => (
             <button
@@ -408,7 +410,7 @@ export default function CskhPage({
               type="button"
               disabled={sending}
               onClick={() => void sendPayload(question, [])}
-              className="h-9 shrink-0 rounded-full bg-mint px-3.5 text-[13px] font-medium whitespace-nowrap text-brand transition active:scale-95 disabled:opacity-50"
+              className="h-9 shrink-0 rounded-full bg-mint px-3 text-[clamp(0.74rem,3.2vw,0.82rem)] font-medium whitespace-nowrap text-brand transition active:scale-95 disabled:opacity-50 sm:px-3.5"
             >
               {question}
             </button>
@@ -417,7 +419,7 @@ export default function CskhPage({
       </div>
 
       {(attachments.length > 0 || uploadError) && (
-        <div className="shrink-0 bg-white px-4 pt-2 sm:px-6">
+        <div className="shrink-0 bg-white px-3.5 pt-2 sm:px-6">
           <div className="mx-auto w-full max-w-3xl">
             {attachments.length > 0 && (
               <div className="flex flex-col gap-1.5">
@@ -464,7 +466,7 @@ export default function CskhPage({
 
       <form
         onSubmit={handleSubmit}
-        className="shrink-0 bg-white px-3 pt-2.5 pb-4 sm:px-6"
+        className="shrink-0 bg-white px-3 pt-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6"
       >
         <div className="mx-auto flex w-full max-w-3xl items-center gap-2">
           <input
@@ -481,9 +483,9 @@ export default function CskhPage({
             aria-label="Chọn hình ảnh để gửi"
             disabled={sending || attachments.length >= MAX_IMAGES}
             onClick={() => fileInputRef.current?.click()}
-            className="grid size-11 shrink-0 place-items-center rounded-full bg-canvas text-brand transition hover:bg-mint active:scale-95 disabled:opacity-40"
+            className="grid size-10 shrink-0 place-items-center rounded-full bg-canvas text-brand transition hover:bg-mint active:scale-95 disabled:opacity-40 sm:size-11"
           >
-            <ImagePlus size={20} strokeWidth={1.85} />
+            <ImagePlus size={19} strokeWidth={1.85} />
           </button>
 
           <input
@@ -491,16 +493,16 @@ export default function CskhPage({
             onChange={(event) => setDraft(event.target.value)}
             aria-label="Nội dung tin nhắn"
             placeholder="Nhập tin nhắn hoặc đính kèm ảnh"
-            className="h-11 min-w-0 flex-1 rounded-full bg-canvas px-4 text-[15px] text-ink placeholder:text-muted"
+            className="h-10 min-w-0 flex-1 rounded-full bg-canvas px-3.5 text-[15px] text-ink placeholder:text-muted sm:h-11 sm:px-4"
           />
 
           <button
             type="submit"
             aria-label="Gửi"
             disabled={!canSend}
-            className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-white transition active:scale-95 disabled:opacity-40"
+            className="grid size-10 shrink-0 place-items-center rounded-full bg-brand text-white transition active:scale-95 disabled:opacity-40 sm:size-11"
           >
-            <Send size={19} strokeWidth={1.75} />
+            <Send size={18} strokeWidth={1.75} />
           </button>
         </div>
       </form>

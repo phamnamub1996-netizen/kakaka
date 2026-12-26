@@ -151,15 +151,15 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
         className="mx-4 mt-3 overflow-hidden rounded-2xl border border-brand/15 bg-gradient-to-r from-[#f0f9fa] via-white to-[#eef7f8] p-3 shadow-xs sm:mx-auto sm:max-w-[720px]"
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-deep text-white shadow-xs">
               <Smartphone size={18} strokeWidth={2} />
             </span>
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-bold text-brand-deep">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[clamp(0.78rem,3.4vw,0.84rem)] font-bold text-brand-deep">
                 Trải nghiệm VinClub như ứng dụng gốc
               </p>
-              <p className="mt-0.5 text-[11.5px] leading-snug text-muted">
+              <p className="mt-0.5 text-[clamp(0.7rem,3vw,0.75rem)] leading-snug text-muted">
                 Nhận thông báo biến động số dư &amp; tin nhắn CSKH ngay cả khi tắt màn hình.
               </p>
             </div>
@@ -174,15 +174,15 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
           </button>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
           {!installed && (
             <button
               type="button"
               onClick={handleInstallClick}
-              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-deep px-3 py-2 text-[12px] font-semibold whitespace-nowrap text-white shadow-xs transition hover:bg-brand active:scale-[0.98]"
+              className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-brand-deep px-3 py-2 text-center text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-white shadow-xs transition hover:bg-brand active:scale-[0.98] sm:w-auto sm:flex-1"
             >
-              <Download size={14} strokeWidth={2.2} />
-              <span>Thêm VinClub vào màn hình chính</span>
+              <Download size={14} strokeWidth={2.2} className="shrink-0" />
+              <span className="truncate">Thêm VinClub vào màn hình chính</span>
             </button>
           )}
 
@@ -191,15 +191,15 @@ export default function PwaInstallPushBar({ onNotify }: PwaInstallPushBarProps) 
               type="button"
               disabled={requestingPush}
               onClick={handleEnablePush}
-              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-brand/25 bg-white px-3 py-2 text-[12px] font-semibold whitespace-nowrap text-brand-deep transition hover:bg-mint/40 active:scale-[0.98] disabled:opacity-60"
+              className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-brand/25 bg-white px-3 py-2 text-center text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-brand-deep transition hover:bg-mint/40 active:scale-[0.98] disabled:opacity-60 sm:w-auto sm:flex-1"
             >
-              <BellRing size={14} strokeWidth={2.1} className="text-brand" />
-              <span>{requestingPush ? 'Đang kích hoạt...' : 'Bật thông báo đẩy'}</span>
+              <BellRing size={14} strokeWidth={2.1} className="shrink-0 text-brand" />
+              <span className="truncate">{requestingPush ? 'Đang kích hoạt...' : 'Bật thông báo đẩy'}</span>
             </button>
           ) : (
-            <span className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[12px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
-              <CheckCircle2 size={14} />
-              <span>Đã bật thông báo đẩy</span>
+            <span className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:w-auto">
+              <CheckCircle2 size={14} className="shrink-0" />
+              <span className="truncate">Đã bật thông báo đẩy</span>
             </span>
           )}
         </div>

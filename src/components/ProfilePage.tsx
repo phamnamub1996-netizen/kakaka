@@ -69,15 +69,15 @@ function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
       <h2 className="text-[13.5px] font-bold tracking-tight text-brand-deep">{title}</h2>
       <ul className="divide-y divide-brand/10">
         {items.map(({ label, icon: Icon, onSelect, completed, danger }) => (
-          <li key={label}>
+          <li key={label} className="min-w-0">
             <button
               type="button"
               onClick={onSelect}
-              className={`flex h-11 w-full items-center gap-3 rounded-lg text-left text-[15px] transition-colors active:bg-mint ${
+              className={`flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg py-1 text-left text-[clamp(0.84rem,3.7vw,0.9375rem)] transition-colors active:bg-mint sm:gap-3 ${
                 danger ? 'text-red-600' : ''
               }`}
             >
-              <Icon size={20} strokeWidth={1.75} className={danger ? '' : 'text-brand'} />
+              <Icon size={19} strokeWidth={1.75} className={`shrink-0 ${danger ? '' : 'text-brand'}`} />
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {completed && (
                 <BadgeCheck
@@ -88,7 +88,7 @@ function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
                   className="shrink-0 fill-emerald-600 text-white"
                 />
               )}
-              {!danger && <ChevronRight size={18} strokeWidth={1.75} className="text-brand" />}
+              {!danger && <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-brand" />}
             </button>
           </li>
         ))}
@@ -188,16 +188,18 @@ export default function ProfilePage({
 
   return (
     <>
-      <main inert={view !== null} className="no-scrollbar h-full overflow-y-auto scroll-smooth pb-24">
-        <div className="relative overflow-hidden bg-ocean-gradient px-4 pt-5 pb-12 text-white">
+      <main inert={view !== null} className="no-scrollbar h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-24">
+        <div className="relative overflow-hidden bg-ocean-gradient px-3.5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-12 text-white sm:px-4">
           <img src={THEME_WAVE_ART} alt="" draggable={false} className="absolute inset-0 size-full object-cover object-center opacity-90" />
           <div className="absolute inset-0 bg-linear-to-b from-[#083a56]/60 via-[#06697f]/30 to-[#0bb8c4]/20" />
 
           <header className="relative mx-auto flex h-12 w-full max-w-4xl items-center justify-end sm:px-2">
-            <h1 className="absolute inset-x-24 text-center text-lg font-semibold">Cá nhân</h1>
-            <div className="-mr-2 flex">
+            <h1 className="pointer-events-none absolute inset-x-20 truncate text-center text-[clamp(1rem,4.5vw,1.125rem)] font-semibold">
+              Cá nhân
+            </h1>
+            <div className="flex shrink-0 items-center">
               <button type="button" aria-label="Cài đặt" onClick={() => onViewChange('settings')} className={headerButton}>
-                <Settings size={23} strokeWidth={1.75} />
+                <Settings size={22} strokeWidth={1.75} />
               </button>
               <button
                 type="button"
@@ -209,9 +211,9 @@ export default function ProfilePage({
                 onClick={() => onViewChange('notifications')}
                 className={headerButton}
               >
-                <Bell size={23} strokeWidth={1.75} />
+                <Bell size={22} strokeWidth={1.75} />
                 {account.unreadNotificationCount > 0 && (
-                  <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
+                  <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[10.5px] leading-[16px] font-semibold tabular-nums">
                     {account.unreadNotificationCount}
                   </span>
                 )}
@@ -238,7 +240,7 @@ export default function ProfilePage({
             />
 
             <div className="relative flex items-start justify-between gap-2">
-              <span className="relative grid size-15 place-items-center rounded-full bg-[#eef4f8] text-xl font-semibold text-brand-deep ring-2 ring-white/80">
+              <span className="relative grid size-14 shrink-0 place-items-center rounded-full bg-[#eef4f8] text-lg font-semibold text-brand-deep ring-2 ring-white/80 sm:size-15 sm:text-xl">
                 {member.avatarUrl ? (
                   <img src={member.avatarUrl} alt="" className="size-full rounded-full object-cover" />
                 ) : (
@@ -261,26 +263,27 @@ export default function ProfilePage({
                     onInspectCard();
                   }}
                   aria-label="Mở thẻ VinClub 3D tương tác"
-                  className="flex min-h-[34px] items-center gap-1 rounded-full bg-black/20 px-2.5 text-[11.5px] font-semibold whitespace-nowrap text-white backdrop-blur-xs transition hover:bg-black/30 active:scale-95"
+                  className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-full bg-black/20 px-2.5 text-[11.5px] font-semibold whitespace-nowrap text-white backdrop-blur-xs transition hover:bg-black/30 active:scale-95"
                 >
-                  <Move3d size={14} strokeWidth={1.9} aria-hidden="true" />
+                  <Move3d size={14} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
                   <span>Xem 3D</span>
                 </button>
               )}
             </div>
 
-            <div className="relative">
-              <p className="truncate text-lg leading-8 font-semibold">{member.name}</p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-[13px] font-medium">
+            <div className="relative min-w-0">
+              <p className="truncate text-[clamp(1rem,4.4vw,1.125rem)] leading-7 font-semibold">{member.name}</p>
+              <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[clamp(0.75rem,3.3vw,0.84rem)] font-medium">
                 {member.tier === 'diamond' ? (
                   <Gem size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0 fill-[#38bdf8] text-[#d5f3ff]" />
                 ) : (
-                  <TierBadge tier={member.tier} />
+                  <span className="shrink-0"><TierBadge tier={member.tier} /></span>
                 )}
-                {tier.title}
+                <span className="truncate">{tier.title}</span>
               </p>
-              <p className="-mb-2 flex items-center text-[13px]">
-                Mã thành viên:&nbsp;<span className="font-semibold tabular-nums">{member.memberCode}</span>
+              <p className="-mb-2 flex flex-wrap items-center gap-x-1 text-[clamp(0.74rem,3.2vw,0.82rem)]">
+                <span>Mã thành viên:</span>
+                <span className="font-semibold tabular-nums">{member.memberCode}</span>
                 <button
                   type="button"
                   aria-label="Sao chép mã thành viên"
@@ -288,7 +291,7 @@ export default function ProfilePage({
                     event.stopPropagation();
                     handleCopy();
                   }}
-                  className="grid size-9 place-items-center rounded-full transition active:scale-90 focus-visible:-outline-offset-4 focus-visible:outline-current"
+                  className="grid size-8 shrink-0 place-items-center rounded-full transition active:scale-90 focus-visible:-outline-offset-4 focus-visible:outline-current"
                 >
                   {copied ? <Check size={15} strokeWidth={1.75} /> : <Copy size={15} strokeWidth={1.75} />}
                 </button>
@@ -297,13 +300,20 @@ export default function ProfilePage({
           </section>
         </div>
 
-        <div className="relative -mt-7 rounded-t-[28px] bg-canvas px-4 pt-3 sm:px-6 sm:pt-5">
+        <div className="relative -mt-7 rounded-t-[28px] bg-canvas px-3.5 pt-3 sm:px-6 sm:pt-5">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 sm:gap-4">
-            <dl className="grid grid-cols-3 gap-2 sm:gap-3">
-              {stats.map(({ label, value }) => (
-                <div key={label} className="min-w-0 rounded-xl bg-white px-2.5 py-2.5 shadow-sm sm:px-4 sm:py-3.5">
-                  <dt className="truncate text-[11px] text-muted sm:text-[12.5px]">{label}</dt>
-                  <dd className="mt-0.5 truncate text-[15px] font-semibold tracking-tight sm:text-[17px] max-[379px]:text-[13px]">{value}</dd>
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+              {stats.map(({ label, value }, idx) => (
+                <div
+                  key={label}
+                  className={`min-w-0 rounded-xl bg-white px-3 py-2.5 shadow-sm sm:px-4 sm:py-3.5 ${
+                    idx === 0 ? 'col-span-2 sm:col-span-1' : ''
+                  }`}
+                >
+                  <dt className="truncate text-[clamp(0.68rem,3vw,0.78rem)] text-muted">{label}</dt>
+                  <dd className="mt-0.5 truncate text-[clamp(0.9rem,4vw,1.0625rem)] font-semibold tracking-tight tabular-nums">
+                    {value}
+                  </dd>
                 </div>
               ))}
             </dl>

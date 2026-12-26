@@ -88,26 +88,29 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
     <section aria-labelledby="news-title" className="mx-auto w-full max-w-4xl pt-2 pb-6 sm:pt-4">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 sm:px-6">
-        <div>
-          <div className="flex items-center gap-1.5">
-            <h2 id="news-title" className="text-[16px] font-bold tracking-tight text-ink">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h2
+              id="news-title"
+              className="truncate text-[clamp(0.95rem,4vw,1.0625rem)] font-bold tracking-tight text-ink"
+            >
               Tin tức Vingroup
             </h2>
-            <span className="rounded-full bg-mint px-2 py-0.5 text-[10.5px] font-bold text-brand-deep tabular-nums">
+            <span className="shrink-0 rounded-full bg-mint px-2 py-0.5 text-[10.5px] font-bold text-brand-deep tabular-nums">
               {articleItems.length} bản tin
             </span>
           </div>
-          <p className="text-[11.5px] text-muted">
+          <p className="truncate text-[clamp(0.7rem,3vw,0.75rem)] text-muted">
             Cập nhật mới nhất từ hệ sinh thái Vingroup
           </p>
         </div>
         <button
           type="button"
           onClick={openAllDrawer}
-          className="flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-white/85 px-3 text-[13px] font-semibold text-brand shadow-2xs ring-1 ring-brand/15 transition hover:bg-mint/60 active:scale-95"
+          className="flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-white/85 px-2.5 text-[clamp(0.74rem,3.2vw,0.82rem)] font-semibold whitespace-nowrap text-brand shadow-2xs ring-1 ring-brand/15 transition hover:bg-mint/60 active:scale-95 sm:px-3"
         >
           <span>Xem tất cả</span>
-          <ChevronRight size={16} strokeWidth={2} />
+          <ChevronRight size={15} strokeWidth={2} className="shrink-0" />
         </button>
       </div>
 
@@ -126,7 +129,7 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveCategory(cat.id)}
-              className={`h-8 shrink-0 rounded-full px-3.5 text-[12px] font-semibold transition active:scale-95 ${
+              className={`h-8 shrink-0 rounded-full px-3 text-[clamp(0.72rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap transition active:scale-95 sm:px-3.5 ${
                 isActive
                   ? 'bg-brand text-white shadow-sm'
                   : 'bg-white text-muted ring-1 ring-brand/12 hover:bg-mint/40 hover:text-ink'
@@ -146,7 +149,7 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
             onClick={() => handleOpenItem(featuredArticle)}
             className="group relative block w-full overflow-hidden rounded-2xl bg-brand-deep text-left shadow-md ring-1 ring-brand/10 transition active:scale-[0.99]"
           >
-            <div className="relative aspect-[16/9] w-full overflow-hidden sm:aspect-[21/9]">
+            <div className="relative aspect-[16/10] w-full overflow-hidden sm:aspect-[21/9]">
               <img
                 src={featuredArticle.image}
                 alt={featuredArticle.title}
@@ -156,41 +159,41 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/42 to-slate-950/10" />
 
               {/* Badges góc trên */}
-              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-brand/95 px-2.5 py-1 text-[10.5px] font-bold text-white shadow-sm backdrop-blur-xs">
-                    <Sparkles size={11} />
-                    <span>{featuredArticle.badge || 'Tiêu điểm'}</span>
+              <div className="absolute top-2.5 right-2.5 left-2.5 flex items-start justify-between gap-2 sm:top-3 sm:right-3 sm:left-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-brand/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm backdrop-blur-xs sm:px-2.5 sm:py-1 sm:text-[10.5px]">
+                    <Sparkles size={10.5} className="shrink-0" />
+                    <span className="truncate">{featuredArticle.badge || 'Tiêu điểm'}</span>
                   </span>
                   {featuredArticle.categoryLabel && (
-                    <span className="rounded-full bg-black/45 px-2.5 py-1 text-[10.5px] font-semibold text-white/95 backdrop-blur-xs">
+                    <span className="max-w-full truncate rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-semibold text-white/95 backdrop-blur-xs sm:px-2.5 sm:py-1 sm:text-[10.5px]">
                       {featuredArticle.categoryLabel}
                     </span>
                   )}
                 </div>
                 {featuredArticle.readTime && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[10.5px] font-medium text-white/90 backdrop-blur-xs">
-                    <Clock size={10.5} />
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-white/90 backdrop-blur-xs sm:text-[10.5px]">
+                    <Clock size={10.5} className="shrink-0" />
                     <span>{featuredArticle.readTime}</span>
                   </span>
                 )}
               </div>
 
               {/* Tiêu đề & tóm tắt đè trên ảnh */}
-              <div className="absolute inset-x-0 bottom-0 p-3.5 sm:p-5">
-                <h3 className="line-clamp-2 text-[15.5px] leading-snug font-bold text-white drop-shadow-xs sm:text-[18px]">
+              <div className="absolute inset-x-0 bottom-0 p-3 sm:p-5">
+                <h3 className="line-clamp-2 text-[clamp(0.9rem,4vw,1.125rem)] leading-snug font-bold text-white drop-shadow-xs">
                   {featuredArticle.title}
                 </h3>
                 <p className="mt-1 line-clamp-2 hidden text-[12.5px] leading-relaxed text-white/85 sm:block">
                   {featuredArticle.summary}
                 </p>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[11.5px] text-white/80">
-                  <span className="truncate font-medium">
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[clamp(0.68rem,3vw,0.75rem)] text-white/80 sm:mt-2">
+                  <span className="min-w-0 truncate font-medium">
                     {featuredArticle.source} · {featuredArticle.date}
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-cyan-200">
+                  <span className="inline-flex shrink-0 items-center gap-1 font-semibold whitespace-nowrap text-cyan-200">
                     <span>Đọc bài</span>
-                    <ArrowRight size={13} />
+                    <ArrowRight size={13} className="shrink-0" />
                   </span>
                 </div>
               </div>
@@ -206,7 +209,7 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
             const catCls =
               CATEGORY_BADGE_STYLES[item.category] ?? 'bg-mint text-brand-deep ring-brand/15';
             return (
-              <li key={item.id} className="w-[238px] shrink-0 snap-start md:w-full">
+              <li key={item.id} className="w-[min(238px,72vw)] shrink-0 snap-start md:w-full">
                 <button
                   type="button"
                   onClick={() => handleOpenItem(item)}

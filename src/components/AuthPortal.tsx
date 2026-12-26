@@ -599,25 +599,25 @@ export default function AuthPortal({
                   referrerPolicy="no-referrer"
                   draggable={false}
                   onError={() => setLogoFailed(true)}
-                  className={`relative aspect-[544/367] object-contain drop-shadow-[0_6px_18px_rgba(27,11,102,0.14)] select-none transition-all duration-300 ${
-                    mode === 'login' ? 'w-[208px] sm:w-[232px]' : 'w-[162px] sm:w-[180px]'
+                  className={`relative aspect-[544/367] max-w-[62vw] object-contain drop-shadow-[0_6px_18px_rgba(27,11,102,0.14)] select-none transition-all duration-300 ${
+                    mode === 'login' ? 'w-[196px] sm:w-[232px]' : 'w-[156px] sm:w-[180px]'
                   }`}
                 />
               ) : (
-                <span className="font-aurora-display relative text-[32px] font-extrabold tracking-[0.08em] text-[#1B0B66]">
+                <span className="font-aurora-display relative text-[clamp(1.6rem,7vw,2rem)] font-extrabold tracking-[0.08em] text-[#1B0B66]">
                   VINCLUB
                 </span>
               )}
             </div>
 
-            <div className="relative mt-2.5 flex max-w-[360px] flex-col items-center">
-              <span className="inline-flex items-center rounded-full border border-[#C9BDF2]/80 bg-white/80 px-3 py-1 text-[10.5px] font-bold tracking-[0.12em] text-[#5A22A8] uppercase shadow-2xs backdrop-blur-xs">
+            <div className="relative mt-2.5 flex w-full max-w-[360px] flex-col items-center">
+              <span className="inline-flex max-w-full items-center rounded-full border border-[#C9BDF2]/80 bg-white/80 px-3 py-1 text-center text-[clamp(0.62rem,2.7vw,0.68rem)] font-bold tracking-[0.1em] text-[#5A22A8] uppercase shadow-2xs backdrop-blur-xs">
                 {mode === 'login' ? 'Hệ sinh thái đặc quyền VinGroup' : 'Gia nhập hội viên VinClub'}
               </span>
-              <h1 className="font-aurora-display mt-2.5 text-[23px] leading-tight font-extrabold tracking-tight text-[#1B0B66] sm:text-[26px]">
+              <h1 className="font-aurora-display mt-2.5 text-[clamp(1.3rem,5.8vw,1.625rem)] leading-tight font-extrabold tracking-tight text-[#1B0B66]">
                 {mode === 'login' ? 'Chào mừng trở lại' : 'Khởi tạo tài khoản mới'}
               </h1>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#4E427A]">
+              <p className="mt-1.5 text-[clamp(0.78rem,3.4vw,0.875rem)] leading-relaxed text-[#4E427A]">
                 {mode === 'login'
                   ? 'Đăng nhập để quản lý thẻ hội viên, số dư VNĐ và các đặc quyền dành riêng cho bạn.'
                   : 'Mở khóa đặc quyền Vinhomes, VinFast, Vinpearl cùng hệ sinh thái đầu tư minh bạch.'}
@@ -632,7 +632,7 @@ export default function AuthPortal({
               className="mb-4 flex items-start gap-2.5 rounded-[14px] border-2 border-[#F5B4CA] bg-white/95 px-3.5 py-2.5 text-[13.5px] leading-snug font-medium text-[#B8124F] shadow-xs"
             >
               <AlertCircle size={17} strokeWidth={2.1} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <span>{error}</span>
+              <span className="min-w-0 flex-1 break-words">{error}</span>
             </div>
           )}
 
@@ -641,11 +641,11 @@ export default function AuthPortal({
               <div className="flex flex-col gap-3.5">
                 {/* Tên tài khoản */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-login-id" className="font-semibold text-[#1B0B66]">
                       Tên tài khoản
                     </label>
-                    <span role="alert" className="font-semibold text-[#B8124F]">
+                    <span role="alert" className="text-[12.5px] font-semibold text-[#B8124F]">
                       {loginUsernameErr}
                     </span>
                   </div>
@@ -671,11 +671,11 @@ export default function AuthPortal({
 
                 {/* Mật khẩu (tự động hỗ trợ mật khẩu quản trị viên khi nhập tài khoản Admin) */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-login-pw" className="font-semibold text-[#1B0B66]">
                       Mật khẩu
                     </label>
-                    <span role="alert" className="font-semibold text-[#B8124F]">
+                    <span role="alert" className="text-[12.5px] font-semibold text-[#B8124F]">
                       {loginPasswordErr}
                     </span>
                   </div>
@@ -750,7 +750,7 @@ export default function AuthPortal({
               <div className="flex flex-col gap-3">
                 {/* Họ và tên */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-reg-name" className="font-semibold text-[#1B0B66]">
                       Họ và tên
                     </label>
@@ -773,7 +773,7 @@ export default function AuthPortal({
 
                 {/* Tên tài khoản */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-reg-user" className="font-semibold text-[#1B0B66]">
                       Tên tài khoản
                     </label>
@@ -802,7 +802,7 @@ export default function AuthPortal({
 
                 {/* Số điện thoại */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-reg-phone" className="font-semibold text-[#1B0B66]">
                       Số điện thoại
                     </label>
@@ -826,7 +826,7 @@ export default function AuthPortal({
 
                 {/* Mật khẩu */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-reg-pw" className="font-semibold text-[#1B0B66]">
                       Mật khẩu
                     </label>
@@ -862,7 +862,7 @@ export default function AuthPortal({
 
                 {/* Nhập lại mật khẩu 6 số */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-reg-pw2" className="font-semibold text-[#1B0B66]">
                       Nhập lại mật khẩu
                     </label>
@@ -898,7 +898,7 @@ export default function AuthPortal({
 
                 {/* Mã giới thiệu (bắt buộc: V-ECU) */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[14px] leading-5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[14px] leading-5">
                     <label htmlFor="auth-reg-ref" className="font-semibold text-[#1B0B66]">
                       Mã giới thiệu{referralConfig && !referralConfig.required ? ' (Tùy chọn)' : ''}
                     </label>

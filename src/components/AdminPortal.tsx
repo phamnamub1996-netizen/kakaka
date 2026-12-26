@@ -1362,7 +1362,7 @@ export default function AdminPortal({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -1371,17 +1371,17 @@ export default function AdminPortal({
             >
               <ArrowLeft size={18} />
             </button>
-            <div className="min-w-0">
-              <p className="truncate text-[11px] font-medium text-slate-500">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[clamp(0.65rem,2.8vw,0.72rem)] font-medium text-slate-500">
                 VinClub Admin / {activeTabLabel}
               </p>
-              <h1 className="truncate text-[15.5px] font-bold text-slate-900 sm:text-[17px]">
+              <h1 className="truncate text-[clamp(0.9rem,4vw,1.0625rem)] font-bold text-slate-900">
                 {activeTabLabel}
               </h1>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span className="hidden text-[12px] text-slate-500 sm:inline tabular-nums">
               {account.isFirebaseAdmin ? 'Đồng bộ Firebase' : 'Phiên Quản trị'} · {admin.users.length} hội viên
             </span>
@@ -1390,26 +1390,29 @@ export default function AdminPortal({
                 type="button"
                 disabled={connectingAdminGoogle}
                 onClick={() => void handleConnectAdminGoogle()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#077d8e]/30 bg-[#d7f3f6]/55 px-2.5 text-[12px] font-semibold whitespace-nowrap text-[#083a56] transition hover:bg-[#d7f3f6] disabled:opacity-60 lg:hidden"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[#077d8e]/30 bg-[#d7f3f6]/55 px-2 text-[11.5px] font-semibold whitespace-nowrap text-[#083a56] transition hover:bg-[#d7f3f6] disabled:opacity-60 sm:gap-1.5 sm:px-2.5 sm:text-[12px] lg:hidden"
               >
-                <Cloud size={14} />
-                <span>Đồng bộ Cloud</span>
+                <Cloud size={14} className="shrink-0" />
+                <span>
+                  <span className="hidden min-[400px]:inline">Đồng bộ </span>Cloud
+                </span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#077d8e] px-3 text-[12.5px] font-semibold whitespace-nowrap text-white transition hover:bg-[#083a56] active:scale-[0.98]"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#077d8e] px-2.5 text-[12px] font-semibold whitespace-nowrap text-white transition hover:bg-[#083a56] active:scale-[0.98] sm:px-3 sm:text-[12.5px]"
             >
               <ArrowLeft size={14} className="hidden sm:inline" />
-              <span>Về app hội viên</span>
+              <span className="hidden min-[400px]:inline">Về app hội viên</span>
+              <span className="min-[400px]:hidden">Về App</span>
             </button>
             {onLogout && (
               <button
                 type="button"
                 onClick={onLogout}
                 aria-label="Đăng xuất quản trị viên"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-red-600 transition hover:bg-red-50 lg:hidden"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2 text-[12.5px] font-semibold whitespace-nowrap text-red-600 transition hover:bg-red-50 sm:px-2.5 lg:hidden"
               >
                 <LogOut size={14} />
               </button>

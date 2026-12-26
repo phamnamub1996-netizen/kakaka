@@ -168,7 +168,7 @@ export default function ExclusiveOffersPage({
                   return (
                     <article
                       key={gift.id}
-                      className="flex w-[240px] shrink-0 snap-start flex-col rounded-2xl bg-white p-4 shadow-sm"
+                      className="flex w-[min(240px,74vw)] shrink-0 snap-start flex-col rounded-2xl bg-white p-4 shadow-sm"
                     >
                       <div className="flex items-center gap-2.5">
                         <img

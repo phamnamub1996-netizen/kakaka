@@ -180,14 +180,14 @@ export default function HistoryPage({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setFilter(option.value)}
-                  className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 text-[12.5px] font-semibold whitespace-nowrap transition ${
+                  className={`flex min-h-[40px] min-w-0 items-center justify-center gap-0.5 rounded-lg px-1.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold transition sm:gap-1 sm:px-2 ${
                     active
                       ? 'bg-white text-brand shadow-xs'
                       : 'text-muted hover:text-ink'
                   }`}
                 >
-                  <span>{option.label}</span>
-                  <span className="text-[11px] font-medium opacity-75 tabular-nums">
+                  <span className="truncate">{option.label}</span>
+                  <span className="shrink-0 text-[10.5px] font-medium opacity-75 tabular-nums sm:text-[11px]">
                     ({option.count})
                   </span>
                 </button>

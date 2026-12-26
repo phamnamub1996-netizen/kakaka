@@ -329,14 +329,14 @@ export default function WithdrawPage({
             <span className="ml-2 text-[14px] font-semibold text-muted">VNĐ</span>
           </div>
 
-          <div className="mt-2 flex items-center justify-between text-[12.5px]">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[clamp(0.74rem,3.2vw,0.8rem)]">
             <span className="text-muted">Thực nhận · Miễn phí</span>
             <span className="font-semibold text-brand tabular-nums">
               {formatVnd(vndAmount)}
             </span>
           </div>
 
-          <div className="mt-3 grid grid-cols-4 gap-2">
+          <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2">
             {PRESET_VND.map((preset) => {
               const active = vndAmount === preset;
               const disabled = preset > points;
@@ -354,13 +354,15 @@ export default function WithdrawPage({
                     setRawVnd(String(preset));
                     setError('');
                   }}
-                  className={`flex h-10 flex-col items-center justify-center rounded-xl transition active:scale-[0.97] disabled:opacity-40 ${
+                  className={`flex h-10 min-w-0 flex-col items-center justify-center rounded-xl px-1 transition active:scale-[0.97] disabled:opacity-40 ${
                     active
                       ? 'bg-brand text-white shadow-sm'
                       : 'bg-canvas text-ink ring-1 ring-brand/10 hover:bg-mint/50'
                   }`}
                 >
-                  <span className="text-[12.5px] font-semibold tabular-nums">{label}</span>
+                  <span className="max-w-full truncate text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold tabular-nums">
+                    {label}
+                  </span>
                 </button>
               );
             })}

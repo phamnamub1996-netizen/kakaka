@@ -75,51 +75,61 @@ export default function MemberCard({ member, defaultHidden = false, onAction, on
 
       <div
         onClick={() => onInspectCard?.()}
-        className={`relative px-4 pt-3.5 pb-2 ${onInspectCard ? 'cursor-pointer' : ''}`}
+        className={`relative px-3.5 pt-3.5 pb-2.5 sm:px-4 ${onInspectCard ? 'cursor-pointer' : ''}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-mint text-sm font-semibold text-brand ring-2 ring-white/50">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-mint text-sm font-semibold text-brand ring-2 ring-white/50 sm:size-10">
               {member.avatarUrl ? (
                 <img src={member.avatarUrl} alt="" className="size-full object-cover" />
               ) : (
                 initials(member.name)
               )}
             </span>
-            <h1 className="truncate text-[15px] font-semibold">{member.name}</h1>
-            <TierBadge tier={member.tier} onDark />
+            <h1 className="min-w-0 truncate text-[clamp(0.875rem,3.8vw,0.975rem)] font-semibold">
+              {member.name}
+            </h1>
+            <span className="shrink-0">
+              <TierBadge tier={member.tier} onDark />
+            </span>
           </div>
         </div>
 
-        <div className="mt-1.5 flex items-center text-sm">
-          <span className="text-white/85">Số dư khả dụng:</span>
-          <span
-            className={`ml-1.5 min-w-[76px] rounded-md font-semibold tabular-nums transition-all duration-300 ${
-              justUpdated ? 'bg-emerald-400/25 px-1.5 py-0.5 text-emerald-100 ring-1 ring-emerald-300/60' : ''
-            }`}
-            aria-live="polite"
-          >
-            {visible ? member.balance : <span aria-label="Đang ẩn">*********</span>}
-          </span>
-          {justUpdated && (
-            <span className="ml-1.5 rounded-full bg-emerald-400/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-100">
-              Mới cập nhật
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="shrink-0 text-[clamp(0.75rem,3.3vw,0.875rem)] text-white/85">
+              Số dư khả dụng:
             </span>
-          )}
-          <button
-            type="button"
-            aria-label={visible ? 'Ẩn số dư' : 'Hiện số dư'}
-            onClick={(event) => {
-              event.stopPropagation();
-              setVisible((v) => !v);
-            }}
-            className={iconButton}
-          >
-            {visible ? <EyeOff size={18} strokeWidth={1.75} /> : <Eye size={18} strokeWidth={1.75} />}
-          </button>
-          <button type="button" aria-label="Sao chép số dư" onClick={handleCopy} className={iconButton}>
-            {copied ? <Check size={17} strokeWidth={1.75} /> : <Copy size={17} strokeWidth={1.75} />}
-          </button>
+            <span
+              className={`min-w-0 truncate rounded-md text-[clamp(0.875rem,3.9vw,1rem)] font-bold tabular-nums transition-all duration-300 ${
+                justUpdated ? 'bg-emerald-400/25 px-1.5 py-0.5 text-emerald-100 ring-1 ring-emerald-300/60' : ''
+              }`}
+              aria-live="polite"
+            >
+              {visible ? member.balance : <span aria-label="Đang ẩn">*********</span>}
+            </span>
+            {justUpdated && (
+              <span className="shrink-0 rounded-full bg-emerald-400/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-100">
+                Mới cập nhật
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              aria-label={visible ? 'Ẩn số dư' : 'Hiện số dư'}
+              onClick={(event) => {
+                event.stopPropagation();
+                setVisible((v) => !v);
+              }}
+              className={iconButton}
+            >
+              {visible ? <EyeOff size={17} strokeWidth={1.75} /> : <Eye size={17} strokeWidth={1.75} />}
+            </button>
+            <button type="button" aria-label="Sao chép số dư" onClick={handleCopy} className={iconButton}>
+              {copied ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -129,10 +139,10 @@ export default function MemberCard({ member, defaultHidden = false, onAction, on
             key={label}
             type="button"
             onClick={() => onAction(label)}
-            className="flex h-11 items-center justify-center gap-2 text-sm font-medium transition-colors hover:bg-white/10 active:bg-white/20 focus-visible:-outline-offset-4 focus-visible:outline-white"
+            className="flex h-11 min-w-0 items-center justify-center gap-1.5 px-2 text-[clamp(0.8125rem,3.5vw,0.875rem)] font-medium transition-colors hover:bg-white/10 active:bg-white/20 focus-visible:-outline-offset-4 focus-visible:outline-white sm:gap-2"
           >
-            <Icon size={18} strokeWidth={1.75} />
-            {label}
+            <Icon size={17} strokeWidth={1.75} className="shrink-0" />
+            <span className="truncate">{label}</span>
           </button>
         ))}
       </div>

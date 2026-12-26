@@ -632,14 +632,14 @@ export function VinClubCard3DInteractive({
       )}
 
       {compactControls && (
-        <div className="mx-auto flex max-w-[380px] flex-wrap items-center justify-between gap-2">
+        <div className="mx-auto flex max-w-[380px] flex-wrap items-center justify-between gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setFlipped((prev) => !prev)}
-            className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-[12px] font-semibold whitespace-nowrap text-brand-deep shadow-xs ring-1 ring-brand/15 transition hover:bg-mint/35 active:scale-[0.98]"
+            className="inline-flex min-h-[38px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 text-center text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold text-brand-deep shadow-xs ring-1 ring-brand/15 transition hover:bg-mint/35 active:scale-[0.98] sm:px-3"
           >
-            <RotateCw size={13.5} strokeWidth={2} aria-hidden="true" />
-            <span>{flipped ? 'Mặt trước thẻ' : 'Lật mặt sau xem lợi nhuận'}</span>
+            <RotateCw size={13.5} strokeWidth={2} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">{flipped ? 'Mặt trước thẻ' : 'Lật mặt sau xem lợi nhuận'}</span>
           </button>
 
           {!systemReducedMotion && supports3D && (
@@ -647,16 +647,16 @@ export function VinClubCard3DInteractive({
               type="button"
               aria-pressed={prefer2D}
               onClick={() => setPrefer2D((prev) => !prev)}
-              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-3 text-[12px] font-semibold whitespace-nowrap text-muted shadow-xs ring-1 ring-brand/12 transition hover:text-brand-deep active:scale-[0.98]"
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-2.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap text-muted shadow-xs ring-1 ring-brand/12 transition hover:text-brand-deep active:scale-[0.98] sm:px-3"
             >
               {prefer2D ? (
                 <>
-                  <Move3d size={13.5} aria-hidden="true" />
+                  <Move3d size={13.5} className="shrink-0" aria-hidden="true" />
                   <span>Bật 3D</span>
                 </>
               ) : (
                 <>
-                  <Layers size={13.5} aria-hidden="true" />
+                  <Layers size={13.5} className="shrink-0" aria-hidden="true" />
                   <span>2D</span>
                 </>
               )}
@@ -667,9 +667,9 @@ export function VinClubCard3DInteractive({
             <button
               type="button"
               onClick={onOpenFullModal}
-              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-brand-deep px-3 text-[12px] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98]"
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-brand-deep px-2.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98] sm:px-3"
             >
-              <Move3d size={13.5} aria-hidden="true" />
+              <Move3d size={13.5} className="shrink-0" aria-hidden="true" />
               <span>4 hạng thẻ</span>
             </button>
           )}
@@ -795,7 +795,7 @@ export default function VinClubCard3DSheet({
         <div
           role="tablist"
           aria-label="Chọn hạng thẻ Member, Gold, Platinum, Diamond"
-          className="mt-3 grid grid-cols-4 gap-1.5 rounded-2xl border border-brand/12 bg-white p-1"
+          className="mt-3 grid grid-cols-4 gap-1 rounded-2xl border border-brand/12 bg-white p-1 sm:gap-1.5"
         >
           {CARD_3D_TIER_ORDER.map((tierId) => {
             const item = CARD_3D_CONFIG[tierId];
@@ -807,7 +807,7 @@ export default function VinClubCard3DSheet({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSelectedTier(tierId)}
-                className={`min-h-[40px] rounded-xl px-1.5 py-1.5 text-center text-[12px] font-semibold whitespace-nowrap transition ${
+                className={`min-h-[38px] min-w-0 truncate rounded-xl px-1 py-1.5 text-center text-[clamp(0.68rem,3vw,0.78rem)] font-semibold transition sm:min-h-[40px] sm:px-1.5 ${
                   active
                     ? 'bg-brand-deep text-white shadow-xs'
                     : 'text-muted hover:bg-canvas hover:text-brand-deep'
@@ -847,10 +847,12 @@ export default function VinClubCard3DSheet({
           <button
             type="button"
             onClick={() => setFlipped((prev) => !prev)}
-            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-brand-deep px-4 text-[13.5px] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98]"
+            className="flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-deep px-3 py-2 text-center text-[clamp(0.75rem,3.3vw,0.85rem)] font-semibold text-white transition hover:bg-brand active:scale-[0.98] sm:gap-2 sm:px-4"
           >
-            <RotateCw size={15} strokeWidth={2} aria-hidden="true" />
-            <span>{flipped ? 'Quay lại mặt trước' : 'Lật mặt sau xem lợi nhuận & quyền lợi'}</span>
+            <RotateCw size={15} strokeWidth={2} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">
+              {flipped ? 'Quay lại mặt trước' : 'Lật mặt sau xem lợi nhuận'}
+            </span>
           </button>
 
           {!systemReducedMotion && supports3D && (
@@ -858,16 +860,16 @@ export default function VinClubCard3DSheet({
               type="button"
               aria-pressed={prefer2D}
               onClick={() => setPrefer2D((prev) => !prev)}
-              className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-brand/18 bg-white px-3.5 text-[12.5px] font-semibold whitespace-nowrap text-brand-deep transition hover:bg-mint/35 active:scale-[0.98]"
+              className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-brand/18 bg-white px-3 text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold whitespace-nowrap text-brand-deep transition hover:bg-mint/35 active:scale-[0.98] sm:px-3.5"
             >
               {prefer2D ? (
                 <>
-                  <Move3d size={15} aria-hidden="true" />
+                  <Move3d size={15} className="shrink-0" aria-hidden="true" />
                   <span>Bật 3D</span>
                 </>
               ) : (
                 <>
-                  <Layers size={15} aria-hidden="true" />
+                  <Layers size={15} className="shrink-0" aria-hidden="true" />
                   <span>Chế độ 2D</span>
                 </>
               )}

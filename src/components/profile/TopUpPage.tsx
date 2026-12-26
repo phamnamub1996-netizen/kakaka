@@ -118,7 +118,7 @@ export default function TopUpPage({
             <span className="ml-2 text-[14px] font-semibold text-muted">VNĐ</span>
           </div>
 
-          <div className="mt-2 flex items-center justify-between text-[12.5px]">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[clamp(0.74rem,3.2vw,0.8rem)]">
             <span className="text-muted">Thực nhận · Miễn phí</span>
             <span className="font-semibold text-brand tabular-nums">
               {formatVnd(vndAmount)}
@@ -126,7 +126,7 @@ export default function TopUpPage({
             </span>
           </div>
 
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 min-[380px]:grid-cols-3">
             {PRESET_VND.map((preset) => {
               const active = vndAmount === preset;
               return (
@@ -138,13 +138,13 @@ export default function TopUpPage({
                     setRawVnd(String(preset));
                     setError('');
                   }}
-                  className={`flex h-11 flex-col items-center justify-center rounded-xl transition active:scale-[0.97] ${
+                  className={`flex h-11 min-w-0 flex-col items-center justify-center rounded-xl px-1.5 transition active:scale-[0.97] ${
                     active
                       ? 'bg-brand text-white shadow-sm'
                       : 'bg-canvas text-ink ring-1 ring-brand/10 hover:bg-mint/50'
                   }`}
                 >
-                  <span className="text-[12.5px] font-semibold tabular-nums">
+                  <span className="max-w-full truncate text-[clamp(0.7rem,3vw,0.78rem)] font-semibold tabular-nums">
                     {preset.toLocaleString('vi-VN')} đ
                   </span>
                 </button>

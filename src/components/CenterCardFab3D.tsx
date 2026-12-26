@@ -35,7 +35,7 @@ export default function CenterCardFab3D({
       aria-expanded={isActive}
       data-active={isActive}
       onClick={onClick}
-      className="card3d relative -mt-7 h-[82px] w-[82px] shrink-0 rounded-2xl sm:w-[88px]"
+      className="card3d relative -mt-6 h-[76px] w-[74px] shrink-0 rounded-2xl min-[380px]:-mt-7 min-[380px]:h-[82px] min-[380px]:w-[82px] sm:w-[88px]"
     >
       <span aria-hidden="true" className="pointer-events-none relative block size-full">
         {/* Đế đĩa hologram bên dưới: tách riêng và đứng yên hoàn toàn, đồng bộ sắc ánh theo màu thẻ gốc. */}

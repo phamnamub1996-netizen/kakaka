@@ -47,12 +47,19 @@ export default function Sheet({ title, onClose, children }: SheetProps) {
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="max-h-[85%] w-full animate-rise overflow-y-auto rounded-t-3xl bg-canvas px-4 pt-3 pb-6 outline-none sm:max-w-lg sm:rounded-3xl sm:px-5 sm:shadow-2xl"
+        className="max-h-[88dvh] w-full animate-rise overflow-x-hidden overflow-y-auto rounded-t-3xl bg-canvas px-3.5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] outline-none sm:max-w-lg sm:rounded-3xl sm:px-5 sm:shadow-2xl"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <button type="button" aria-label="Đóng" onClick={onClose} className="-mr-2 grid size-11 place-items-center rounded-full active:bg-mint">
-            <X size={22} strokeWidth={1.75} />
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="min-w-0 flex-1 truncate text-[clamp(1rem,4.4vw,1.125rem)] font-semibold">
+            {title}
+          </h2>
+          <button
+            type="button"
+            aria-label="Đóng"
+            onClick={onClose}
+            className="grid size-10 shrink-0 place-items-center rounded-full active:bg-mint sm:size-11"
+          >
+            <X size={21} strokeWidth={1.75} />
           </button>
         </div>
         {children}

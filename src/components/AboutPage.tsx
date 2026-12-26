@@ -236,7 +236,7 @@ export default function AboutPage({
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => setSelectedTier(tierId as Exclude<CardTier, 'member'>)}
-                    className={`relative aspect-[8/5] w-[248px] shrink-0 snap-center overflow-hidden rounded-2xl text-left transition ${
+                    className={`relative aspect-[8/5] w-[min(248px,76vw)] shrink-0 snap-center overflow-hidden rounded-2xl text-left transition ${
                       isSelected
                         ? 'scale-100 shadow-lg shadow-brand-deep/20 ring-2 ring-brand ring-offset-2 ring-offset-canvas'
                         : 'opacity-80 hover:opacity-100'
@@ -427,21 +427,21 @@ export default function AboutPage({
             >
               Hệ sinh thái VinClub
             </h2>
-            <ul className="grid grid-cols-4 gap-2 rounded-2xl bg-white p-4 shadow-sm">
+            <ul className="grid grid-cols-4 gap-1.5 rounded-2xl bg-white p-3 shadow-sm sm:gap-2 sm:p-4">
               {ecosystemBrands.map(({ id, label, image }) => (
-                <li key={id}>
+                <li key={id} className="min-w-0">
                   <button
                     type="button"
                     onClick={() => onEcosystemAction(label)}
-                    className="group flex w-full flex-col items-center gap-1.5 rounded-xl py-1"
+                    className="group flex w-full min-w-0 flex-col items-center gap-1.5 rounded-xl py-1"
                   >
                     <img
                       src={image}
                       alt={label}
                       draggable={false}
-                      className="size-12 rounded-[18%] shadow-sm transition group-active:scale-90"
+                      className="size-11 rounded-[18%] object-cover shadow-sm transition group-active:scale-90 sm:size-12"
                     />
-                    <span className="text-[12px] leading-tight whitespace-nowrap text-ink/90">
+                    <span className="w-full break-words text-center text-[clamp(0.68rem,2.95vw,0.78rem)] leading-tight text-ink/90">
                       {label}
                     </span>
                   </button>

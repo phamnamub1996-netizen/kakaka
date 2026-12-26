@@ -301,7 +301,7 @@ export default function InboxPage({
                 type="button"
                 aria-pressed={filter === 'all'}
                 onClick={() => setFilter('all')}
-                className={`h-9 rounded-lg px-2 text-[12px] font-semibold whitespace-nowrap transition tabular-nums ${
+                className={`h-9 min-w-0 truncate rounded-lg px-1.5 text-[clamp(0.68rem,3vw,0.75rem)] font-semibold transition tabular-nums sm:px-2 ${
                   filter === 'all'
                     ? 'bg-white text-brand shadow-xs'
                     : 'text-muted hover:text-ink'
@@ -313,7 +313,7 @@ export default function InboxPage({
                 type="button"
                 aria-pressed={filter === 'unread'}
                 onClick={() => setFilter('unread')}
-                className={`h-9 rounded-lg px-2 text-[12px] font-semibold whitespace-nowrap transition tabular-nums ${
+                className={`h-9 min-w-0 truncate rounded-lg px-1.5 text-[clamp(0.68rem,3vw,0.75rem)] font-semibold transition tabular-nums sm:px-2 ${
                   filter === 'unread'
                     ? 'bg-white text-brand shadow-xs'
                     : 'text-muted hover:text-ink'
@@ -325,7 +325,7 @@ export default function InboxPage({
                 type="button"
                 aria-pressed={filter === 'contracts'}
                 onClick={() => setFilter('contracts')}
-                className={`h-9 rounded-lg px-2 text-[12px] font-semibold whitespace-nowrap transition tabular-nums ${
+                className={`h-9 min-w-0 truncate rounded-lg px-1.5 text-[clamp(0.68rem,3vw,0.75rem)] font-semibold transition tabular-nums sm:px-2 ${
                   filter === 'contracts'
                     ? 'bg-white text-brand shadow-xs'
                     : pendingContractsCount > 0

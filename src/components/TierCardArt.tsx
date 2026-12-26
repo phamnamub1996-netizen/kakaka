@@ -21,12 +21,16 @@ export default function TierCardArt({
           boxShadow: `inset 0 0 0 1px ${tier.rim}`,
         }}
       />
-      <div className="absolute inset-x-4 bottom-3 flex items-end justify-between gap-2">
-        <span className="min-w-0 truncate text-sm font-semibold">{member.name}</span>
+      <div className="absolute inset-x-3.5 bottom-3 flex items-end justify-between gap-2 sm:inset-x-4">
+        <span className="min-w-0 flex-1 truncate text-[clamp(0.76rem,3.3vw,0.875rem)] font-semibold">
+          {member.name}
+        </span>
         {member.balance && (
-          <div className="shrink-0 text-right tabular-nums">
-            <span className="block text-[9.5px] opacity-80">Số dư khả dụng</span>
-            <span className="block text-[13px] leading-tight font-bold">{member.balance}</span>
+          <div className="max-w-[55%] shrink-0 text-right tabular-nums">
+            <span className="block truncate text-[9.5px] opacity-80">Số dư khả dụng</span>
+            <span className="block truncate text-[clamp(0.74rem,3.2vw,0.84rem)] leading-tight font-bold">
+              {member.balance}
+            </span>
           </div>
         )}
       </div>

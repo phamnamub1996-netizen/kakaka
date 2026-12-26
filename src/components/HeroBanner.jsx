@@ -41,18 +41,18 @@ export default function HeroBanner({
       ))}
       <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/45 via-black/10 via-40% to-transparent" />
 
-      <div className="absolute inset-x-0 top-6 px-4 sm:px-6">
-        <div className="mx-auto flex max-w-4xl items-center justify-between text-white">
-          <div className="flex items-center">
+      <div className="absolute inset-x-0 top-[max(1.25rem,env(safe-area-inset-top))] px-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 text-white">
+          <div className="flex min-w-0 items-center">
             <img
               src="/assets/aistudio/IMG_1947_2786c707.png"
               alt="Logo VinClub"
               referrerPolicy="no-referrer"
               draggable={false}
-              className="h-14 w-auto object-contain brightness-105 contrast-105 drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] drop-shadow-[0_0_16px_rgba(255,255,255,0.28)] select-none sm:h-16"
+              className="h-[clamp(2.85rem,12vw,4rem)] w-auto max-w-[54vw] object-contain brightness-105 contrast-105 drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] drop-shadow-[0_0_16px_rgba(255,255,255,0.28)] select-none"
             />
           </div>
-          <div className="-mr-2 flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             <span
               title={
                 isRealtimeOnline
@@ -72,11 +72,11 @@ export default function HeroBanner({
               type="button"
               aria-label={unread && unread !== '0' ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'}
               onClick={() => onAction('Thông báo')}
-              className="relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15"
+              className="relative grid size-10 shrink-0 place-items-center rounded-full transition active:scale-95 active:bg-white/15 sm:size-11"
             >
-              <Bell size={24} strokeWidth={1.75} />
+              <Bell size={22} strokeWidth={1.75} className="sm:size-6" />
               {unread && unread !== '0' && (
-                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
+                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[10.5px] leading-[16px] font-semibold tabular-nums">
                   {unread}
                 </span>
               )}
@@ -85,11 +85,11 @@ export default function HeroBanner({
               type="button"
               aria-label={unreadMail && unreadMail !== '0' ? `Hộp thư, ${unreadMail} chưa đọc` : 'Hộp thư'}
               onClick={() => onAction('Hộp thư')}
-              className="relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15"
+              className="relative grid size-10 shrink-0 place-items-center rounded-full transition active:scale-95 active:bg-white/15 sm:size-11"
             >
-              <Mail size={24} strokeWidth={1.75} />
+              <Mail size={22} strokeWidth={1.75} className="sm:size-6" />
               {unreadMail && unreadMail !== '0' && (
-                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
+                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[10.5px] leading-[16px] font-semibold tabular-nums">
                   {unreadMail}
                 </span>
               )}
