@@ -511,10 +511,7 @@ export default function App() {
               active={tab}
               onSelect={selectTab}
               onWallet={openWallet}
-              onOpenChat={() => openChat()}
               walletOpen={walletOpen}
-              chatOpen={chatOpen}
-              cskhUnread={memberCskhUnread}
               cardTier={member.tier}
             />
           )}
@@ -704,9 +701,7 @@ export default function App() {
             />
           )}
           {tab === 'home' && homeView === null && (
-            <div className="hidden md:block">
-              <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
-            </div>
+            <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
           )}
         </div>
         )}

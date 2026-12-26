@@ -1,99 +1,46 @@
-import { CreditCard, Headset, House, UserRound } from 'lucide-react';
-import { getCard3DTheme } from '../data/card3dConfig';
+import { House, UserRound } from 'lucide-react';
+import CenterCardFab3D from './CenterCardFab3D';
 
-function NavItem({ label, active, icon: Icon, badge = 0, cardTheme, onClick }) {
+const tabs = {
+  home: { label: 'Trang chủ', icon: House },
+  profile: { label: 'Cá nhân', icon: UserRound },
+};
+
+function Tab({ id, active, onSelect }) {
+  const { label, icon: Icon } = tabs[id];
   return (
     <button
       type="button"
       aria-current={active ? 'page' : undefined}
-      onClick={onClick}
-      className={`relative flex min-h-[50px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1 transition active:scale-95 ${
-        active ? 'font-semibold text-brand-deep' : 'font-medium text-muted hover:text-brand-deep'
+      onClick={() => onSelect(id)}
+      className={`flex h-full min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-1.5 text-[clamp(0.74rem,3.3vw,0.875rem)] whitespace-nowrap transition active:scale-95 min-[390px]:gap-1.5 min-[390px]:px-2 sm:gap-2 ${
+        active ? 'font-semibold text-brand' : 'font-medium text-muted'
       }`}
     >
       <span
-        className={`relative grid size-8 shrink-0 place-items-center rounded-xl transition ${
-          cardTheme
-            ? 'shadow-sm ring-1'
-            : active
-              ? 'bg-ocean-cta text-white shadow-sm shadow-brand-deep/20'
-              : 'bg-transparent'
+        className={`grid size-8 shrink-0 place-items-center rounded-full sm:size-9 ${
+          active ? 'bg-ocean-cta text-white shadow-sm shadow-brand-deep/20' : ''
         }`}
-        style={
-          cardTheme
-            ? {
-                background: cardTheme.frontGradient,
-                color: cardTheme.textColor,
-                borderColor: cardTheme.rimColor,
-                boxShadow: active
-                  ? `0 0 0 2px #077d8e, 0 4px 10px ${cardTheme.shadowColor}`
-                  : `inset 0 0 0 1px ${cardTheme.rimColor}`,
-              }
-            : undefined
-        }
       >
-        <Icon size={17} strokeWidth={active ? 2.1 : 1.85} />
-        {badge > 0 && (
-          <span className="absolute -top-1 -right-1.5 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] leading-[16px] font-bold text-white tabular-nums shadow-xs">
-            {badge > 99 ? '99+' : badge}
-          </span>
-        )}
+        <Icon size={active ? 17 : 19} strokeWidth={1.8} />
       </span>
-      <span className="w-full truncate text-center text-[clamp(0.6rem,2.7vw,0.72rem)] leading-tight">
-        {label}
-      </span>
+      <span className="min-w-0 truncate">{label}</span>
     </button>
   );
 }
 
-/**
- * Thanh điều hướng dưới chuẩn mobile-first (320px–430px) với 4 mục cố định:
- * Trang chủ · VinClub Member · Cá nhân · CSKH, tôn trọng env(safe-area-inset-*).
- */
-export default function BottomNav({
-  active = 'home',
-  onSelect,
-  onWallet,
-  onOpenChat,
-  walletOpen = false,
-  chatOpen = false,
-  cskhUnread = 0,
-  cardTier = 'member',
-}) {
-  const memberTheme = getCard3DTheme(cardTier);
-
+export default function BottomNav({ active = 'home', onSelect, onWallet, walletOpen = false, cardTier = 'member' }) {
   return (
     <nav
       aria-label="Điều hướng chính"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-aqua/20 bg-white/95 pb-[max(0.35rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-1 shadow-[0_-8px_28px_rgba(8,58,86,0.1)] backdrop-blur-md"
+      className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-40 h-15 w-[calc(100%-1.25rem)] max-w-md -translate-x-1/2 min-[390px]:h-16 sm:w-[calc(100%-2rem)]"
     >
-      <div className="mx-auto grid w-full max-w-md grid-cols-4 items-center gap-0.5">
-        <NavItem
-          label="Trang chủ"
-          icon={House}
-          active={active === 'home' && !walletOpen && !chatOpen}
-          onClick={() => onSelect('home')}
-        />
-        <NavItem
-          label="VinClub Member"
-          icon={CreditCard}
-          cardTheme={memberTheme}
-          active={walletOpen}
-          onClick={onWallet}
-        />
-        <NavItem
-          label="Cá nhân"
-          icon={UserRound}
-          active={active === 'profile' && !walletOpen && !chatOpen}
-          onClick={() => onSelect('profile')}
-        />
-        <NavItem
-          label="CSKH"
-          icon={Headset}
-          active={chatOpen}
-          badge={cskhUnread}
-          onClick={() => onOpenChat?.()}
-        />
+      {/* Lớp nền tách riêng để không ảnh hưởng đến hiệu ứng 3D của nút thẻ ở giữa. */}
+      <div className="absolute inset-0 rounded-full border border-aqua/25 bg-white/90 shadow-xl shadow-brand-deep/15 backdrop-blur-md" />
+      <div className="relative flex h-full items-center gap-0.5 px-1.5 min-[390px]:gap-1 min-[390px]:px-2">
+        <Tab id="home" active={active === 'home'} onSelect={onSelect} />
+        <CenterCardFab3D onClick={onWallet} isActive={walletOpen} cardTier={cardTier} />
+        <Tab id="profile" active={active === 'profile'} onSelect={onSelect} />
       </div>
     </nav>
   );
