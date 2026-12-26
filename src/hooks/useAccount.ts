@@ -29,6 +29,7 @@ import * as seed from '../data/account';
 import {
   DEFAULT_ADMIN_CSKH_QUICK_REPLIES,
   DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES,
+  DEFAULT_REFERRAL_CONFIG,
   buildDefaultProjectStatuses,
   createInitialSharedState,
   type VinClubSharedState,
@@ -42,17 +43,21 @@ import {
 } from '../data/projects';
 import { member as baseMember } from '../data/content.js';
 import {
+  adminAuditLogsCollection,
   adminSetUserDailyInterestDoc,
   adminUpdateKycDoc,
   checkIsAdminDoc,
   checkProjectsSeedInitialized,
+  createAdminAuditLogDoc,
   createCskhMessageDoc,
   createDirectMessageDoc,
   createInvestmentContractDoc,
   createPointTransactionDoc,
   createProjectDoc,
+  cskhQuickRepliesDocRef,
   deleteProjectDoc,
   ensureFirebaseUserProfile,
+  firestoreDocToAdminAuditLog,
   firestoreDocToAdminUser,
   firestoreDocToCskhMessage,
   firestoreDocToDirectMessage,
@@ -60,8 +65,11 @@ import {
   firestoreDocToInvestment,
   firestoreDocToPointEntry,
   firestoreDocToProject,
+  firestoreDocToQuickRepliesConfig,
+  firestoreDocToReferralConfig,
   markDirectMessageReadDoc,
   projectsCollection,
+  referralConfigDocRef,
   sanitizeId,
   seedDefaultProjectsOnceIfEmpty,
   seedFundProjectsOnceIfMissing,
@@ -73,6 +81,8 @@ import {
   updateProjectDoc,
   updateProjectImagesDoc,
   updateProjectScheduleDoc,
+  upsertCskhQuickRepliesConfigDoc,
+  upsertReferralConfigDoc,
   userCskhCollection,
   userInterestLogsCollection,
   userInvestmentsCollection,
@@ -111,6 +121,8 @@ import {
   type ContractAutoPayoutSummary,
 } from '../services/contractPayoutService';
 import type {
+  AdminAuditAction,
+  AdminAuditLogRecord,
   AdminUserRecord,
   CskhChatImage,
   CskhChatMessage,
@@ -125,6 +137,7 @@ import type {
   PersonalInfo,
   PointEntry,
   ProjectNotificationEventType,
+  ReferralConfig,
   SignatureData,
 } from '../types';
 
@@ -305,6 +318,23 @@ function normalizeState(raw: unknown): VinClubSharedState {
     return cleaned.length > 0 ? cleaned : [...defaults];
   };
 
+  const rawRef = obj.referralConfig;
+  const normalizedRefCodes = Array.isArray(rawRef?.codes)
+    ? Array.from(
+        new Set(
+          rawRef.codes
+            .filter((x): x is string => typeof x === 'string')
+            .map((x) => x.trim().toUpperCase().slice(0, 40))
+            .filter((x) => x.length > 0),
+        ),
+      ).slice(0, 20)
+    : [];
+  const referralConfig: ReferralConfig = {
+    codes:
+      normalizedRefCodes.length > 0 ? normalizedRefCodes : [...DEFAULT_REFERRAL_CONFIG.codes],
+    required: typeof rawRef?.required === 'boolean' ? rawRef.required : DEFAULT_REFERRAL_CONFIG.required,
+  };
+
   return {
     currency: 'VND',
     fundPackagesSeeded: true,
@@ -326,6 +356,8 @@ function normalizeState(raw: unknown): VinClubSharedState {
       obj.adminCskhQuickReplies,
       DEFAULT_ADMIN_CSKH_QUICK_REPLIES,
     ),
+    referralConfig,
+    adminAuditLogs: Array.isArray(obj.adminAuditLogs) ? obj.adminAuditLogs.slice(0, 120) : [],
     directMessages: Array.isArray(obj.directMessages) ? obj.directMessages : fallback.directMessages,
   };
 }
@@ -752,7 +784,7 @@ export function useAccount() {
             );
             const mergedForUid = remoteMsgs.map((m) => ({
               ...m,
-              images: localImgById.get(m.id),
+              images: m.images && m.images.length > 0 ? m.images : localImgById.get(m.id),
             }));
             const others = prev.cskhMessages.filter((m) => m.userId !== uid);
             return {
@@ -762,6 +794,29 @@ export function useAccount() {
           });
         },
         onSnapError(OperationType.LIST, `users/${uid}/cskhMessages`),
+      ),
+    );
+
+    // 4b. Tin nhắn gợi ý CSKH dùng chung (đồng bộ từ Admin sang tất cả thiết bị)
+    unsubs.push(
+      onSnapshot(
+        cskhQuickRepliesDocRef(),
+        (snap) => {
+          if (!snap.exists()) return;
+          const parsed = firestoreDocToQuickRepliesConfig(snap.data() as Record<string, unknown>);
+          commitShared((prev) => ({
+            ...prev,
+            customerCskhQuickReplies:
+              parsed.customerReplies.length > 0
+                ? parsed.customerReplies
+                : prev.customerCskhQuickReplies,
+            adminCskhQuickReplies:
+              parsed.adminReplies.length > 0 ? parsed.adminReplies : prev.adminCskhQuickReplies,
+          }));
+        },
+        () => {
+          // Chưa có cấu hình tùy chỉnh -> giữ mặc định
+        },
       ),
     );
 
@@ -913,6 +968,21 @@ export function useAccount() {
           onSnapError(OperationType.LIST, 'users'),
         ),
       );
+      unsubs.push(
+        onSnapshot(
+          query(adminAuditLogsCollection(), orderBy('createdAt', 'desc'), limit(80)),
+          (snap) => {
+            const logs = snap.docs.map((d) =>
+              firestoreDocToAdminAuditLog(d.id, d.data() as Record<string, unknown>),
+            );
+            commitShared((prev) => ({
+              ...prev,
+              adminAuditLogs: logs,
+            }));
+          },
+          onSnapError(OperationType.LIST, 'adminAuditLogs'),
+        ),
+      );
     }
 
     return () => {
@@ -920,6 +990,56 @@ export function useAccount() {
       unsubs.forEach((u) => u());
     };
   }, [authReady, firebaseUser, isFirebaseAdmin, commitShared, readUnsyncedProfileUids]);
+
+  // Lắng nghe cấu hình mã giới thiệu công khai (hoạt động cả trước khi đăng nhập để xác thực trang đăng ký).
+  useEffect(() => {
+    const unsub = onSnapshot(
+      referralConfigDocRef(),
+      (snap) => {
+        if (!snap.exists()) return;
+        const parsed = firestoreDocToReferralConfig(snap.data() as Record<string, unknown>);
+        commitShared((prev) => ({
+          ...prev,
+          referralConfig: parsed,
+        }));
+      },
+      () => {
+        // Giữ cấu hình mặc định ['V-ECU'] nếu chưa được khởi tạo trên Firestore
+      },
+    );
+    return () => unsub();
+  }, [commitShared]);
+
+  const recordAdminAudit = useCallback(
+    (payload: {
+      action: AdminAuditAction | string;
+      targetUserId?: string | null;
+      targetLabel?: string | null;
+      summary: string;
+    }) => {
+      const now = Date.now();
+      const record: AdminAuditLogRecord = {
+        id: `audit-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        action: payload.action,
+        actorName: isFirebaseAdmin
+          ? firebaseUser?.displayName || firebaseUser?.email || 'Admin Firebase'
+          : 'leo1102 (Quản trị viên)',
+        actorEmail: isFirebaseAdmin ? firebaseUser?.email || '' : 'local-admin',
+        targetUserId: payload.targetUserId ?? null,
+        targetLabel: payload.targetLabel ?? null,
+        summary: payload.summary.slice(0, 500),
+        timestamp: now,
+      };
+      commitShared((prev) => ({
+        ...prev,
+        adminAuditLogs: [record, ...prev.adminAuditLogs].slice(0, 120),
+      }));
+      if (isFirebaseAdmin) {
+        runFirestoreAsync(() => createAdminAuditLogDoc(record));
+      }
+    },
+    [commitShared, firebaseUser, isFirebaseAdmin, runFirestoreAsync],
+  );
 
   // Admin: đồng bộ giao dịch, đầu tư và CSKH của các hội viên Firestore khác (tối đa 30 hội viên đồng thời).
   useEffect(() => {
@@ -995,7 +1115,7 @@ export function useAccount() {
               );
               const merged = msgs.map((m) => ({
                 ...m,
-                images: localImgById.get(m.id),
+                images: m.images && m.images.length > 0 ? m.images : localImgById.get(m.id),
               }));
               const newlyArrivedUserMsgs =
                 prevForUid.length > 0
@@ -1740,6 +1860,7 @@ export function useAccount() {
     projectStatuses: shared.projectStatuses,
     cskhMessages: userCskhMessages,
     cskhQuickReplies: shared.customerCskhQuickReplies,
+    referralConfig: shared.referralConfig,
     directMessages: userDirectMessages,
     unreadNotificationCount,
     unreadInboxCount,
@@ -2071,7 +2192,11 @@ export function useAccount() {
       phone?: string;
       referralCode?: string;
     }): Promise<{ ok: true; user: AdminUserRecord; firebaseSynced?: boolean } | { ok: false; error: string }> => {
-      const validation = validateRegistrationInput(payload);
+      const refCfg = sharedRef.current.referralConfig;
+      const validation = validateRegistrationInput(payload, {
+        allowedCodes: refCfg.codes,
+        requireReferral: refCfg.required,
+      });
       if (!validation.ok) {
         return { ok: false, error: validation.error ?? 'Thông tin đăng ký chưa hợp lệ.' };
       }
@@ -2944,6 +3069,16 @@ export function useAccount() {
           };
         });
 
+        if (box.current) {
+          const targetUser = sharedRef.current.users.find((u) => u.id === userId);
+          recordAdminAudit({
+            action: 'approve_tx',
+            targetUserId: userId,
+            targetLabel: targetUser?.fullName ?? userId,
+            summary: box.current.note,
+          });
+        }
+
         if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
           const op = box.current;
           runFirestoreAsync(async () => {
@@ -3018,6 +3153,16 @@ export function useAccount() {
             directMessages: [notice, ...prev.directMessages],
           };
         });
+
+        if (box.current) {
+          const targetUser = sharedRef.current.users.find((u) => u.id === userId);
+          recordAdminAudit({
+            action: 'reject_tx',
+            targetUserId: userId,
+            targetLabel: targetUser?.fullName ?? userId,
+            summary: box.current.note,
+          });
+        }
 
         if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
           const op = box.current;
@@ -3112,6 +3257,16 @@ export function useAccount() {
           };
         });
 
+        if (box.current) {
+          const targetUser = sharedRef.current.users.find((u) => u.id === userId);
+          recordAdminAudit({
+            action: 'adjust_balance',
+            targetUserId: userId,
+            targetLabel: targetUser?.fullName ?? userId,
+            summary: `${box.current.entry.title} (${box.current.entry.points >= 0 ? '+' : ''}${formatVnd(box.current.entry.points)}) — ${box.current.entry.note ?? ''}`,
+          });
+        }
+
         if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
           const op = box.current;
           runFirestoreAsync(async () => {
@@ -3168,6 +3323,12 @@ export function useAccount() {
         if (!box.current) {
           return { ok: false, synced: false, error: 'Không tìm thấy hội viên cần duyệt KYC.' };
         }
+        recordAdminAudit({
+          action: 'approve_kyc',
+          targetUserId: userId,
+          targetLabel: box.current.notice.targetUserName ?? userId,
+          summary: 'Phê duyệt định danh CCCD (KYC) thành công',
+        });
         if (!isFirebaseAdmin || !remoteUserIdsRef.current.has(userId)) {
           return { ok: true, synced: false };
         }
@@ -3239,6 +3400,12 @@ export function useAccount() {
         if (!box.current) {
           return { ok: false, synced: false, error: 'Không tìm thấy hội viên cần từ chối KYC.' };
         }
+        recordAdminAudit({
+          action: 'reject_kyc',
+          targetUserId: userId,
+          targetLabel: box.current.notice.targetUserName ?? userId,
+          summary: `Từ chối hồ sơ KYC: ${cleanReason}`,
+        });
         if (!isFirebaseAdmin || !remoteUserIdsRef.current.has(userId)) {
           return { ok: true, synced: false };
         }
@@ -3366,6 +3533,12 @@ export function useAccount() {
         }
 
         const op = box.current;
+        recordAdminAudit({
+          action: 'settle_contract',
+          targetUserId: userId,
+          targetLabel: op.notice.targetUserName ?? userId,
+          summary: `${op.entry.title} (+${formatVnd(op.creditVnd)})`,
+        });
         if (!isFirebaseAdmin || !remoteUserIdsRef.current.has(userId)) {
           return { ok: true, synced: false, creditVnd: op.creditVnd };
         }
@@ -4003,36 +4176,132 @@ export function useAccount() {
 
       customerCskhQuickReplies: shared.customerCskhQuickReplies,
       adminCskhQuickReplies: shared.adminCskhQuickReplies,
+      referralConfig: shared.referralConfig,
+      auditLogs: shared.adminAuditLogs,
 
       updateCustomerCskhQuickReplies: (items: string[]) => {
         const cleaned = items
           .map((item) => item.trim().slice(0, 120))
-          .filter((item) => item.length > 0);
+          .filter((item) => item.length > 0)
+          .slice(0, 12);
+        const nextCustomer =
+          cleaned.length > 0 ? cleaned : [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES];
+        const currentAdmin = sharedRef.current.adminCskhQuickReplies;
         commitShared((prev) => ({
           ...prev,
-          customerCskhQuickReplies:
-            cleaned.length > 0 ? cleaned : [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES],
+          customerCskhQuickReplies: nextCustomer,
         }));
+        if (isFirebaseAdmin) {
+          runFirestoreAsync(() =>
+            upsertCskhQuickRepliesConfigDoc({
+              customerReplies: nextCustomer,
+              adminReplies: currentAdmin,
+            }),
+          );
+        }
+        recordAdminAudit({
+          action: 'quick_replies_update',
+          summary: `Cập nhật ${nextCustomer.length} tin nhắn gợi ý phía khách hàng`,
+        });
       },
 
       updateAdminCskhQuickReplies: (items: string[]) => {
         const cleaned = items
           .map((item) => item.trim().slice(0, 240))
-          .filter((item) => item.length > 0);
+          .filter((item) => item.length > 0)
+          .slice(0, 12);
+        const nextAdmin =
+          cleaned.length > 0 ? cleaned : [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES];
+        const currentCustomer = sharedRef.current.customerCskhQuickReplies;
         commitShared((prev) => ({
           ...prev,
-          adminCskhQuickReplies:
-            cleaned.length > 0 ? cleaned : [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES],
+          adminCskhQuickReplies: nextAdmin,
         }));
+        if (isFirebaseAdmin) {
+          runFirestoreAsync(() =>
+            upsertCskhQuickRepliesConfigDoc({
+              customerReplies: currentCustomer,
+              adminReplies: nextAdmin,
+            }),
+          );
+        }
+        recordAdminAudit({
+          action: 'quick_replies_update',
+          summary: `Cập nhật ${nextAdmin.length} câu trả lời nhanh của Admin`,
+        });
       },
 
       resetCskhQuickReplies: (target: 'customer' | 'admin') => {
+        const nextCustomer =
+          target === 'customer'
+            ? [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES]
+            : sharedRef.current.customerCskhQuickReplies;
+        const nextAdmin =
+          target === 'admin'
+            ? [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES]
+            : sharedRef.current.adminCskhQuickReplies;
         commitShared((prev) => ({
           ...prev,
-          ...(target === 'customer'
-            ? { customerCskhQuickReplies: [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES] }
-            : { adminCskhQuickReplies: [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES] }),
+          customerCskhQuickReplies: nextCustomer,
+          adminCskhQuickReplies: nextAdmin,
         }));
+        if (isFirebaseAdmin) {
+          runFirestoreAsync(() =>
+            upsertCskhQuickRepliesConfigDoc({
+              customerReplies: nextCustomer,
+              adminReplies: nextAdmin,
+            }),
+          );
+        }
+        recordAdminAudit({
+          action: 'quick_replies_update',
+          summary: `Khôi phục mặc định tin nhắn nhanh (${target === 'customer' ? 'Khách hàng' : 'Admin'})`,
+        });
+      },
+
+      updateReferralConfig: async (
+        nextConfig: ReferralConfig,
+      ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        const cleanedCodes = Array.from(
+          new Set(
+            nextConfig.codes
+              .map((c) => normalizeReferralCode(c).slice(0, 40))
+              .filter((c) => c.length > 0),
+          ),
+        ).slice(0, 20);
+        if (cleanedCodes.length === 0) {
+          return { ok: false, synced: false, error: 'Cần ít nhất 1 mã giới thiệu hợp lệ.' };
+        }
+        const normalized: ReferralConfig = {
+          codes: cleanedCodes,
+          required: Boolean(nextConfig.required),
+        };
+        commitShared((prev) => ({
+          ...prev,
+          referralConfig: normalized,
+        }));
+        recordAdminAudit({
+          action: 'referral_config_update',
+          summary: `Cập nhật mã giới thiệu (${normalized.codes.join(', ')}) · ${
+            normalized.required ? 'Bắt buộc' : 'Tùy chọn'
+          }`,
+        });
+        if (isFirebaseAdmin) {
+          try {
+            await upsertReferralConfigDoc(normalized);
+            return { ok: true, synced: true };
+          } catch (error) {
+            return {
+              ok: false,
+              synced: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể đồng bộ cấu hình mã giới thiệu lên Firestore.',
+            };
+          }
+        }
+        return { ok: true, synced: false };
       },
 
       sendOneWayMessage: async (payload: {
@@ -4084,6 +4353,15 @@ export function useAccount() {
             directMessages: [msg, ...prev.directMessages],
           };
         });
+        if (created) {
+          const createdMsg: DirectInboxMessage = created;
+          recordAdminAudit({
+            action: 'broadcast_message',
+            targetUserId: payload.targetUserId === 'all' ? null : payload.targetUserId,
+            targetLabel: createdMsg.targetUserName ?? 'Toàn bộ hội viên',
+            summary: `Gửi ${payload.kind === 'inbox' ? 'Hòm thư' : 'Thông báo'}: "${title}"`,
+          });
+        }
         if (
           created &&
           isFirebaseAdmin &&
@@ -4123,6 +4401,14 @@ export function useAccount() {
             u.id === userId ? { ...u, dailyInterestEnabled: enabled } : u,
           ),
         }));
+        recordAdminAudit({
+          action: 'toggle_interest',
+          targetUserId: userId,
+          targetLabel: target.fullName,
+          summary: enabled
+            ? 'Bật tự động tính lãi 09:00 hàng ngày'
+            : 'Tắt tự động tính lãi 09:00 hàng ngày',
+        });
 
         let synced = false;
         if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
@@ -4168,6 +4454,10 @@ export function useAccount() {
             dateKey: options?.dateKey,
             triggeredBy: 'admin',
             forceBeforeCutoff: options?.forceBeforeCutoff ?? true,
+          });
+          recordAdminAudit({
+            action: 'run_interest_batch',
+            summary: `Chốt lãi ${summary.dateKey}: cộng lãi ${summary.creditedCount}/${summary.totalUsers} tài khoản (+${formatVnd(summary.totalInterestPaid)})`,
           });
           return { ok: true, summary };
         } catch (error) {

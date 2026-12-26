@@ -58,8 +58,18 @@ export function normalizeReferralCode(raw: string): string {
   return raw.trim().toUpperCase();
 }
 
-export function isValidReferralCode(raw: string | undefined): boolean {
-  return normalizeReferralCode(raw ?? '') === REQUIRED_REFERRAL_CODE;
+export function isValidReferralCode(
+  raw: string | undefined,
+  allowedCodes: readonly string[] = [REQUIRED_REFERRAL_CODE],
+  requireReferral = true,
+): boolean {
+  const normalized = normalizeReferralCode(raw ?? '');
+  if (!requireReferral && !normalized) return true;
+  const normalizedList = allowedCodes
+    .map((c) => normalizeReferralCode(c))
+    .filter((c) => c.length > 0);
+  const validSet = normalizedList.length > 0 ? normalizedList : [REQUIRED_REFERRAL_CODE];
+  return validSet.includes(normalized);
 }
 
 export function getPasswordStrength(password: string): {
@@ -82,7 +92,10 @@ export function getPasswordStrength(password: string): {
   return { level: 3, label: 'An toàn' };
 }
 
-export function validateRegistrationInput(input: RegistrationValidationInput): ValidationResult {
+export function validateRegistrationInput(
+  input: RegistrationValidationInput,
+  referralOptions?: { allowedCodes?: readonly string[]; requireReferral?: boolean },
+): ValidationResult {
   const fullName = input.fullName.trim();
   if (fullName.length < 2 || fullName.length > 80) {
     return { ok: false, error: 'Vui lòng nhập họ và tên từ 2 đến 80 ký tự.' };
@@ -113,7 +126,13 @@ export function validateRegistrationInput(input: RegistrationValidationInput): V
   if (input.password !== input.confirmPassword) {
     return { ok: false, error: 'Mật khẩu xác nhận chưa trùng khớp.' };
   }
-  if (!isValidReferralCode(input.referralCode)) {
+  if (
+    !isValidReferralCode(
+      input.referralCode,
+      referralOptions?.allowedCodes,
+      referralOptions?.requireReferral ?? true,
+    )
+  ) {
     return { ok: false, error: 'Mã giới thiệu không hợp lệ.' };
   }
 

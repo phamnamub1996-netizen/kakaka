@@ -28,6 +28,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Timer,
   Trash2,
   UserCheck,
@@ -38,12 +39,14 @@ import {
 import { getTierForPoints } from '../data/account';
 import type { Account } from '../hooks/useAccount';
 import { formatDate, formatVnd } from '../lib/format';
+import { compressProjectImage } from '../lib/imageCompress';
 import {
   PROJECT_EVENT_META,
   formatCountdownMmSs,
   formatScheduleShort,
   getEffectiveProjectTiming,
 } from '../lib/projectSchedule';
+import { playSoftNotificationChime } from '../lib/soundAlert';
 import {
   computeDailyInterest,
   computeLockedProjectBalance,
@@ -66,6 +69,8 @@ import type {
   PointEntry,
   ProjectNotificationEventType,
 } from '../types';
+import AdminAnalyticsSection from './admin/AdminAnalyticsSection';
+import AdminSystemPanel from './admin/AdminSystemPanel';
 import {
   ProjectDeleteModal,
   ProjectFormModal,
@@ -76,7 +81,15 @@ import {
   ProjectScheduleModal,
 } from './admin/ProjectScheduleAndNotifyModals';
 
-type AdminTab = 'overview' | 'users' | 'approvals' | 'contracts' | 'projects' | 'cskh' | 'broadcast';
+type AdminTab =
+  | 'overview'
+  | 'users'
+  | 'approvals'
+  | 'contracts'
+  | 'projects'
+  | 'cskh'
+  | 'broadcast'
+  | 'system';
 
 interface AdminPortalProps {
   open: boolean;
@@ -94,6 +107,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; icon: typeof Users }[] = [
   { id: 'projects', label: 'Gói dự án', icon: Building2 },
   { id: 'cskh', label: 'CSKH trực tiếp', icon: Headset },
   { id: 'broadcast', label: 'Thông báo & Hòm thư', icon: Mail },
+  { id: 'system', label: 'Hệ thống & Nhật ký', icon: SlidersHorizontal },
 ];
 
 const BROADCAST_TEMPLATES = [
@@ -215,6 +229,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
   const [newQuickReplyText, setNewQuickReplyText] = useState('');
   const [editingQuickReplyIdx, setEditingQuickReplyIdx] = useState<number | null>(null);
   const [editingQuickReplyValue, setEditingQuickReplyValue] = useState('');
+  const [cskhOnlyUnread, setCskhOnlyUnread] = useState(false);
+  const prevAdminUnreadRef = useRef<number | null>(null);
 
   // 5. Broadcast 1-way notifications & inbox state
   const [msgKind, setMsgKind] = useState<DirectMessageKind>('notification');
@@ -464,6 +480,21 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) {
+      prevAdminUnreadRef.current = totalAdminUnreadCskh;
+      return;
+    }
+    if (
+      prevAdminUnreadRef.current !== null &&
+      totalAdminUnreadCskh > prevAdminUnreadRef.current
+    ) {
+      playSoftNotificationChime();
+      onNotify(`Có tin nhắn CSKH mới từ hội viên (${totalAdminUnreadCskh} chưa đọc)`);
+    }
+    prevAdminUnreadRef.current = totalAdminUnreadCskh;
+  }, [open, totalAdminUnreadCskh, onNotify]);
 
   if (!open) return null;
 
@@ -720,9 +751,25 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     const files = Array.from(event.target.files ?? []).filter((f) => f.type.startsWith('image/'));
     event.target.value = '';
     if (files.length === 0) return;
-    const slice = files.slice(0, Math.max(0, 4 - cskhAttachments.length));
-    if (slice.length === 0) return;
-    const urls = await Promise.all(slice.map((f) => readFileAsDataUrl(f)));
+    const slice = files.slice(0, Math.max(0, 3 - cskhAttachments.length));
+    if (slice.length === 0) {
+      onNotify('Mỗi tin nhắn CSKH chỉ gửi tối đa 3 hình ảnh');
+      return;
+    }
+    const urls = await Promise.all(
+      slice.map(async (f) => {
+        try {
+          const compressed = await compressProjectImage(f, {
+            maxWidth: 960,
+            maxHeight: 960,
+            maxChars: 160_000,
+          });
+          return compressed.dataUrl;
+        } catch {
+          return readFileAsDataUrl(f);
+        }
+      }),
+    );
     setCskhAttachments((prev) => [
       ...prev,
       ...slice.map((file, i) => ({
@@ -1263,6 +1310,9 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                     </p>
                   </div>
                 </dl>
+
+                {/* Biểu đồ dòng tiền, phân bố hạng thẻ & vốn hệ sinh thái */}
+                <AdminAnalyticsSection users={admin.users} />
 
                 {/* Lối tắt điều hành nhanh */}
                 <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -2713,11 +2763,22 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
               <section className="grid h-[calc(100dvh-11rem)] min-h-[460px] grid-cols-1 overflow-hidden rounded-xl border border-slate-200 bg-white md:grid-cols-[280px_1fr]">
                 {/* Cột trái: Danh sách khách hàng */}
                 <div className="flex flex-col border-b border-slate-200 md:border-r md:border-b-0">
-                  <div className="border-b border-slate-200 px-3.5 py-2.5 text-[12.5px] font-bold text-slate-600">
-                    Khách hàng CSKH ({cskhThreads.length})
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-2.5 text-[12.5px] font-bold text-slate-600">
+                    <span>Khách hàng CSKH ({cskhThreads.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => setCskhOnlyUnread((v) => !v)}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                        cskhOnlyUnread
+                          ? 'bg-red-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      Chưa đọc ({totalAdminUnreadCskh})
+                    </button>
                   </div>
                   <ul className="no-scrollbar flex max-h-40 divide-x divide-slate-200 overflow-x-auto md:max-h-none md:flex-1 md:flex-col md:divide-x-0 md:divide-y md:overflow-y-auto">
-                    {cskhThreads.map(({ user, last, unread }) => {
+                    {(cskhOnlyUnread ? cskhThreads.filter((t) => t.unread > 0) : cskhThreads).map(({ user, last, unread }) => {
                       const active = selectedCskhUser?.id === user.id;
                       return (
                         <li key={user.id} className="shrink-0 md:shrink">
@@ -3411,6 +3472,18 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                   </ul>
                 </section>
               </div>
+            )}
+
+            {/* TAB 6: CẤU HÌNH HỆ THỐNG, MÃ GIỚI THIỆU, XUẤT CSV & NHẬT KÝ QUẢN TRỊ */}
+            {tab === 'system' && (
+              <AdminSystemPanel
+                users={admin.users}
+                referralConfig={admin.referralConfig}
+                auditLogs={admin.auditLogs}
+                isFirebaseAdmin={account.isFirebaseAdmin}
+                onUpdateReferralConfig={admin.updateReferralConfig}
+                onNotify={onNotify}
+              />
             )}
           </div>
         </main>

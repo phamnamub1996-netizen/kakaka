@@ -22,8 +22,10 @@ import {
   parseProfitRateNum,
 } from '../data/projects';
 import type {
+  AdminAuditLogRecord,
   AdminUserRecord,
   CardTier,
+  CskhChatImage,
   CskhChatMessage,
   DirectInboxMessage,
   InterestLogRecord,
@@ -34,6 +36,7 @@ import type {
   PersonalInfo,
   PointEntry,
   ProjectNotificationEventType,
+  ReferralConfig,
   Voucher,
 } from '../types';
 import { getTierForAvailableBalance } from '../services/dailyInterestService';
@@ -613,11 +616,29 @@ export async function settleInvestmentContractDoc(
   }
 }
 
+export function sanitizeCskhImages(images?: CskhChatImage[]): CskhChatImage[] {
+  if (!Array.isArray(images) || images.length === 0) return [];
+  const out: CskhChatImage[] = [];
+  for (const img of images) {
+    if (!img || typeof img.url !== 'string') continue;
+    const url = img.url.trim();
+    if (!url || url.length > 240_000) continue;
+    out.push({
+      id: clampStr(img.id, 80, `img-${out.length + 1}`),
+      name: clampStr(img.name, 160, 'image.jpg'),
+      url,
+    });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 export async function createCskhMessageDoc(uid: string, msg: CskhChatMessage): Promise<void> {
   const msgId = sanitizeId(msg.id, 'cskh');
   const path = `users/${uid}/cskhMessages/${msgId}`;
+  const cleanImages = sanitizeCskhImages(msg.images);
   const text = clampStr(
-    msg.text.trim() || (msg.images && msg.images.length > 0 ? '[Hình ảnh đính kèm]' : ' '),
+    msg.text.trim() || (cleanImages.length > 0 ? '[Hình ảnh đính kèm]' : ' '),
     2000,
   );
   const payload: Record<string, unknown> = {
@@ -630,6 +651,9 @@ export async function createCskhMessageDoc(uid: string, msg: CskhChatMessage): P
     timestamp: Number.isFinite(msg.timestamp) ? msg.timestamp : Date.now(),
     createdAt: serverTimestamp(),
   };
+  if (cleanImages.length > 0) {
+    payload.images = cleanImages;
+  }
 
   try {
     await setDoc(doc(db, 'users', uid, 'cskhMessages', msgId), payload);
@@ -815,12 +839,16 @@ export function firestoreDocToInterestLog(
 }
 
 export function firestoreDocToCskhMessage(id: string, data: Record<string, unknown>): CskhChatMessage {
+  const rawImages = Array.isArray(data.images)
+    ? sanitizeCskhImages(data.images as CskhChatImage[])
+    : [];
   return {
     id: clampStr(data.id, 128, id),
     userId: clampStr(data.userId, 128),
     from: data.from === 'admin' ? 'admin' : 'user',
     senderName: clampStr(data.senderName, 120, 'Hội viên'),
     text: clampStr(data.text, 2000),
+    images: rawImages.length > 0 ? rawImages : undefined,
     timestamp: typeof data.timestamp === 'number' ? data.timestamp : timestampToMillis(data.createdAt),
     timeLabel: clampStr(data.timeLabel, 16, '00:00'),
   };
@@ -1456,3 +1484,145 @@ export async function deleteProjectDoc(projectId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export const CSKH_QUICK_REPLIES_CONFIG_ID = 'cskhQuickReplies';
+export const REFERRAL_CONFIG_ID = 'referralConfig';
+
+export function cskhQuickRepliesDocRef() {
+  return doc(db, 'appConfig', CSKH_QUICK_REPLIES_CONFIG_ID);
+}
+
+export function referralConfigDocRef() {
+  return doc(db, 'appConfig', REFERRAL_CONFIG_ID);
+}
+
+export function adminAuditLogsCollection() {
+  return collection(db, 'adminAuditLogs');
+}
+
+export async function upsertCskhQuickRepliesConfigDoc(payload: {
+  customerReplies: string[];
+  adminReplies: string[];
+}): Promise<void> {
+  const path = `appConfig/${CSKH_QUICK_REPLIES_CONFIG_ID}`;
+  const customerReplies = payload.customerReplies
+    .map((s) => clampStr(s.trim(), 120))
+    .filter((s) => s.length > 0)
+    .slice(0, 12);
+  const adminReplies = payload.adminReplies
+    .map((s) => clampStr(s.trim(), 240))
+    .filter((s) => s.length > 0)
+    .slice(0, 12);
+
+  try {
+    await setDoc(cskhQuickRepliesDocRef(), {
+      id: CSKH_QUICK_REPLIES_CONFIG_ID,
+      customerReplies: customerReplies.length > 0 ? customerReplies : ['Nạp tiền VNĐ'],
+      adminReplies: adminReplies.length > 0 ? adminReplies : ['Admin đã tiếp nhận yêu cầu của bạn.'],
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function firestoreDocToQuickRepliesConfig(data: Record<string, unknown>): {
+  customerReplies: string[];
+  adminReplies: string[];
+} {
+  const customerReplies = Array.isArray(data.customerReplies)
+    ? data.customerReplies
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => x.trim().slice(0, 120))
+        .filter((x) => x.length > 0)
+        .slice(0, 12)
+    : [];
+  const adminReplies = Array.isArray(data.adminReplies)
+    ? data.adminReplies
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => x.trim().slice(0, 240))
+        .filter((x) => x.length > 0)
+        .slice(0, 12)
+    : [];
+  return { customerReplies, adminReplies };
+}
+
+export async function upsertReferralConfigDoc(config: ReferralConfig): Promise<void> {
+  const path = `appConfig/${REFERRAL_CONFIG_ID}`;
+  const codes = Array.from(
+    new Set(
+      config.codes
+        .map((c) => clampStr(c.trim().toUpperCase(), 40))
+        .filter((c) => c.length > 0),
+    ),
+  ).slice(0, 20);
+
+  try {
+    await setDoc(referralConfigDocRef(), {
+      id: REFERRAL_CONFIG_ID,
+      codes: codes.length > 0 ? codes : ['V-ECU'],
+      required: Boolean(config.required),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function firestoreDocToReferralConfig(data: Record<string, unknown>): ReferralConfig {
+  const codes = Array.isArray(data.codes)
+    ? Array.from(
+        new Set(
+          data.codes
+            .filter((x): x is string => typeof x === 'string')
+            .map((x) => x.trim().toUpperCase().slice(0, 40))
+            .filter((x) => x.length > 0),
+        ),
+      ).slice(0, 20)
+    : [];
+  return {
+    codes: codes.length > 0 ? codes : ['V-ECU'],
+    required: typeof data.required === 'boolean' ? data.required : true,
+  };
+}
+
+export async function createAdminAuditLogDoc(record: AdminAuditLogRecord): Promise<void> {
+  const cleanId = sanitizeId(record.id, 'audit');
+  const path = `adminAuditLogs/${cleanId}`;
+  const payload: Record<string, unknown> = {
+    id: cleanId,
+    action: clampStr(record.action, 64, 'admin_action'),
+    actorName: clampStr(record.actorName, 120, 'Quản trị viên'),
+    actorEmail: clampStr(record.actorEmail, 160, ''),
+    targetUserId: record.targetUserId ? clampStr(record.targetUserId, 128) : null,
+    targetLabel: record.targetLabel ? clampStr(record.targetLabel, 160) : null,
+    summary: clampStr(record.summary, 500, 'Thao tác quản trị'),
+    timestamp: Number.isFinite(record.timestamp) ? Math.round(record.timestamp) : Date.now(),
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'adminAuditLogs', cleanId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function firestoreDocToAdminAuditLog(
+  id: string,
+  data: Record<string, unknown>,
+): AdminAuditLogRecord {
+  return {
+    id: clampStr(data.id, 128, id),
+    action: clampStr(data.action, 64, 'admin_action'),
+    actorName: clampStr(data.actorName, 120, 'Quản trị viên'),
+    actorEmail: clampStr(data.actorEmail, 160, ''),
+    targetUserId: typeof data.targetUserId === 'string' ? data.targetUserId : null,
+    targetLabel: typeof data.targetLabel === 'string' ? data.targetLabel : null,
+    summary: clampStr(data.summary, 500, ''),
+    timestamp:
+      typeof data.timestamp === 'number' && Number.isFinite(data.timestamp)
+        ? data.timestamp
+        : timestampToMillis(data.createdAt),
+  };
+}
+

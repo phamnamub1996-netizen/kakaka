@@ -9,7 +9,7 @@ import {
   normalizeUsername,
   sanitizeSixDigitPassword,
 } from '../lib/passwordAuth';
-import type { AdminUserRecord } from '../types';
+import type { AdminUserRecord, ReferralConfig } from '../types';
 
 const LOGO_SRC = '/assets/aistudio/IMG_1947_2786c707.png';
 const REMEMBERED_USERNAME_KEY = 'vinclub_remembered_username';
@@ -31,6 +31,7 @@ interface AuthPortalProps {
     referralCode?: string;
   }) => Promise<{ ok: true; user: AdminUserRecord; firebaseSynced?: boolean } | { ok: false; error: string }>;
   onGoogleSignIn: () => Promise<unknown>;
+  referralConfig?: ReferralConfig;
   onOpenSupport?: (presetMessage?: string) => void;
   onAuthSuccess?: (message: string, meta?: { isAdmin?: boolean }) => void;
 }
@@ -318,6 +319,7 @@ export default function AuthPortal({
   onLogin,
   onRegister,
   onGoogleSignIn,
+  referralConfig,
   onOpenSupport,
   onAuthSuccess,
 }: AuthPortalProps) {
@@ -416,10 +418,23 @@ export default function AuthPortal({
         (phoneDigits.length >= 9 && phoneDigits.length <= 12),
       pw: isValidSixDigitPassword(password),
       pw2: confirmPassword !== '' && confirmPassword === password,
-      ref: isValidReferralCode(referralCode),
+      ref: isValidReferralCode(
+        referralCode,
+        referralConfig?.codes,
+        referralConfig?.required ?? true,
+      ),
       agree: agreeTerms,
     };
-  }, [fullName, username, phone, password, confirmPassword, referralCode, agreeTerms]);
+  }, [
+    fullName,
+    username,
+    phone,
+    password,
+    confirmPassword,
+    referralCode,
+    referralConfig,
+    agreeTerms,
+  ]);
 
   const registerCompletedSteps = useMemo(
     () =>
@@ -885,7 +900,7 @@ export default function AuthPortal({
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between text-[14px] leading-5">
                     <label htmlFor="auth-reg-ref" className="font-semibold text-[#1B0B66]">
-                      Mã giới thiệu
+                      Mã giới thiệu{referralConfig && !referralConfig.required ? ' (Tùy chọn)' : ''}
                     </label>
                     <span role="alert" className="font-semibold text-[#B8124F]">
                       {registerTried && !registerChecks.ref
@@ -901,7 +916,7 @@ export default function AuthPortal({
                     autoComplete="off"
                     autoCapitalize="characters"
                     spellCheck={false}
-                    required
+                    required={referralConfig ? referralConfig.required : true}
                     value={referralCode}
                     onChange={(e) => {
                       setReferralCode(e.target.value.toUpperCase());

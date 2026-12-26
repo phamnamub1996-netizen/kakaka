@@ -9,7 +9,7 @@ const DRAG_THRESHOLD = 6; // dưới ngưỡng này được tính là một l�
 const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
 
 /** Phần tử cha phải có position: relative, đó là vùng giới hạn kéo thả. */
-export default function DraggableCskhFab({ onOpen }) {
+export default function DraggableCskhFab({ onOpen, unreadCount = 0 }) {
   const ref = useRef(null);
   const drag = useRef(null);
   const wasDragged = useRef(false);
@@ -84,7 +84,11 @@ export default function DraggableCskhFab({ onOpen }) {
     <button
       ref={ref}
       type="button"
-      aria-label="Chăm sóc khách hàng, mở trò chuyện"
+      aria-label={
+        unreadCount > 0
+          ? `Chăm sóc khách hàng, có ${unreadCount} tin nhắn mới`
+          : 'Chăm sóc khách hàng, mở trò chuyện'
+      }
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}
@@ -96,6 +100,11 @@ export default function DraggableCskhFab({ onOpen }) {
       } ${dragging ? 'scale-105 cursor-grabbing' : 'cursor-grab transition-[left,top,scale] duration-300 ease-out active:scale-95'}`}
     >
       <CskhRobot className="size-17 -translate-y-0.5 drop-shadow-[0_6px_12px_rgba(8,58,86,0.28)]" />
+      {unreadCount > 0 && (
+        <span className="absolute top-0 right-0 flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[10.5px] leading-none font-bold text-white shadow-md ring-2 ring-white tabular-nums">
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
       <span className="absolute -bottom-0.5 rounded-full bg-brand/90 px-2 text-[10.5px] leading-[17px] font-semibold text-white shadow-xs">
         CSKH
       </span>

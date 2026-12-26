@@ -26,6 +26,7 @@ import AdminPortal from './components/AdminPortal';
 import AuthPortal from './components/AuthPortal';
 import { useAccount } from './hooks/useAccount';
 import { PROJECT_EVENT_META } from './lib/projectSchedule';
+import { playSoftNotificationChime } from './lib/soundAlert';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
 
@@ -38,6 +39,7 @@ export default function App() {
   const [profileView, setProfileView] = useState(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPreset, setChatPreset] = useState(null);
+  const [memberCskhUnread, setMemberCskhUnread] = useState(0);
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletProfitScrollToken, setWalletProfitScrollToken] = useState(0);
   const [card3dOpen, setCard3dOpen] = useState(false);
@@ -50,6 +52,40 @@ export default function App() {
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
   const prevKycStatusRef = useRef(account.kyc.status);
+  const seenAdminMsgIdsRef = useRef(new Set());
+  const cskhInitUidRef = useRef(null);
+
+  useEffect(() => {
+    if (cskhInitUidRef.current !== account.activeUserId) {
+      cskhInitUidRef.current = account.activeUserId;
+      seenAdminMsgIdsRef.current = new Set(
+        account.cskhMessages.filter((m) => m.from === 'admin').map((m) => m.id),
+      );
+      setMemberCskhUnread(0);
+      return;
+    }
+
+    const adminMsgs = account.cskhMessages.filter((m) => m.from === 'admin');
+    const newlyArrived = adminMsgs.filter((m) => !seenAdminMsgIdsRef.current.has(m.id));
+    if (newlyArrived.length === 0) return;
+
+    newlyArrived.forEach((m) => seenAdminMsgIdsRef.current.add(m.id));
+    if (chatOpen || adminOpen || !account.isAuthenticated) return;
+
+    setMemberCskhUnread((prev) => prev + newlyArrived.length);
+    playSoftNotificationChime();
+    const latest = newlyArrived[newlyArrived.length - 1];
+    const preview = latest?.text
+      ? latest.text.slice(0, 60) + (latest.text.length > 60 ? '…' : '')
+      : 'Đã gửi hình ảnh mới';
+    setToast({ id: Date.now(), text: `CSKH VinClub: ${preview}` });
+  }, [account.cskhMessages, account.activeUserId, account.isAuthenticated, chatOpen, adminOpen]);
+
+  useEffect(() => {
+    if (chatOpen) {
+      setMemberCskhUnread(0);
+    }
+  }, [chatOpen]);
 
   useEffect(() => {
     const onQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -172,6 +208,7 @@ export default function App() {
             onLogin={account.loginWithCredentials}
             onRegister={account.registerWithCredentials}
             onGoogleSignIn={account.signInWithGoogle}
+            referralConfig={account.referralConfig}
             onOpenSupport={openChat}
             onAuthSuccess={(message, meta) => {
               setTab('home');
@@ -388,6 +425,21 @@ export default function App() {
                 setTab('profile');
                 setProfileView('contracts');
               }}
+              onOpenPersonalInfo={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('info');
+              }}
+              onOpenKyc={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('kyc');
+              }}
+              onOpenLinkCard={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('link-card');
+              }}
             />
           )}
           {tab === 'home' && homeView === 'notifications' && (
@@ -416,7 +468,9 @@ export default function App() {
               onBack={() => setHomeView(null)}
             />
           )}
-          {tab === 'home' && homeView === null && <DraggableCskhFab onOpen={openChat} />}
+          {tab === 'home' && homeView === null && (
+            <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
+          )}
         </div>
         )}
 

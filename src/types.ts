@@ -266,3 +266,34 @@ export interface AdminUserRecord {
   signature: SignatureData | null;
   signedContractIds: string[];
 }
+
+export interface ReferralConfig {
+  codes: string[];
+  required: boolean;
+}
+
+export type AdminAuditAction =
+  | 'approve_tx'
+  | 'reject_tx'
+  | 'adjust_balance'
+  | 'approve_kyc'
+  | 'reject_kyc'
+  | 'settle_contract'
+  | 'toggle_interest'
+  | 'run_interest_batch'
+  | 'project_update'
+  | 'broadcast_message'
+  | 'quick_replies_update'
+  | 'referral_config_update';
+
+export interface AdminAuditLogRecord {
+  id: string;
+  action: AdminAuditAction | string;
+  actorName: string;
+  actorEmail: string;
+  targetUserId?: string | null;
+  targetLabel?: string | null;
+  summary: string;
+  timestamp: number;
+}
+

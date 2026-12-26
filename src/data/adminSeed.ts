@@ -2,12 +2,19 @@ import * as seed from './account';
 import { member as baseMember } from './content.js';
 import { DEFAULT_PROJECTS } from './projects';
 import type {
+  AdminAuditLogRecord,
   AdminUserRecord,
   CskhChatMessage,
   DirectInboxMessage,
   InvestmentProject,
   PointEntry,
+  ReferralConfig,
 } from '../types';
+
+export const DEFAULT_REFERRAL_CONFIG: ReferralConfig = {
+  codes: ['V-ECU'],
+  required: true,
+};
 
 export const DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES: string[] = [
   'Nạp tiền VNĐ',
@@ -33,6 +40,8 @@ export interface VinClubSharedState {
   cskhUnreadByAdmin: Record<string, number>;
   customerCskhQuickReplies: string[];
   adminCskhQuickReplies: string[];
+  referralConfig: ReferralConfig;
+  adminAuditLogs: AdminAuditLogRecord[];
   directMessages: DirectInboxMessage[];
 }
 
@@ -341,6 +350,11 @@ export function createInitialSharedState(): VinClubSharedState {
     cskhUnreadByAdmin: { 'u-linh': 1 },
     customerCskhQuickReplies: [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES],
     adminCskhQuickReplies: [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES],
+    referralConfig: {
+      codes: [...DEFAULT_REFERRAL_CONFIG.codes],
+      required: DEFAULT_REFERRAL_CONFIG.required,
+    },
+    adminAuditLogs: [],
     directMessages: initialDirectMessages,
   };
 }

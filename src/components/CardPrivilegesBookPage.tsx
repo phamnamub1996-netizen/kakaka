@@ -21,6 +21,11 @@ import type { Account } from '../hooks/useAccount';
 import { formatVnd } from '../lib/format';
 import type { CardTier } from '../types';
 import CardPrivilegeIllustration from './CardPrivilegeIllustration';
+import {
+  HandbookFaqSearch,
+  MemberOnboardingChecklist,
+  TierProfitCalculator,
+} from './HandbookInteractiveTools';
 import TierCardArt from './TierCardArt';
 
 type ScenarioActionTarget = 'offers' | 'chat' | 'topup' | 'contracts';
@@ -116,6 +121,9 @@ interface CardPrivilegesBookPageProps {
   onOpenTopUp: () => void;
   onOpenChat: (preset?: string) => void;
   onOpenContracts: () => void;
+  onOpenPersonalInfo?: () => void;
+  onOpenKyc?: () => void;
+  onOpenLinkCard?: () => void;
 }
 
 const SCENARIO_ICON_MAP = {
@@ -132,6 +140,9 @@ export default function CardPrivilegesBookPage({
   onOpenTopUp,
   onOpenChat,
   onOpenContracts,
+  onOpenPersonalInfo,
+  onOpenKyc,
+  onOpenLinkCard,
 }: CardPrivilegesBookPageProps) {
   const [chapterIndex, setChapterIndex] = useState(0);
   const [turnDirection, setTurnDirection] = useState<'next' | 'prev'>('next');
@@ -489,11 +500,27 @@ export default function CardPrivilegesBookPage({
                     ))}
                   </ul>
                 </div>
+
+                {/* Lộ trình khởi động hội viên mới 4 bước */}
+                <MemberOnboardingChecklist
+                  account={account}
+                  onOpenPersonalInfo={onOpenPersonalInfo}
+                  onOpenKyc={onOpenKyc}
+                  onOpenLinkCard={onOpenLinkCard}
+                  onOpenTopUp={onOpenTopUp}
+                />
               </section>
             )}
 
             {activeChapter.id === 'ch-2-upgrade' && activeChapter.comparisonRows && (
               <section className="mt-7 space-y-5 border-t border-brand/10 pt-6">
+                {/* Công cụ tính hạng thẻ & ước tính lãi 09:00 */}
+                <TierProfitCalculator
+                  currentBalance={tierMetrics.balance}
+                  onOpenTopUp={onOpenTopUp}
+                  onOpenChat={onOpenChat}
+                />
+
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h3 className="font-display text-[20px] font-extrabold tracking-[-0.02em] text-brand-deep">
                     Bảng đối chiếu 4 bậc đặc quyền
@@ -741,6 +768,9 @@ export default function CardPrivilegesBookPage({
                     );
                   })}
                 </div>
+
+                {/* Tra cứu Hỏi – Đáp nhanh theo chủ đề */}
+                <HandbookFaqSearch onOpenChat={onOpenChat} />
 
                 {/* End-of-chapter closing CTA */}
                 {activeChapter.closingCta && (

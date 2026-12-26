@@ -1,3 +1,25 @@
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collections:
+// - admins/{adminId}: Trusted admin sentinel docs (client write denied)
+// - users/{userId}: Private member profiles (PII isolated to owner & admin)
+//   - transactions/{txId}: Member VNĐ transactions & pending deposit/withdraw requests
+//   - investments/{investmentId}: Member investment contracts
+//   - interest_logs/{logId}: Idempotent daily interest accrual logs ({uid}_{YYYY-MM-DD})
+//   - cskhMessages/{messageId}: Real-time CSKH chat messages (with optional bounded images[<=3])
+// - projectStatuses/{projectId}: Legacy investment project open/close statuses (no PII)
+// - projects/{projectId}: Full investment project packages (no PII; admin CRUD, signed-in read)
+// - appMeta/{metaId}: System initialization metadata sentinels (e.g. projectsSeed)
+// - appConfig/{configId}: Global app configuration docs (no PII):
+//   - referralConfig: { id, codes[1..20], required, updatedAt } (public non-PII get for registration)
+//   - cskhQuickReplies: { id, customerReplies[0..12], adminReplies[0..12], updatedAt } (signed-in get)
+// - adminAuditLogs/{logId}: Immutable admin audit trail (admin read/create only, no update/delete)
+// - directMessages/{messageId}: Admin notifications & inbox messages (scoped to targetUserId or 'all')
+//
+// ===============================================================
+
 rules_version = '2';
 
 service cloud.firestore {
@@ -162,6 +184,58 @@ service cloud.firestore {
     function isValidMapList(arr, maxLen) {
       return arr is list && arr.size() <= maxLen &&
         (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isBoundedStringItem(arr, idx, minLen, maxLen) {
+      return arr.size() <= idx ||
+        (arr[idx] is string && arr[idx].size() >= minLen && arr[idx].size() <= maxLen);
+    }
+
+    function isValidBoundedStringArray12(arr, minCount, maxCount, minLen, maxLen) {
+      return arr is list &&
+        arr.size() >= minCount &&
+        arr.size() <= maxCount &&
+        isBoundedStringItem(arr, 0, minLen, maxLen) &&
+        isBoundedStringItem(arr, 1, minLen, maxLen) &&
+        isBoundedStringItem(arr, 2, minLen, maxLen) &&
+        isBoundedStringItem(arr, 3, minLen, maxLen) &&
+        isBoundedStringItem(arr, 4, minLen, maxLen) &&
+        isBoundedStringItem(arr, 5, minLen, maxLen) &&
+        isBoundedStringItem(arr, 6, minLen, maxLen) &&
+        isBoundedStringItem(arr, 7, minLen, maxLen) &&
+        isBoundedStringItem(arr, 8, minLen, maxLen) &&
+        isBoundedStringItem(arr, 9, minLen, maxLen) &&
+        isBoundedStringItem(arr, 10, minLen, maxLen) &&
+        isBoundedStringItem(arr, 11, minLen, maxLen);
+    }
+
+    function isValidBoundedStringArray20(arr, minCount, maxCount, minLen, maxLen) {
+      return isValidBoundedStringArray12(arr, minCount, maxCount, minLen, maxLen) &&
+        isBoundedStringItem(arr, 12, minLen, maxLen) &&
+        isBoundedStringItem(arr, 13, minLen, maxLen) &&
+        isBoundedStringItem(arr, 14, minLen, maxLen) &&
+        isBoundedStringItem(arr, 15, minLen, maxLen) &&
+        isBoundedStringItem(arr, 16, minLen, maxLen) &&
+        isBoundedStringItem(arr, 17, minLen, maxLen) &&
+        isBoundedStringItem(arr, 18, minLen, maxLen) &&
+        isBoundedStringItem(arr, 19, minLen, maxLen);
+    }
+
+    function isValidCskhImage(img) {
+      return img is map &&
+        img.keys().hasAll(['id', 'url', 'name']) &&
+        img.keys().hasOnly(['id', 'url', 'name']) &&
+        img.id is string && img.id.size() <= 80 &&
+        img.name is string && img.name.size() <= 160 &&
+        img.url is string && img.url.size() <= 240000;
+    }
+
+    function isValidCskhImages(images) {
+      return images is list &&
+        images.size() <= 3 &&
+        (images.size() == 0 || isValidCskhImage(images[0])) &&
+        (images.size() < 2 || isValidCskhImage(images[1])) &&
+        (images.size() < 3 || isValidCskhImage(images[2]));
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
@@ -446,6 +520,7 @@ service cloud.firestore {
           'from',
           'senderName',
           'text',
+          'images',
           'timeLabel',
           'timestamp',
           'createdAt'
@@ -457,6 +532,7 @@ service cloud.firestore {
         data.from in ['user', 'admin'] &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
         data.text is string && data.text.size() <= 2000 &&
+        (!('images' in data) || isValidCskhImages(data.images)) &&
         data.timeLabel is string && data.timeLabel.size() <= 16 &&
         data.timestamp is number &&
         data.createdAt is timestamp;
@@ -567,6 +643,62 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCskhQuickRepliesConfig(data) {
+      return data.keys().hasAll(['id', 'customerReplies', 'adminReplies', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'customerReplies', 'adminReplies', 'updatedAt']) &&
+        data.id == 'cskhQuickReplies' &&
+        isValidBoundedStringArray12(data.customerReplies, 0, 12, 1, 120) &&
+        isValidBoundedStringArray12(data.adminReplies, 0, 12, 1, 240) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReferralConfig(data) {
+      return data.keys().hasAll(['id', 'codes', 'required', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'codes', 'required', 'updatedAt']) &&
+        data.id == 'referralConfig' &&
+        isValidBoundedStringArray20(data.codes, 1, 20, 1, 40) &&
+        data.required is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data, configId) {
+      return (configId == 'cskhQuickReplies' && isValidCskhQuickRepliesConfig(data)) ||
+        (configId == 'referralConfig' && isValidReferralConfig(data));
+    }
+
+    function isValidAdminAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id',
+          'action',
+          'actorName',
+          'actorEmail',
+          'summary',
+          'timestamp',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'action',
+          'actorName',
+          'actorEmail',
+          'targetUserId',
+          'targetLabel',
+          'summary',
+          'timestamp',
+          'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorEmail is string && data.actorEmail.size() <= 160 &&
+        isOptNullableString(data, 'targetUserId', 128) &&
+        isOptNullableString(data, 'targetLabel', 160) &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.timestamp is number && data.timestamp >= 0 && data.timestamp <= 9999999999999 &&
+        data.createdAt is timestamp;
+    }
+
     function isValidDirectMessage(data, messageId) {
       return data.keys().hasAll([
           'id',
@@ -664,7 +796,7 @@ service cloud.firestore {
         (
           // Tier 1: Admin full update of non-immutable fields (including KYC approval/rejection, VNĐ balance, & batch daily interest)
           isAdmin() ||
-          // Tier 2 Action A: Owner updates personal profile, cards, withdraw PIN hash, contracts, or submits KYC pending with CCCD images
+          // Tier 2 Action A: Owner updates personal profile, cards, withdraw PIN hash, contracts, submits KYC pending, or resets non-verified KYC
           (
             isOwner(userId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -689,19 +821,40 @@ service cloud.firestore {
                 'kycStatus',
                 'kycFrontImage',
                 'kycBackImage',
+                'kycSubmittedAt',
+                'kycRejectReason'
+              ]) ||
+              existing().kycStatus != 'verified'
+            ) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny([
+                'kycStatus',
+                'kycFrontImage',
+                'kycBackImage',
                 'kycSubmittedAt'
               ]) ||
               (
                 incoming().kycStatus == 'pending' &&
+                'kycFrontImage' in incoming() &&
                 incoming().kycFrontImage is string &&
                 incoming().kycFrontImage.size() >= 20 &&
+                'kycBackImage' in incoming() &&
                 incoming().kycBackImage is string &&
                 incoming().kycBackImage.size() >= 20 &&
+                'kycSubmittedAt' in incoming() &&
                 incoming().kycSubmittedAt is number
+              ) ||
+              (
+                incoming().kycStatus == 'unverified' &&
+                (!('kycFrontImage' in incoming()) || incoming().kycFrontImage == null) &&
+                (!('kycBackImage' in incoming()) || incoming().kycBackImage == null) &&
+                (!('kycSubmittedAt' in incoming()) || incoming().kycSubmittedAt == null) &&
+                (!('kycRejectReason' in incoming()) || incoming().kycRejectReason == null)
               )
             ) &&
             (
               !incoming().diff(existing()).affectedKeys().hasAny(['kycRejectReason']) ||
+              !('kycRejectReason' in incoming()) ||
               incoming().kycRejectReason == null ||
               incoming().kycRejectReason == ''
             ) &&
@@ -709,6 +862,7 @@ service cloud.firestore {
               !incoming().diff(existing()).affectedKeys().hasAny(['hasWithdrawPin', 'withdrawPinHash']) ||
               (
                 incoming().hasWithdrawPin == true &&
+                'withdrawPinHash' in incoming() &&
                 incoming().withdrawPinHash is string &&
                 incoming().withdrawPinHash.size() == 64
               )
@@ -742,14 +896,17 @@ service cloud.firestore {
               'lastInterestDate',
               'updatedAt'
             ]) &&
+            'lastInterestDate' in incoming() &&
             isValidIsoDate(incoming().lastInterestDate) &&
             isTodayVn(incoming().lastInterestDate) &&
             isAfterVnInterestCutoff() &&
             (!('lastInterestDate' in existing()) || existing().lastInterestDate != incoming().lastInterestDate) &&
             !exists(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)) &&
             existsAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)) &&
+            'availableBalance' in incoming() &&
             incoming().availableBalance == incoming().points &&
             incoming().points == existing().points + getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)).data.amount &&
+            'totalProfitAccumulated' in incoming() &&
             (
               (!('totalProfitAccumulated' in existing()) && incoming().totalProfitAccumulated == getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)).data.amount) ||
               ('totalProfitAccumulated' in existing() && incoming().totalProfitAccumulated == existing().totalProfitAccumulated + getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)).data.amount)
@@ -767,14 +924,18 @@ service cloud.firestore {
               'lastSettledInvestmentId',
               'updatedAt'
             ]) &&
+            'lastSettledInvestmentId' in incoming() &&
             isValidId(incoming().lastSettledInvestmentId) &&
+            exists(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)) &&
             get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.status == 'active' &&
             isMaturedVn(get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.maturityDate) &&
             getAfter(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.status == 'completed' &&
             !exists(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + incoming().lastSettledInvestmentId)) &&
             existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + incoming().lastSettledInvestmentId)) &&
+            'availableBalance' in incoming() &&
             incoming().availableBalance == incoming().points &&
             incoming().points == existing().points + get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.amount + get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.expectedProfit &&
+            'totalProfitAccumulated' in incoming() &&
             (
               (!('totalProfitAccumulated' in existing()) && incoming().totalProfitAccumulated == get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.expectedProfit) ||
               ('totalProfitAccumulated' in existing() && incoming().totalProfitAccumulated == existing().totalProfitAccumulated + get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.expectedProfit)
@@ -815,10 +976,12 @@ service cloud.firestore {
                   incoming().kind == 'other' &&
                   incoming().status == 'completed' &&
                   txId.matches('^inv_settle_[a-zA-Z0-9_\\-]+$') &&
+                  exists(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))) &&
                   get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.status == 'active' &&
                   isMaturedVn(get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.maturityDate) &&
                   getAfter(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.status == 'completed' &&
                   incoming().points == get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.amount + get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.expectedProfit &&
+                  'vndAmount' in incoming() &&
                   incoming().vndAmount == incoming().points
                 )
               )
@@ -910,7 +1073,7 @@ service cloud.firestore {
               isMaturedVn(existing().maturityDate) &&
               !exists(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + investmentId)) &&
               existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + investmentId)) &&
-              getAfter(/databases/$(database)/documents/users/$(userId)).data.lastSettledInvestmentId == investmentId
+              getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastSettledInvestmentId', '') == investmentId
             )
           );
 
@@ -939,7 +1102,7 @@ service cloud.firestore {
               incoming().baseBalance == get(/databases/$(database)/documents/users/$(userId)).data.points &&
               (!('availableBalance' in get(/databases/$(database)/documents/users/$(userId)).data) || incoming().baseBalance == get(/databases/$(database)/documents/users/$(userId)).data.availableBalance) &&
               isValidDailyInterestCalc(incoming().baseBalance, incoming().tier, incoming().rate, incoming().amount) &&
-              getAfter(/databases/$(database)/documents/users/$(userId)).data.lastInterestDate == incoming().date
+              getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastInterestDate', '') == incoming().date
             )
           );
 
@@ -1062,6 +1225,55 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if false;
+    }
+
+    // 3d. Global App Configuration (No PII; referralConfig public get for pre-auth registration, cskhQuickReplies signed-in get, Admin write)
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && (
+        configId == 'referralConfig' ||
+        (isSignedIn() && configId == 'cskhQuickReplies') ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAuthenticatedMember() &&
+        isAdmin() &&
+        isValidId(configId) &&
+        isValidAppConfig(incoming(), configId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedMember() &&
+        isAdmin() &&
+        isValidId(configId) &&
+        isValidAppConfig(incoming(), configId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            configId == 'cskhQuickReplies' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['customerReplies', 'adminReplies', 'updatedAt'])
+          ) ||
+          (
+            configId == 'referralConfig' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['codes', 'required', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 3e. Immutable Admin Audit Trail (Admin read & append-only create; update/delete denied)
+    match /adminAuditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isAuthenticatedMember() &&
+        isAdmin() &&
+        isValidId(logId) &&
+        isValidAdminAuditLog(incoming(), logId) &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
     }
 
     // 4. One-Way Admin Notifications & Inbox Messages

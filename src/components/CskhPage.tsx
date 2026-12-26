@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ChevronLeft, ImagePlus, Send, X } from 'lucide-react';
+import { compressProjectImage } from '../lib/imageCompress';
 import type { CskhChatImage, CskhChatMessage } from '../types';
 import CskhRobot from './CskhRobot.jsx';
 
@@ -36,7 +37,7 @@ interface CskhPageProps {
   onSend?: (payload: CskhSendPayload) => Promise<string>;
 }
 
-const MAX_IMAGES = 5;
+const MAX_IMAGES = 3;
 const GREETING =
   'Xin chào! Bộ phận CSKH VinClub đang trực tuyến. Bạn có thể nhắn tin hoặc gửi hình ảnh để được tư vấn viên hỗ trợ trực tiếp.';
 const DEFAULT_QUICK_QUESTIONS = ['Nạp tiền VNĐ', 'Rút tiền VNĐ', 'Gặp tư vấn viên'];
@@ -179,9 +180,22 @@ export default function CskhPage({
 
     const selected = imageFiles.slice(0, remaining);
     try {
-      const urls = await Promise.all(selected.map((file) => readFileAsDataUrl(file)));
+      const urls = await Promise.all(
+        selected.map(async (file) => {
+          try {
+            const compressed = await compressProjectImage(file, {
+              maxWidth: 960,
+              maxHeight: 960,
+              maxChars: 160_000,
+            });
+            return compressed.dataUrl;
+          } catch {
+            return readFileAsDataUrl(file);
+          }
+        }),
+      );
       const next: ChatImage[] = selected.map((file, idx) => ({
-        id: `${Date.now()}-${idx}-${file.name}`,
+        id: `${Date.now()}-${idx}-${file.name.slice(0, 32)}`,
         url: urls[idx],
         name: file.name,
       }));
