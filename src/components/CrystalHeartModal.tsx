@@ -26,7 +26,7 @@ export default function CrystalHeartModal({ onClose }: CrystalHeartModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Trái Tim Pha Lê 3D"
-      className="fixed inset-0 z-[95] flex flex-col bg-[#0d050c] text-[#fdf2f8]"
+      className="fixed inset-0 z-[95] flex flex-col bg-[#0d050c] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[#fdf2f8]"
     >
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-rose-300/15 bg-[#140712] px-3 sm:px-5">
         <button
