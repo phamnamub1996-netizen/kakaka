@@ -27,14 +27,12 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<HeartSceneManager | null>(null);
 
-  const [phase, setPhase] = useState<GamePhase>('title');
+  const [phase, setPhase] = useState<GamePhase>('playing');
   const [stats, setStats] = useState<GameStats>(INITIAL_STATS);
   const [themeId, setThemeId] = useState<HeartThemeId>('ruby');
   const [burstMode, setBurstMode] = useState<BurstMode>('instant');
   const [muted, setMuted] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(
-    () => window.innerWidth < 768 || window.innerHeight < 560
-  );
+  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [hoveredHeart, setHoveredHeart] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
 

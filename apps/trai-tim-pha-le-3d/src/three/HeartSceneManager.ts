@@ -57,7 +57,7 @@ export class HeartSceneManager {
   private frameTime = 0;
 
   private theme: HeartTheme = HEART_THEMES.ruby;
-  private phase: GamePhase = 'title';
+  private phase: GamePhase = 'playing';
   private burstMode: BurstMode = 'instant';
 
   private explosions = 0;
@@ -123,6 +123,10 @@ export class HeartSceneManager {
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     // Scene & Horizon-matched Fog
@@ -143,16 +147,23 @@ export class HeartSceneManager {
     this._baseCamPos.z = this.fittedDistance;
     this.camera.position.copy(this._baseCamPos);
 
-    // OrbitControls
+    // OrbitControls — hỗ trợ kéo xoay 1 ngón và chụm phóng to 2 ngón mượt trên điện thoại
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, TITLE_TARGET_Y, 0);
+    this.controls.target.set(0, PLAY_TARGET_Y, 0);
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.06;
+    this.controls.dampingFactor = 0.07;
+    this.controls.enableRotate = true;
+    this.controls.enableZoom = true;
     this.controls.enablePan = false;
-    this.controls.minDistance = 3.2;
-    this.controls.maxDistance = this.fittedDistance * 1.6;
-    this.controls.minPolarAngle = Math.PI * 0.22;
-    this.controls.maxPolarAngle = Math.PI * 0.68;
+    this.controls.rotateSpeed = 0.9;
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_ROTATE,
+    };
+    this.controls.minDistance = 3.0;
+    this.controls.maxDistance = this.fittedDistance * 1.65;
+    this.controls.minPolarAngle = Math.PI * 0.18;
+    this.controls.maxPolarAngle = Math.PI * 0.72;
 
     // 3-Point Warm/Cool Studio Lighting Rig (<= 1 shadow caster)
     this.hemiLight = new THREE.HemisphereLight(0xfbcfe8, 0x1a0b16, 0.7);
@@ -228,7 +239,7 @@ export class HeartSceneManager {
   /** Distance at which heart, rings and pedestal fit both wide and portrait screens. */
   private fitDistance(): number {
     const halfTan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    return Math.max(2.3 / halfTan, 1.8 / (halfTan * this.camera.aspect));
+    return Math.max(2.45 / halfTan, 1.95 / (halfTan * this.camera.aspect));
   }
 
   private bindEvents(): void {
@@ -281,7 +292,9 @@ export class HeartSceneManager {
     this.downPos.set(e.clientX, e.clientY);
     this.updatePointerNdc(e.clientX, e.clientY);
     const hit = this.raycastHeart();
-    this.pointerDownOnHeart = Boolean(hit);
+    const nearCenterTouch =
+      e.pointerType === 'touch' && Math.hypot(this.pointer.x, this.pointer.y) < 0.48;
+    this.pointerDownOnHeart = Boolean(hit) || nearCenterTouch;
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -321,8 +334,9 @@ export class HeartSceneManager {
       this.pointerDownOnHeart = false;
       return;
     }
+    const maxTapMove = e.pointerType === 'touch' ? 24 : 12;
     const dist = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y);
-    if (dist > 10) {
+    if (dist > maxTapMove) {
       // User was orbiting camera
       this.pointerDownOnHeart = false;
       return;

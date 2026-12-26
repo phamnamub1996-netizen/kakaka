@@ -106,12 +106,13 @@ export const GameHud: React.FC<GameHudProps> = ({
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 safe-frame flex flex-col justify-between sm:[--frame:1.25rem]">
+    <div className="pointer-events-none fixed inset-0 z-20 flex h-dvh w-full flex-col justify-between overflow-hidden safe-frame">
       {/* Dark stage behind the poem so crystal shards never compete with the words */}
       {stats.isExploded && <div className="poem-stage absolute inset-0 -z-10" aria-hidden="true" />}
 
-      <div className="flex items-start justify-between gap-2">
-        <div className={`${PANEL} flex h-11 items-center gap-4 whitespace-nowrap max-[340px]:gap-2.5 max-[340px]:px-3 rounded-full px-4 text-sm`}>
+      {/* Hàng trên gọn 1 dòng */}
+      <div className="flex shrink-0 items-center justify-between gap-2">
+        <div className={`${PANEL} flex h-9 min-w-0 items-center gap-3 whitespace-nowrap rounded-full px-3 text-[12px] sm:h-10 sm:text-sm`}>
           <span>
             Lần nổ <strong className="font-semibold tabular-nums">{stats.explosions}</strong>
           </span>
@@ -120,7 +121,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </span>
           {burstMode === 'charge' && !stats.isExploded && (
             <span
-              className="h-1.5 w-14 overflow-hidden rounded-full bg-white/15"
+              className="h-1.5 w-11 overflow-hidden rounded-full bg-white/15"
               role="progressbar"
               aria-label="Nhịp đã tích"
               aria-valuemin={0}
@@ -138,12 +139,12 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            className={`${GHOST_BUTTON} h-11 w-11`}
+            className={`${GHOST_BUTTON} h-9 w-9 sm:h-10 sm:w-10`}
           >
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
@@ -151,129 +152,143 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             onClick={onPauseGame}
             aria-label="Tạm dừng"
-            className={`${GHOST_BUTTON} h-11 w-11`}
+            className={`${GHOST_BUTTON} h-9 w-9 sm:h-10 sm:w-10`}
           >
             <Pause className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      <div className="my-auto flex flex-col items-center justify-center">
+      {/* Vùng giữa: trái tim 3D thông thoáng hoặc bài thơ khi vỡ ra */}
+      <div className="my-auto flex min-h-0 flex-col items-center justify-center">
         {!stats.isExploded && hoveredHeart && (
-          <div className={`${PANEL} rounded-full px-4 py-2 text-sm font-medium`}>
+          <div className={`${PANEL} rounded-full px-3.5 py-1.5 text-xs font-medium`}>
             {burstMode === 'instant' ? 'Chạm để mở trái tim' : `Chạm thêm ${5 - chargedTaps} nhịp`}
           </div>
         )}
 
         {stats.isExploded && (
-          <div className="flex w-full max-w-[640px] flex-col items-center">
+          <div className="flex w-full max-w-[400px] flex-col items-center px-1">
             <div
               className="message-art poem-reveal w-full"
               dangerouslySetInnerHTML={{ __html: burstSvg }}
             />
-            <div className="poem-actions pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-3 short:mt-1">
-              <button type="button" onClick={onReformHeart} className={PRIMARY_BUTTON}>
-                <RotateCcw className="h-4 w-4" />
-                Ghép lại trái tim
+            <div className="poem-actions pointer-events-auto mt-3 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onReformHeart}
+                className="flex h-10 items-center justify-center gap-2 rounded-full bg-rose-50 px-5 text-sm font-semibold text-[#3b0a1c] transition-transform hover:bg-white active:scale-[0.98] cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>Ghép lại trái tim</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenLayerStudio}
-                className={`${GHOST_BUTTON} h-12 px-5`}
+                className={`${GHOST_BUTTON} h-10 px-4 text-xs sm:text-sm`}
               >
-                <PenLine className="h-4 w-4" />
-                Sửa lời thơ
+                <PenLine className="h-3.5 w-3.5 shrink-0" />
+                <span>Sửa lời thơ</span>
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* Controls step aside while the poem is on screen */}
+      {/* Thanh điều khiển gọn 1 màn hình phía dưới */}
       {!stats.isExploded && (
-        <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleDock}
-            aria-expanded={!dockCollapsed}
-            className={`${GHOST_BUTTON} pointer-events-auto h-11 px-4`}
-          >
-            {dockCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            {dockCollapsed ? 'Tùy chỉnh' : 'Thu gọn'}
-          </button>
-
-          {!dockCollapsed && (
-            <div
-              className={`${PANEL} pointer-events-auto flex w-full max-w-[920px] flex-wrap items-center justify-center gap-x-6 gap-y-3 rounded-3xl px-4 py-3 short:gap-x-2 short:py-1.5 lg:justify-between`}
-            >
-              <div className="flex items-center gap-1" role="group" aria-label="Cách làm nổ">
-                {BURST_MODES.map(({ id, label }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => onSelectBurstMode(id)}
-                    aria-pressed={burstMode === id}
-                    className={`h-10 rounded-full px-4 text-sm font-medium transition-colors cursor-pointer ${
-                      burstMode === id
-                        ? 'bg-rose-50 text-[#3b0a1c]'
-                        : 'text-rose-50/80 hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1" role="group" aria-label="Chất liệu">
-                {(Object.keys(HEART_THEMES) as HeartThemeId[]).map((id) => {
-                  const t = HEART_THEMES[id];
-                  const selected = id === themeId;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onSelectTheme(id)}
-                      title={t.name}
-                      aria-label={t.name}
-                      aria-pressed={selected}
-                      className="flex h-10 w-10 items-center justify-center rounded-full cursor-pointer"
-                    >
-                      <span
-                        className={`h-6 w-6 rounded-full ${
-                          selected ? 'ring-2 ring-rose-50 ring-offset-3 ring-offset-[#12060e]' : ''
-                        }`}
-                        style={{ backgroundColor: t.badgeColor }}
-                      />
-                    </button>
-                  );
-                })}
-                <span className="ml-2 hidden w-28 text-sm text-rose-50/85 sm:inline short:hidden">
-                  {activeTheme.name}
-                </span>
-              </div>
-
-              <div className="flex min-w-0 max-w-full items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onOpenLayerStudio}
-                  title="Sửa lời thơ"
-                  className="flex h-10 min-w-0 items-center gap-2 rounded-full px-3 text-sm hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  <PenLine className="h-4 w-4 shrink-0" />
-                  <span className="max-w-[190px] truncate short:max-w-[84px]">
-                    {messageText.trim().split('\n')[0] || 'Viết lời thơ'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCyclePresetMessage}
-                  className="h-10 shrink-0 rounded-full border border-white/20 px-4 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  Đổi lời
-                </button>
-              </div>
-            </div>
+        <div className="flex w-full shrink-0 flex-col items-center gap-1.5">
+          {stats.explosions === 0 && (
+            <p className="rounded-full bg-[#12060e]/65 px-3 py-1 text-center text-[11px] text-rose-100/85">
+              Chạm trái tim để mở bài thơ · Kéo để xoay 3D
+            </p>
           )}
+
+          <div className="flex w-full flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={onToggleDock}
+              aria-expanded={!dockCollapsed}
+              className={`${GHOST_BUTTON} pointer-events-auto h-7 px-3 text-[11px]`}
+            >
+              {dockCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              <span>{dockCollapsed ? 'Mở tùy chỉnh' : 'Thu gọn'}</span>
+            </button>
+
+            {!dockCollapsed && (
+              <div
+                className={`${PANEL} pointer-events-auto flex w-full flex-col gap-2 rounded-2xl px-2.5 py-2`}
+              >
+                {/* Hàng 1: Chế độ nổ + 4 màu pha lê */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-black/30 p-0.5" role="group" aria-label="Cách làm nổ">
+                    {BURST_MODES.map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onSelectBurstMode(id)}
+                        aria-pressed={burstMode === id}
+                        className={`h-8 rounded-full px-2.5 text-[11.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          burstMode === id
+                            ? 'bg-rose-50 text-[#3b0a1c]'
+                            : 'text-rose-50/80 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Chất liệu">
+                    {(Object.keys(HEART_THEMES) as HeartThemeId[]).map((id) => {
+                      const t = HEART_THEMES[id];
+                      const selected = id === themeId;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onSelectTheme(id)}
+                          title={t.name}
+                          aria-label={t.name}
+                          aria-pressed={selected}
+                          className="flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
+                        >
+                          <span
+                            className={`h-5 w-5 rounded-full ${
+                              selected ? 'ring-2 ring-rose-50 ring-offset-2 ring-offset-[#12060e]' : ''
+                            }`}
+                            style={{ backgroundColor: t.badgeColor }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Hàng 2: Sửa bài thơ + Đổi lời */}
+                <div className="flex min-w-0 items-center justify-between gap-1.5 border-t border-white/10 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpenLayerStudio}
+                    title="Sửa lời thơ"
+                    className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full px-2 text-left text-[11.5px] hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <PenLine className="h-3.5 w-3.5 shrink-0 text-rose-200" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {messageText.trim().split('\n')[0] || 'Viết lời thơ'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCyclePresetMessage}
+                    className="h-8 shrink-0 rounded-full border border-white/20 px-3 text-[11.5px] font-medium whitespace-nowrap hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    Đổi lời
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

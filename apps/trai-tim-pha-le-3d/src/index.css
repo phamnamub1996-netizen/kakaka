@@ -18,7 +18,7 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
-    touch-action: none;
+    touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
@@ -35,10 +35,10 @@
 
 /* Chừa tai thỏ, góc bo và thanh điều hướng */
 .safe-frame {
-  padding: max(var(--frame, 1rem), env(safe-area-inset-top))
-    max(var(--frame, 1rem), env(safe-area-inset-right))
-    max(var(--frame, 1rem), env(safe-area-inset-bottom))
-    max(var(--frame, 1rem), env(safe-area-inset-left));
+  padding: max(var(--frame, 0.65rem), env(safe-area-inset-top))
+    max(var(--frame, 0.75rem), env(safe-area-inset-right))
+    max(var(--frame, 0.65rem), env(safe-area-inset-bottom))
+    max(var(--frame, 0.75rem), env(safe-area-inset-left));
 }
 
 .font-display-serif {
@@ -63,7 +63,7 @@
 }
 
 .poem-reveal svg {
-  max-height: min(62dvh, 100dvh - 13rem);
+  max-height: min(54dvh, calc(100dvh - 11.5rem));
   animation: poem-fade 0.9s ease-out 0.3s both;
 }
 
