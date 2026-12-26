@@ -38,6 +38,7 @@ import HomeSearchBar from './components/HomeSearchBar';
 import CrystalHeartModal from './components/CrystalHeartModal';
 import { useAccount } from './hooks/useAccount';
 import { useLiveAppSync } from './hooks/useLiveAppSync';
+import { useMemberSyncBridge } from './hooks/useMemberSyncBridge';
 import {
   getCurrentAppRoute,
   isAdminMemberPreviewEnabled,
@@ -85,6 +86,7 @@ export default function App() {
   const [routeMode, setRouteMode] = useState(() => getCurrentAppRoute());
   const isAdminRoute = routeMode === 'admin';
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  useMemberSyncBridge(account, isAdminRoute);
 
   const prevKycStatusRef = useRef(account.kyc.status);
   const seenAdminMsgIdsRef = useRef(new Set());
