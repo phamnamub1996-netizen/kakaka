@@ -271,51 +271,59 @@ export default function CskhPage({
 
   return (
     <div
-      className="absolute inset-0 z-60 flex animate-rise flex-col bg-canvas outline-none"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          if (previewImage) {
-            event.preventDefault();
-            setPreviewImage(null);
-          } else {
-            onClose();
-          }
-        }
+      className="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px] md:p-5"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
       }}
     >
-      <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-5 pb-3 text-white sm:px-4">
-        <img src={THEME_WAVE_ART} alt="" className="absolute inset-0 size-full object-cover object-center opacity-90" />
-        <div className="absolute inset-0 bg-linear-to-r from-[#083a56]/72 via-[#06697f]/45 to-[#0bb8c4]/25" />
+      <div
+        className="relative flex size-full animate-rise flex-col bg-canvas outline-none md:h-[min(86dvh,780px)] md:max-w-3xl md:overflow-hidden md:rounded-3xl md:shadow-2xl md:ring-1 md:ring-brand/15"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            if (previewImage) {
+              event.preventDefault();
+              setPreviewImage(null);
+            } else {
+              onClose();
+            }
+          }
+        }}
+      >
+        <header className="relative shrink-0 overflow-hidden bg-ocean-gradient px-2 pt-5 pb-3 text-white sm:px-4">
+          <img src={THEME_WAVE_ART} alt="" className="absolute inset-0 size-full object-cover object-center opacity-90" />
+          <div className="absolute inset-0 bg-linear-to-r from-[#083a56]/72 via-[#06697f]/45 to-[#0bb8c4]/25" />
 
-        <div className="relative mx-auto flex w-full max-w-4xl items-center gap-2">
-          <button
-            type="button"
-            aria-label="Quay lại"
-            onClick={onClose}
-            className="grid size-11 shrink-0 place-items-center rounded-full transition active:bg-white/15 focus-visible:outline-white"
-          >
-            <ChevronLeft size={24} strokeWidth={1.75} />
-          </button>
+          <div className="relative mx-auto flex w-full max-w-4xl items-center gap-2">
+            <button
+              type="button"
+              aria-label="Quay lại"
+              onClick={onClose}
+              className="grid size-11 shrink-0 place-items-center rounded-full transition active:bg-white/15 focus-visible:outline-white"
+            >
+              <ChevronLeft size={24} strokeWidth={1.75} />
+            </button>
 
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-white shadow-sm">
-              <CskhRobot className="size-8" />
-            </span>
-            <div className="min-w-0">
-              <h1
-                ref={headingRef}
-                tabIndex={-1}
-                className="truncate text-[16px] leading-tight font-semibold outline-none"
-              >
-                Chăm sóc khách hàng
-              </h1>
-              <p className="truncate text-[12px] leading-tight text-white/80">
-                {isLiveMode ? 'Kết nối trực tiếp tư vấn viên VinClub' : 'Trợ lý hỗ trợ VinClub'}
-              </p>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-white shadow-sm">
+                <CskhRobot className="size-8" />
+              </span>
+              <div className="min-w-0">
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="truncate text-[16px] leading-tight font-semibold outline-none"
+                >
+                  Chăm sóc khách hàng
+                </h1>
+                <p className="truncate text-[11.5px] leading-tight text-white/85">
+                  {isLiveMode
+                    ? 'Trực tuyến 24/7 · Tự động xóa 1 chiều sau 10 phút rời khung chat'
+                    : 'Trợ lý hỗ trợ VinClub'}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      </header>
+        </header>
 
       <ul
         ref={listRef}
@@ -526,6 +534,7 @@ export default function CskhPage({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

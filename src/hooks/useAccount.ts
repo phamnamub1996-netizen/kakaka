@@ -107,6 +107,12 @@ import {
 } from '../lib/passwordAuth';
 import { hashWithdrawPin, verifyWithdrawPinHash } from '../lib/pinHash';
 import {
+  evaluateCskhAutoClear,
+  markUserEnteredCskh,
+  markUserLeftCskh,
+  readCskhAutoClearState,
+} from '../lib/cskhAutoClear';
+import {
   AUTO_CLOSE_DURATION_MS,
   buildAutoProjectNotification,
 } from '../lib/projectSchedule';
@@ -165,6 +171,34 @@ function nowDateTimeStr(date = new Date()): string {
 
 function makeTxCode(prefix: 'NAP' | 'RUT' | 'ADM', date = new Date()): string {
   return `${prefix}-${String(date.getTime()).slice(-6)}`;
+}
+
+function parseRegisteredAtMs(registeredAt?: string): number {
+  if (!registeredAt) return 0;
+  const trimmed = registeredAt.trim();
+  const isoLike = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:[\sT](\d{2}):(\d{2}))?/);
+  if (isoLike) {
+    const [, y, m, d, hh = '00', mm = '00'] = isoLike;
+    const ms = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), 0).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function buildWelcomeNotification(uid: string, now = new Date()): DirectInboxMessage {
+  return {
+    id: `dm-welcome-${uid}`,
+    targetUserId: uid,
+    kind: 'notification',
+    title: 'VinClub chào mừng bạn đã gia nhập.',
+    body: 'VinClub chào mừng bạn đã gia nhập.',
+    sender: 'VinClub',
+    date: todayIso(),
+    time: nowTimeStr(now),
+    createdAt: now.getTime(),
+    readByUserIds: [],
+  };
 }
 
 export interface WheelSpinRecord {
@@ -986,12 +1020,17 @@ export function useAccount() {
             .sort((a, b) => b.createdAt - a.createdAt);
           remoteDirectMsgIdsRef.current = new Set(remoteDms.map((m) => m.id));
           commitShared((prev) => {
-            const localOnly = prev.directMessages.filter(
-              (m) => !remoteDirectMsgIdsRef.current.has(m.id) && m.id.startsWith('dm-seed-'),
-            );
+            const welcomeId = `dm-welcome-${uid}`;
+            const existingWelcome = prev.directMessages.find((m) => m.id === welcomeId);
+            const localWelcome =
+              !isFirebaseAdmin && !remoteDirectMsgIdsRef.current.has(welcomeId)
+                ? [existingWelcome ?? buildWelcomeNotification(uid)]
+                : [];
             return {
               ...prev,
-              directMessages: [...remoteDms, ...localOnly].sort((a, b) => b.createdAt - a.createdAt),
+              directMessages: [...remoteDms, ...localWelcome].sort(
+                (a, b) => b.createdAt - a.createdAt,
+              ),
             };
           });
         },
@@ -1104,10 +1143,10 @@ export function useAccount() {
     [commitShared, firebaseUser, isFirebaseAdmin, runFirestoreAsync],
   );
 
-  // Admin: đồng bộ giao dịch, đầu tư và CSKH của các hội viên Firestore khác (tối đa 30 hội viên đồng thời).
+  // Admin: đồng bộ giao dịch, đầu tư và CSKH của các hội viên Firestore khác (tối đa 60 hội viên đồng thời).
   useEffect(() => {
     if (!authReady || !firebaseUser || !isFirebaseAdmin) return undefined;
-    const otherUids = remoteUserIds.filter((id) => id !== firebaseUser.uid).slice(0, 30);
+    const otherUids = remoteUserIds.filter((id) => id !== firebaseUser.uid).slice(0, 60);
     if (otherUids.length === 0) return undefined;
 
     const unsubs: Unsubscribe[] = [];
@@ -1467,13 +1506,79 @@ export function useAccount() {
     return () => window.clearInterval(timer);
   }, [hasTimedProjects, isFirebaseAdmin, commitShared]);
 
-  const userDirectMessages = useMemo(
-    () =>
-      shared.directMessages.filter(
-        (m) => m.targetUserId === 'all' || m.targetUserId === activeUser.id,
-      ),
-    [shared.directMessages, activeUser.id],
+  const [isRealtimeOnline, setIsRealtimeOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
   );
+  const [cskhClearedBeforeMs, setCskhClearedBeforeMs] = useState<number>(() =>
+    readCskhAutoClearState(activeUser.id).clearedBeforeMs,
+  );
+  const cskhChatOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onOnline = () => setIsRealtimeOnline(true);
+    const onOffline = () => setIsRealtimeOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Kiểm tra mốc xóa 1 chiều tin nhắn CSKH phía người dùng (sau 10 phút rời khung chat)
+  useEffect(() => {
+    const uid = activeUser.id;
+    const checkNow = () => {
+      const { state } = evaluateCskhAutoClear(uid);
+      setCskhClearedBeforeMs(state.clearedBeforeMs);
+    };
+    checkNow();
+    const timer = window.setInterval(() => {
+      if (!cskhChatOpenRef.current) {
+        checkNow();
+      }
+    }, 15_000);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === `vinclub_cskh_user_clear_v1_${uid}`) {
+        setCskhClearedBeforeMs(readCskhAutoClearState(uid).clearedBeforeMs);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [activeUser.id]);
+
+  const notifyCskhOpenChange = useCallback(
+    (isOpen: boolean) => {
+      const uid = activeUser.id;
+      const wasOpen = cskhChatOpenRef.current;
+      cskhChatOpenRef.current = isOpen;
+      if (isOpen) {
+        const { state } = markUserEnteredCskh(uid);
+        setCskhClearedBeforeMs(state.clearedBeforeMs);
+      } else if (wasOpen) {
+        const next = markUserLeftCskh(uid);
+        setCskhClearedBeforeMs(next.clearedBeforeMs);
+      }
+    },
+    [activeUser.id],
+  );
+
+  const userDirectMessages = useMemo(() => {
+    const regMs = parseRegisteredAtMs(activeUser.registeredAt);
+    const isSeedDemoUser = activeUser.id === 'u-nam' || activeUser.id === 'u-linh' || activeUser.id === 'u-hung';
+    return shared.directMessages.filter((m) => {
+      if (m.targetUserId === activeUser.id) return true;
+      if (m.targetUserId !== 'all') return false;
+      if (!isSeedDemoUser && m.id.startsWith('dm-seed-')) return false;
+      // Chỉ hiển thị thông báo chung phát sinh TỪ SAU thời điểm hội viên đăng ký
+      if (!isSeedDemoUser && regMs > 0 && m.createdAt < regMs - 60_000) return false;
+      return true;
+    });
+  }, [shared.directMessages, activeUser.id, activeUser.registeredAt]);
 
   const unreadNotificationCount = useMemo(
     () =>
@@ -1493,9 +1598,14 @@ export function useAccount() {
 
   const totalUnreadDirect = unreadNotificationCount + unreadInboxCount;
 
+  // Phía người dùng: tự động ẩn (xóa 1 chiều) mọi tin nhắn CSKH cũ nếu đã rời khung chat quá 10 phút.
+  // Phía Quản trị viên (admin.cskhMessages) vẫn giữ nguyên 100% lịch sử.
   const userCskhMessages = useMemo(
-    () => shared.cskhMessages.filter((m) => m.userId === activeUser.id),
-    [shared.cskhMessages, activeUser.id],
+    () =>
+      shared.cskhMessages.filter(
+        (m) => m.userId === activeUser.id && m.timestamp > cskhClearedBeforeMs,
+      ),
+    [shared.cskhMessages, activeUser.id, cskhClearedBeforeMs],
   );
 
   const {
@@ -1933,6 +2043,8 @@ export function useAccount() {
     projectStatuses: shared.projectStatuses,
     cskhMessages: userCskhMessages,
     cskhQuickReplies: shared.customerCskhQuickReplies,
+    notifyCskhOpenChange,
+    isRealtimeOnline,
     referralConfig: shared.referralConfig,
     directMessages: userDirectMessages,
     unreadNotificationCount,
@@ -2474,6 +2586,7 @@ export function useAccount() {
         signedContractIds: [],
       };
 
+      const welcomeNotice = buildWelcomeNotification(newId, now);
       commitShared((prev) => {
         const exists = prev.users.some((u) => u.id === newId);
         return {
@@ -2482,6 +2595,12 @@ export function useAccount() {
           users: exists
             ? prev.users.map((u) => (u.id === newId ? { ...u, ...newUser } : u))
             : [newUser, ...prev.users],
+          directMessages: [
+            welcomeNotice,
+            ...prev.directMessages.filter(
+              (m) => m.id !== welcomeNotice.id && m.targetUserId !== newId && !m.id.startsWith('dm-seed-'),
+            ),
+          ],
           cskhMessages: prev.cskhMessages.filter((m) => m.userId !== newId),
           cskhUnreadByAdmin: {
             ...prev.cskhUnreadByAdmin,
@@ -2624,6 +2743,8 @@ export function useAccount() {
       const fbLogin = await signInWithFirebaseUsername(cleanUsername, payload.password);
       if (fbLogin.user) {
         const uid = fbLogin.user.uid;
+        remoteUserIdsRef.current.add(uid);
+        setRemoteUserIds(Array.from(remoteUserIdsRef.current));
         const passwordHash = await hashAccountPassword(payload.password);
         const now = new Date();
         const existingLocal = sharedRef.current.users.find((u) => u.id === uid);

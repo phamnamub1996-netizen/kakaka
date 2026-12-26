@@ -3,7 +3,14 @@ import { Bell, Mail } from 'lucide-react';
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export default function HeroBanner({ slides, interval = 5000, unread = '9+', unreadMail = '0', onAction }) {
+export default function HeroBanner({
+  slides,
+  interval = 5000,
+  unread = '9+',
+  unreadMail = '0',
+  isRealtimeOnline = true,
+  onAction,
+}) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -16,7 +23,7 @@ export default function HeroBanner({ slides, interval = 5000, unread = '9+', unr
   // Pointer enter/leave bao cả hover chuột lẫn nhấn giữ trên màn hình cảm ứng.
   return (
     <header
-      className="relative h-[220px] w-full overflow-hidden bg-brand-deep sm:h-[270px] lg:h-[310px]"
+      className="relative h-[220px] w-full overflow-hidden bg-brand-deep sm:h-[270px] lg:h-[320px]"
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
     >
@@ -45,34 +52,49 @@ export default function HeroBanner({ slides, interval = 5000, unread = '9+', unr
               className="h-14 w-auto object-contain brightness-105 contrast-105 drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] drop-shadow-[0_0_16px_rgba(255,255,255,0.28)] select-none sm:h-16"
             />
           </div>
-        <div className="-mr-2 flex">
-          <button
-            type="button"
-            aria-label={unread && unread !== '0' ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'}
-            onClick={() => onAction('Thông báo')}
-            className="relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15"
-          >
-            <Bell size={24} strokeWidth={1.75} />
-            {unread && unread !== '0' && (
-              <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
-                {unread}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label={unreadMail && unreadMail !== '0' ? `Hộp thư, ${unreadMail} chưa đọc` : 'Hộp thư'}
-            onClick={() => onAction('Hộp thư')}
-            className="relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15"
-          >
-            <Mail size={24} strokeWidth={1.75} />
-            {unreadMail && unreadMail !== '0' && (
-              <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
-                {unreadMail}
-              </span>
-            )}
-          </button>
-        </div>
+          <div className="-mr-2 flex items-center gap-1">
+            <span
+              title={
+                isRealtimeOnline
+                  ? 'Đang đồng bộ thời gian thực trên mọi thiết bị'
+                  : 'Đang ngoại tuyến — sẽ tự động đồng bộ khi có mạng'
+              }
+              className="mr-1 hidden items-center gap-1.5 rounded-full bg-black/35 px-2.5 py-1 text-[11px] font-medium text-white/95 backdrop-blur-xs sm:inline-flex"
+            >
+              <span
+                className={`size-2 rounded-full ${
+                  isRealtimeOnline ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              <span>{isRealtimeOnline ? 'Đồng bộ trực tuyến' : 'Ngoại tuyến'}</span>
+            </span>
+            <button
+              type="button"
+              aria-label={unread && unread !== '0' ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'}
+              onClick={() => onAction('Thông báo')}
+              className="relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15"
+            >
+              <Bell size={24} strokeWidth={1.75} />
+              {unread && unread !== '0' && (
+                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
+                  {unread}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label={unreadMail && unreadMail !== '0' ? `Hộp thư, ${unreadMail} chưa đọc` : 'Hộp thư'}
+              onClick={() => onAction('Hộp thư')}
+              className="relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15"
+            >
+              <Mail size={24} strokeWidth={1.75} />
+              {unreadMail && unreadMail !== '0' && (
+                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[11px] leading-[17px] font-semibold tabular-nums">
+                  {unreadMail}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </div>
 

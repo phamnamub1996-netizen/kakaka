@@ -191,7 +191,26 @@ export default function App() {
     if (chatOpen) {
       setMemberCskhUnread(0);
     }
-  }, [chatOpen]);
+    account.notifyCskhOpenChange(chatOpen);
+  }, [chatOpen, account.notifyCskhOpenChange]);
+
+  useEffect(() => {
+    if (!chatOpen) return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        account.notifyCskhOpenChange(false);
+      } else if (document.visibilityState === 'visible') {
+        account.notifyCskhOpenChange(true);
+      }
+    };
+    const onPageHide = () => account.notifyCskhOpenChange(false);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [chatOpen, account.notifyCskhOpenChange]);
 
   useEffect(() => {
     const onQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -308,6 +327,11 @@ export default function App() {
             </span>
           </div>
         )}
+        {!account.isRealtimeOnline && (
+          <div className="sticky top-0 z-[94] border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900 shadow-xs">
+            Mất kết nối mạng — mọi thay đổi sẽ tự động đồng bộ thời gian thực ngay khi kết nối lại.
+          </div>
+        )}
         <div className="relative h-full w-full overflow-hidden">
         {!account.isAuthenticated && !adminOpen ? (
           <AuthPortal
@@ -334,6 +358,7 @@ export default function App() {
                 slides={heroSlides}
                 unread={account.unreadNotificationCount > 0 ? String(account.unreadNotificationCount) : '0'}
                 unreadMail={account.unreadInboxCount > 0 ? String(account.unreadInboxCount) : '0'}
+                isRealtimeOnline={account.isRealtimeOnline}
                 onAction={(label) => {
                   if (label === 'Thông báo') {
                     setHomeView('notifications');
