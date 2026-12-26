@@ -198,6 +198,10 @@ export interface ChatConversation {
   status: 'open' | 'scheduled' | 'resolved';
   lastUpdated: string;
   lastActivityTs?: number;
+  /** Mốc thời gian đăng ký (epoch ms) */
+  registeredAtMs?: number;
+  /** True khi là thành viên mới đăng ký chưa được Admin đánh dấu đã xem */
+  isNewMember?: boolean;
   profile: RegisteredUserProfile;
   messages: ChatMessage[];
   /** Bản ghi hội viên VinClub đầy đủ */
@@ -263,6 +267,8 @@ export interface AdminNotification {
   pendingKyc?: {
     userId: string;
   };
+  /** Gắn ID thành viên mới đăng ký để mở nhanh Hồ sơ hội viên hoặc Nhắn tin CSKH */
+  newMemberUserId?: string;
 }
 
 export interface ServerCronStatus {

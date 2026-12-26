@@ -1,6 +1,8 @@
 import { getTierForPoints } from '../../data/account';
 import { parseProfitRateNum } from '../../data/projects';
+import { BOOTSTRAP_ADMIN_UID } from '../../firebase';
 import { formatVnd } from '../../lib/format';
+import { isReservedAdminUsername } from '../../lib/passwordAuth';
 import { computeLockedProjectBalance, DAILY_INTEREST_TIER_LABELS } from '../../services/dailyInterestService';
 import type {
   AdminAuditLogRecord,
@@ -211,12 +213,47 @@ export function mapProjectToPropertyItem(
   };
 }
 
+export const SEED_DEMO_USER_IDS = new Set(['u-nam', 'u-linh', 'u-hung', 'u-anh']);
+
+export function isSystemOrSeedUser(user: AdminUserRecord): boolean {
+  return (
+    SEED_DEMO_USER_IDS.has(user.id) ||
+    user.id === BOOTSTRAP_ADMIN_UID ||
+    isReservedAdminUsername(user.username || '')
+  );
+}
+
+export function parseRegistrationEpochMs(user: AdminUserRecord): number {
+  if (typeof user.createdAtMs === 'number' && Number.isFinite(user.createdAtMs) && user.createdAtMs > 0) {
+    return user.createdAtMs;
+  }
+  const raw = (user.registeredAt || '').trim();
+  if (!raw) return 0;
+  // Format "YYYY-MM-DD HH:mm" or "YYYY-MM-DD"
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[\sT](\d{2}):(\d{2}))?/);
+  if (isoMatch) {
+    const [, y, m, d, hh = '00', mm = '00'] = isoMatch;
+    const ms = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), 0).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  // Format "DD/MM/YYYY" with optional time
+  const vnMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/);
+  if (vnMatch) {
+    const [, d, m, y, hh = '00', mm = '00'] = vnMatch;
+    const ms = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), 0).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function mapUserToConversation(
   user: AdminUserRecord,
   allCskhMessages: CskhChatMessage[],
   allDirectMessages: DirectInboxMessage[],
   unreadCount: number,
   uiMeta: AdminUiLocalMeta,
+  readNotificationIds: readonly string[] = [],
 ): ChatConversation {
   const userMsgs = allCskhMessages
     .filter((m) => m.userId === user.id)
@@ -246,8 +283,25 @@ export function mapUserToConversation(
     : `${tierLabel} · ${formatVnd(user.points)}`;
 
   const lastMsg = userMsgs[userMsgs.length - 1];
-  const lastActivityTs = lastMsg?.timestamp ?? 0;
-  const lastUpdated = lastMsg?.timeLabel || user.registeredAt || 'Mới đăng ký';
+  const registeredAtMs = parseRegistrationEpochMs(user);
+  const lastActivityTs = Math.max(lastMsg?.timestamp ?? 0, registeredAtMs);
+  let lastUpdated = lastMsg?.timeLabel || '';
+  if (!lastUpdated && registeredAtMs > 0) {
+    const regDate = new Date(registeredAtMs);
+    const nowDate = new Date();
+    const isSameDay =
+      regDate.getFullYear() === nowDate.getFullYear() &&
+      regDate.getMonth() === nowDate.getMonth() &&
+      regDate.getDate() === nowDate.getDate();
+    lastUpdated = isSameDay
+      ? regDate.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+      : `${String(regDate.getDate()).padStart(2, '0')}/${String(regDate.getMonth() + 1).padStart(2, '0')}`;
+  }
+  if (!lastUpdated) {
+    lastUpdated = user.registeredAt || 'Mới ĐK';
+  }
+  const isNewMember =
+    !isSystemOrSeedUser(user) && !readNotificationIds.includes(`reg-user-${user.id}`);
 
   const mailbox: UserMailItem[] = allDirectMessages
     .filter(
@@ -338,6 +392,8 @@ export function mapUserToConversation(
     status: unreadCount > 0 ? 'open' : 'resolved',
     lastUpdated,
     lastActivityTs,
+    registeredAtMs,
+    isNewMember,
     profile: {
       userCode: user.memberCode || user.id,
       email: user.info?.email || '',
@@ -521,9 +577,12 @@ export function buildLiveAdminNotifications(params: {
       }
     }
 
-    // 5. Tài khoản hội viên đăng ký
+    // 5. Thông báo thành viên mới đăng ký (hiển thị nổi bật chưa đọc trên Chuông thông báo)
     const regId = `reg-user-${user.id}`;
     if (!dismissedSet.has(regId)) {
+      const isSeedOrSystem = isSystemOrSeedUser(user);
+      const regMs = parseRegistrationEpochMs(user);
+      const isRead = isSeedOrSystem ? true : readSet.has(regId);
       const primaryCard = getPrimaryCard(user);
       items.push({
         id: regId,
@@ -531,22 +590,30 @@ export function buildLiveAdminNotifications(params: {
         userName: user.fullName,
         userInitials: initials,
         avatarColor,
-        title: `Hội viên: ${user.fullName}`,
+        title: isSeedOrSystem
+          ? `Hội viên: ${user.fullName}`
+          : `Thành viên mới đăng ký: ${user.fullName}`,
         preview: [
-          user.memberCode,
-          user.phone,
+          user.username ? `@${user.username}` : null,
+          user.phone ? `SĐT: ${user.phone}` : null,
+          user.memberCode ? `Mã HV: ${user.memberCode}` : null,
+          user.referralCode ? `Mã GT: ${user.referralCode}` : null,
           primaryCard ? `${primaryCard.bank} · ${formatUnmaskedBankNumber(primaryCard)}` : null,
         ]
           .filter(Boolean)
           .join(' · '),
-        timestamp: user.registeredAt || 'Đã đăng ký',
-        createdAt: 1000,
-        read: readSet.has(regId) || true,
+        timestamp:
+          regMs > 0
+            ? new Date(regMs).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+            : user.registeredAt || 'Vừa ĐK',
+        createdAt: !isRead ? Math.max(regMs, Date.now()) + 4_000_000 : regMs || 1000,
+        read: isRead,
         target: {
           kind: 'user_profile',
           conversationId: user.id,
           section: 'account',
         },
+        newMemberUserId: isSeedOrSystem ? undefined : user.id,
       });
     }
   }

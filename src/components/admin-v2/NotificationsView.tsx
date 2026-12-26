@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Trash2,
   UserCheck,
+  UserRound,
 } from 'lucide-react';
 import type {
   AdminNotification,
@@ -20,6 +21,7 @@ import type {
 interface NotificationsViewProps {
   notifications: AdminNotification[];
   onSelectNotification: (notification: AdminNotification) => void;
+  onOpenNewMemberChat?: (userId: string, notifId: string) => void;
   onApproveTx?: (userId: string, entryId: string) => void;
   onRejectTx?: (userId: string, entryId: string) => void;
   onMarkAllRead: () => void;
@@ -46,7 +48,7 @@ function getTypeMeta(
       };
     case 'account_registered':
       return {
-        label: isVi ? 'Hội viên' : 'Member',
+        label: isVi ? 'Thành viên mới' : 'New Member',
         accentClass: 'text-[#1BB97D]',
         Icon: UserCheck,
       };
@@ -94,12 +96,13 @@ function getDestinationHint(
   if (target.section === 'history') {
     return isVi ? 'Xem lịch sử & duyệt' : 'Open history';
   }
-  return isVi ? 'Mở hồ sơ tài khoản' : 'Open account profile';
+  return isVi ? 'Chuyển tới Hội viên & Tin nhắn' : 'Open in Members & Messages';
 }
 
 export function NotificationsView({
   notifications,
   onSelectNotification,
+  onOpenNewMemberChat,
   onApproveTx,
   onRejectTx,
   onMarkAllRead,
@@ -138,7 +141,7 @@ export function NotificationsView({
   const tabs: { id: NotificationFilter; label: string }[] = [
     { id: 'all', label: isVi ? 'Tất cả' : 'All' },
     { id: 'chat', label: isVi ? 'Tin nhắn' : 'Messages' },
-    { id: 'account', label: isVi ? 'Tài khoản & KYC' : 'Accounts & KYC' },
+    { id: 'account', label: isVi ? 'Thành viên & KYC' : 'Members & KYC' },
     { id: 'other', label: isVi ? 'Nạp/Rút & Dự án' : 'Finance & More' },
   ];
 
@@ -270,9 +273,9 @@ export function NotificationsView({
                 </div>
 
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
                     <p
-                      className={`text-sm truncate ${
+                      className={`text-sm line-clamp-2 leading-snug ${
                         item.read
                           ? 'font-semibold text-slate-200'
                           : 'font-bold text-white'
@@ -280,7 +283,7 @@ export function NotificationsView({
                     >
                       {item.title}
                     </p>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0 pt-0.5">
                       {item.timestamp}
                     </span>
                   </div>
@@ -317,6 +320,32 @@ export function NotificationsView({
                       >
                         {isVi ? 'Từ chối' : 'Reject'}
                       </button>
+                    </div>
+                  )}
+
+                  {item.type === 'account_registered' && item.newMemberUserId && (
+                    <div
+                      className="flex flex-wrap items-center gap-2 pt-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectNotification(item)}
+                        className="h-8 px-3 rounded-xl bg-[#1BB97D] hover:bg-[#22CE8D] text-[#0E1726] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap touch-manipulation"
+                      >
+                        <UserRound className="w-3.5 h-3.5" />
+                        <span>{isVi ? 'Hồ sơ hội viên' : 'Member Profile'}</span>
+                      </button>
+                      {onOpenNewMemberChat && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenNewMemberChat(item.newMemberUserId!, item.id)}
+                          className="h-8 px-3 rounded-xl bg-[#584CF4]/25 hover:bg-[#584CF4]/40 border border-[#584CF4]/40 text-[#C4C0FF] hover:text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap touch-manipulation"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>{isVi ? 'Nhắn tin ngay' : 'Chat Now'}</span>
+                        </button>
+                      )}
                     </div>
                   )}
 

@@ -261,6 +261,8 @@ export interface AdminUserRecord {
   passwordHash?: string | null;
   referralCode?: string;
   registeredAt: string;
+  /** Mốc thời gian đăng ký chính xác (epoch ms) để xếp thứ tự thành viên mới và chuông thông báo */
+  createdAtMs?: number;
   memberCode: string;
   avatarUrl: string | null;
   points: number;

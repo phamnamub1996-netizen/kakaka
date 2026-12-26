@@ -692,6 +692,46 @@ export function UserProfilePage({
             </h4>
 
             <div className="divide-y divide-white/6">
+              {(vinclubUser?.username || vinclubUser?.referralCode || profile.registeredAt) && (
+                <div className="py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Clock className="w-4 h-4 text-[#7D75FF] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] text-slate-400">
+                        {isVi ? 'Thông tin đăng ký thành viên' : 'Registration Details'}
+                      </p>
+                      <p className="text-xs sm:text-sm font-semibold text-white break-words">
+                        {[
+                          vinclubUser?.username ? `@${vinclubUser.username}` : null,
+                          vinclubUser?.referralCode ? `Mã GT: ${vinclubUser.referralCode}` : null,
+                          profile.registeredAt ? `ĐK: ${profile.registeredAt}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                  </div>
+                  {vinclubUser?.username && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(vinclubUser.username, 'username')}
+                      className="min-h-[38px] px-3 rounded-xl bg-[#2E3054] text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>
+                        {copiedLabel === 'username'
+                          ? isVi
+                            ? 'Đã chép'
+                            : 'Copied'
+                          : isVi
+                            ? 'Sao chép'
+                            : 'Copy'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Phone className="w-4 h-4 text-[#1BB97D] shrink-0" />

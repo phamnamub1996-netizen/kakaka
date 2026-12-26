@@ -237,6 +237,9 @@ export function firestoreDocToAdminUser(
     passwordMask: '••••••••',
     referralCode: clampStr(data.referralCode, 40, '') || existingLocal?.referralCode || '',
     registeredAt: clampStr(data.registeredAt, 40, ''),
+    createdAtMs: data.createdAt
+      ? timestampToMillis(data.createdAt)
+      : existingLocal?.createdAtMs,
     memberCode: clampStr(data.memberCode, 32, `VC-${uid.slice(0, 8).toUpperCase()}`),
     avatarUrl:
       typeof data.avatarUrl === 'string' && isSafeDisplayImage(data.avatarUrl, 140_000)

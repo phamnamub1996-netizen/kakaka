@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Account } from '../../hooks/useAccount';
 import { formatVnd } from '../../lib/format';
+import { sendSystemPushNotification } from '../../lib/pwaPush';
 import { playSoftNotificationChime } from '../../lib/soundAlert';
 import {
   buildUserSyncSnapshot,
@@ -53,6 +54,9 @@ import type {
 import {
   buildLiveAdminNotifications,
   formatCompactVnd,
+  getAvatarColorForId,
+  getUserInitials,
+  isSystemOrSeedUser,
   mapProjectToPropertyItem,
   mapUserToConversation,
   type AdminUiLocalMeta,
@@ -273,16 +277,35 @@ export default function AdminPortalV2({
             admin.directMessages,
             admin.cskhUnreadByAdmin[user.id] ?? 0,
             uiMeta,
+            readNotificationIds,
           ),
         )
         .sort((a, b) => {
+          const aNew = a.isNewMember ? 1 : 0;
+          const bNew = b.isNewMember ? 1 : 0;
+          if (aNew !== bNew) return bNew - aNew;
           if (a.unreadCount !== b.unreadCount) return b.unreadCount - a.unreadCount;
-          const aPending = a.vinclubUser?.history.some((h) => h.status === 'pending') ? 1 : 0;
-          const bPending = b.vinclubUser?.history.some((h) => h.status === 'pending') ? 1 : 0;
+          const aPending =
+            a.vinclubUser?.history.some((h) => h.status === 'pending') ||
+            a.vinclubUser?.kyc.status === 'pending'
+              ? 1
+              : 0;
+          const bPending =
+            b.vinclubUser?.history.some((h) => h.status === 'pending') ||
+            b.vinclubUser?.kyc.status === 'pending'
+              ? 1
+              : 0;
           if (aPending !== bPending) return bPending - aPending;
           return (b.lastActivityTs ?? 0) - (a.lastActivityTs ?? 0);
         }),
-    [admin.users, admin.cskhMessages, admin.directMessages, admin.cskhUnreadByAdmin, uiMeta],
+    [
+      admin.users,
+      admin.cskhMessages,
+      admin.directMessages,
+      admin.cskhUnreadByAdmin,
+      uiMeta,
+      readNotificationIds,
+    ],
   );
 
   // Live mapped Notifications
@@ -322,6 +345,8 @@ export default function AdminPortalV2({
   propertiesRef.current = properties;
   const notificationsRef = useRef(notifications);
   notificationsRef.current = notifications;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
 
   // Chime when new pending requests or CSKH messages arrive
   const totalUnreadCskh = useMemo(
@@ -345,6 +370,68 @@ export default function AdminPortalV2({
     }
     prevAlertTotalRef.current = current;
   }, [totalUnreadCskh, pendingActionCount]);
+
+  // Phát hiện thành viên mới đăng ký theo thời gian thực -> rung chuông, thông báo toast, PWA Push & đồng bộ bridge
+  const seenUserIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!account.isAdminAccess) return;
+
+    if (seenUserIdsRef.current === null) {
+      seenUserIdsRef.current = new Set(admin.users.map((u) => u.id));
+      return;
+    }
+
+    const newlyRegistered = admin.users.filter(
+      (u) => !seenUserIdsRef.current!.has(u.id) && !isSystemOrSeedUser(u),
+    );
+    admin.users.forEach((u) => seenUserIdsRef.current!.add(u.id));
+
+    if (newlyRegistered.length === 0) return;
+
+    playSoftNotificationChime();
+    for (const u of newlyRegistered) {
+      const displayName = u.fullName || u.username || 'Thành viên mới';
+      const detailParts = [
+        u.username ? `@${u.username}` : null,
+        u.phone ? `SĐT ${u.phone}` : null,
+        u.memberCode ? `Mã HV ${u.memberCode}` : null,
+        u.referralCode ? `Mã GT ${u.referralCode}` : null,
+      ].filter(Boolean);
+
+      onNotifyRef.current(
+        `Thành viên mới đăng ký: ${displayName}${u.phone ? ` (${u.phone})` : ''} — đã chuyển vào mục Hội viên & Tin nhắn`,
+      );
+
+      void sendSystemPushNotification({
+        title: `Thành viên mới đăng ký: ${displayName}`,
+        body:
+          detailParts.join(' · ') ||
+          'Thông tin thành viên mới đã được chuyển trực tiếp vào mục Hội viên & Tin nhắn.',
+        tag: `reg-user-${u.id}`,
+        url: '/admin',
+        action: 'notifications',
+      });
+
+      userSyncBridge.emitNotificationSynced({
+        id: `reg-user-${u.id}`,
+        type: 'account_registered',
+        userName: displayName,
+        userInitials: getUserInitials(displayName),
+        avatarColor: getAvatarColorForId(u.id),
+        title: `Thành viên mới đăng ký: ${displayName}`,
+        preview: detailParts.join(' · '),
+        timestamp: u.registeredAt || 'Vừa đăng ký',
+        createdAt: u.createdAtMs || Date.now(),
+        read: false,
+        target: {
+          kind: 'user_profile',
+          conversationId: u.id,
+          section: 'account',
+        },
+        newMemberUserId: u.id,
+      });
+    }
+  }, [account.isAdminAccess, admin.users]);
 
   // Register live 2-way ANH_LEO_USER_SYNC_V1 bridge providers & inbound handlers
   useEffect(() => {
@@ -402,6 +489,48 @@ export default function AdminPortalV2({
 
       if (event.type === 'user:notifications:request_snapshot') {
         userSyncBridge.emitNotificationsSnapshot(notificationsRef.current);
+        return;
+      }
+
+      if (event.type === 'user:account:upsert' && event.originApp !== 'vinclub-member') {
+        const p = event.payload;
+        const displayName = (p.userName || p.userCode || 'Thành viên mới').trim();
+        const key = (p.userCode || '').trim().toLowerCase();
+        const matchedConv = conversationsRef.current.find(
+          (c) =>
+            (key && c.profile.userCode.toLowerCase() === key) ||
+            (p.userPhone && c.userPhone.replace(/\s+/g, '') === p.userPhone.replace(/\s+/g, '')),
+        );
+        const extAlert: AdminNotification = {
+          id: `ext-reg-${p.userCode || Date.now()}`,
+          type: 'account_registered',
+          userName: displayName,
+          userInitials: getUserInitials(displayName),
+          avatarColor: getAvatarColorForId(p.userCode || displayName),
+          title: `Thành viên mới đăng ký: ${displayName}`,
+          preview: [
+            p.userPhone ? `SĐT: ${p.userPhone}` : null,
+            p.userCode ? `Mã HV: ${p.userCode}` : null,
+            p.bankName ? `${p.bankName}${p.bankAccountNumber ? ` · ${p.bankAccountNumber}` : ''}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          timestamp: p.registeredAt || nowTime,
+          createdAt: Date.now() + 2_500_000,
+          read: false,
+          target: {
+            kind: 'user_profile',
+            conversationId: matchedConv?.id ?? conversationsRef.current[0]?.id ?? '',
+            section: 'account',
+          },
+          newMemberUserId: matchedConv?.id,
+        };
+        playSoftNotificationChime();
+        onNotifyRef.current(`Thành viên mới đăng ký: ${displayName}`);
+        setExternalNotifications((prev) => [
+          extAlert,
+          ...prev.filter((item) => item.id !== extAlert.id),
+        ].slice(0, 20));
         return;
       }
 
@@ -476,6 +605,7 @@ export default function AdminPortalV2({
   const totalWalletBalance = admin.users.reduce((sum, u) => sum + (u.points || 0), 0);
   const openPackagesCount = properties.filter((p) => p.status === 'active').length;
   const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
+  const newMembersCount = conversations.filter((c) => c.isNewMember).length;
 
   const hasActiveAdvancedFilters =
     filters.maxPrice < 500_000_000 ||
@@ -646,6 +776,8 @@ export default function AdminPortalV2({
   const handleSelectConversation = (id: string) => {
     setActiveConversationId(id);
     admin.markAdminThreadRead(id);
+    const regNotifId = `reg-user-${id}`;
+    setReadNotificationIds((prev) => (prev.includes(regNotifId) ? prev : [...prev, regNotifId]));
     const conv = conversations.find((c) => c.id === id);
     if (conv) {
       userSyncBridge.emitChatRead(conv.profile.userCode, id);
@@ -924,6 +1056,19 @@ export default function AdminPortalV2({
     }
   };
 
+  const handleOpenNewMemberChat = (userId: string, notifId: string) => {
+    const regId = `reg-user-${userId}`;
+    setReadNotificationIds((prev) => {
+      const next = new Set(prev);
+      next.add(notifId);
+      next.add(regId);
+      return Array.from(next);
+    });
+    setActiveTab('messages');
+    setProfileNavRequest(null);
+    handleSelectConversation(userId);
+  };
+
   const handleMarkAllNotificationsRead = () => {
     setReadNotificationIds((prev) =>
       Array.from(new Set([...prev, ...notifications.map((n) => n.id)])),
@@ -1056,7 +1201,7 @@ export default function AdminPortalV2({
         onOpenQuickMenu={() => setQuickMenuOpen(true)}
         onAddProperty={openAddForm}
         onOpenLayerStudio={() => openStudioFor(null)}
-        unreadCount={totalUnreadCskh}
+        unreadCount={totalUnreadCskh + newMembersCount}
         unreadNotificationsCount={unreadNotificationsCount}
         language={language}
       />
@@ -1135,7 +1280,7 @@ export default function AdminPortalV2({
               >
                 <p className="text-xs text-slate-400 truncate">{t.kpiInquiries}</p>
                 <p className="text-lg font-bold text-[#F46B5B] font-mono tabular-nums mt-0.5">
-                  {pendingActionCount + totalUnreadCskh}
+                  {unreadNotificationsCount}
                 </p>
               </button>
             </div>
@@ -1327,6 +1472,7 @@ export default function AdminPortalV2({
             <NotificationsView
               notifications={notifications}
               onSelectNotification={handleSelectNotification}
+              onOpenNewMemberChat={handleOpenNewMemberChat}
               onApproveTx={handleApproveTx}
               onRejectTx={handleRejectTx}
               onMarkAllRead={handleMarkAllNotificationsRead}

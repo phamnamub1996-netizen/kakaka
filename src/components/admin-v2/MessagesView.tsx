@@ -122,7 +122,7 @@ export function MessagesView({
 }: MessagesViewProps) {
   const isVi = language === 'vi';
   const [userSearch, setUserSearch] = useState('');
-  const [listFilter, setListFilter] = useState<'all' | 'unread' | 'pending'>('all');
+  const [listFilter, setListFilter] = useState<'all' | 'new' | 'unread' | 'pending'>('all');
   const [draftText, setDraftText] = useState('');
   const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [compressingImg, setCompressingImg] = useState(false);
@@ -155,9 +155,15 @@ export function MessagesView({
     [conversations, activeConversationId],
   );
 
+  const newMembersCount = useMemo(
+    () => conversations.filter((c) => c.isNewMember).length,
+    [conversations],
+  );
+
   const filteredConversations = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return conversations.filter((c) => {
+      if (listFilter === 'new' && !c.isNewMember) return false;
       if (listFilter === 'unread' && c.unreadCount <= 0) return false;
       if (listFilter === 'pending') {
         const hasPendingTx = Boolean(
@@ -172,6 +178,8 @@ export function MessagesView({
         c.propertyTitle.toLowerCase().includes(q) ||
         c.userPhone.toLowerCase().includes(q) ||
         c.profile.userCode.toLowerCase().includes(q) ||
+        (c.vinclubUser?.username?.toLowerCase().includes(q) ?? false) ||
+        (c.vinclubUser?.referralCode?.toLowerCase().includes(q) ?? false) ||
         (c.profile.bankAccountNumber?.toLowerCase().includes(q) ?? false)
       );
     });
@@ -350,25 +358,33 @@ export function MessagesView({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
             {(
               [
-                { id: 'all', label: isVi ? 'Tất cả hội viên' : 'All' },
-                { id: 'unread', label: isVi ? 'Tin chưa đọc' : 'Unread Chat' },
-                { id: 'pending', label: isVi ? 'Chờ duyệt Nạp/Rút/KYC' : 'Pending Approval' },
+                { id: 'all', label: isVi ? 'Tất cả hội viên' : 'All', badge: 0 },
+                { id: 'new', label: isVi ? 'Thành viên mới' : 'New Members', badge: newMembersCount },
+                { id: 'unread', label: isVi ? 'Tin chưa đọc' : 'Unread Chat', badge: 0 },
+                { id: 'pending', label: isVi ? 'Chờ duyệt Nạp/Rút/KYC' : 'Pending Approval', badge: 0 },
               ] as const
             ).map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setListFilter(f.id)}
-                className={`h-8 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`h-8 px-3 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   listFilter === f.id
                     ? 'bg-[#584CF4] text-white'
-                    : 'bg-[#252642] text-slate-300 hover:bg-[#2E3054]'
+                    : f.id === 'new' && f.badge > 0
+                      ? 'bg-[#1BB97D]/15 text-[#3BE3A5] border border-[#1BB97D]/35 hover:bg-[#1BB97D]/25'
+                      : 'bg-[#252642] text-slate-300 hover:bg-[#2E3054]'
                 }`}
               >
-                {f.label}
+                <span>{f.label}</span>
+                {f.badge > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#1BB97D] text-[#0E1726] text-[10px] font-mono font-extrabold inline-flex items-center justify-center tabular-nums">
+                    {f.badge}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -385,15 +401,29 @@ export function MessagesView({
           ) : (
             filteredConversations.map((conv) => {
               const lastMsg = conv.messages[conv.messages.length - 1];
+              const regSummaryParts = [
+                conv.vinclubUser?.username ? `@${conv.vinclubUser.username}` : null,
+                conv.userPhone && conv.userPhone !== 'Chưa cập nhật'
+                  ? `SĐT ${conv.userPhone}`
+                  : null,
+                conv.vinclubUser?.referralCode
+                  ? `Mã GT ${conv.vinclubUser.referralCode}`
+                  : null,
+              ].filter(Boolean);
+
               const previewText = lastMsg
                 ? lastMsg.imageUrl && !lastMsg.text
                   ? isVi
                     ? '[Hình ảnh]'
                     : '[Image]'
                   : lastMsg.text || ''
-                : isVi
-                  ? 'Chưa có tin nhắn CSKH · Bấm để chat trực tiếp'
-                  : 'No messages yet · Tap to start live chat';
+                : conv.isNewMember
+                  ? isVi
+                    ? `Thành viên mới đăng ký${regSummaryParts.length ? ` · ${regSummaryParts.join(' · ')}` : ''}`
+                    : `Newly registered member${regSummaryParts.length ? ` · ${regSummaryParts.join(' · ')}` : ''}`
+                  : isVi
+                    ? 'Chưa có tin nhắn CSKH · Bấm để chat trực tiếp'
+                    : 'No messages yet · Tap to start live chat';
 
               const pendingTxCount =
                 conv.vinclubUser?.history.filter((h) => h.status === 'pending').length ?? 0;
@@ -416,7 +446,11 @@ export function MessagesView({
                       onSelectConversation(conv.id);
                     }
                   }}
-                  className="w-full min-h-[78px] p-3.5 rounded-[22px] bg-[#252642] hover:bg-[#2C2E50] active:scale-[0.99] flex items-center gap-3.5 text-left transition-all cursor-pointer touch-manipulation"
+                  className={`w-full min-h-[78px] p-3.5 rounded-[22px] hover:bg-[#2C2E50] active:scale-[0.99] flex items-center gap-3.5 text-left transition-all cursor-pointer touch-manipulation ${
+                    conv.isNewMember
+                      ? 'bg-[#1F2A3E] ring-1 ring-[#1BB97D]/45'
+                      : 'bg-[#252642]'
+                  }`}
                 >
                   <span
                     style={{ backgroundColor: conv.avatarColor }}
@@ -430,31 +464,45 @@ export function MessagesView({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[15px] font-bold text-white truncate">
-                          {conv.userName}
-                        </span>
-                        {conv.profile.accountDisabled && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#F46B5B]/20 text-[#F46B5B] text-[9px] font-bold shrink-0">
-                            KHÓA
-                          </span>
-                        )}
-                        {pendingTxCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold shrink-0">
-                            {pendingTxCount} CHỜ DUYỆT
-                          </span>
-                        )}
-                      </div>
+                      <span className="text-[14px] sm:text-[15px] font-bold text-white truncate min-w-0">
+                        {conv.userName}
+                      </span>
                       <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
                         {conv.lastUpdated}
                       </span>
                     </div>
 
+                    {(conv.isNewMember || conv.profile.accountDisabled || pendingTxCount > 0) && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        {conv.isNewMember && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#1BB97D]/20 border border-[#1BB97D]/40 text-[#3BE3A5] text-[10px] font-extrabold leading-none shrink-0 whitespace-nowrap">
+                            {isVi ? 'MỚI ĐĂNG KÝ' : 'NEW MEMBER'}
+                          </span>
+                        )}
+                        {conv.profile.accountDisabled && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#F46B5B]/20 text-[#F46B5B] text-[10px] font-bold leading-none shrink-0">
+                            KHÓA
+                          </span>
+                        )}
+                        {pendingTxCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-bold leading-none shrink-0">
+                            {pendingTxCount} CHỜ DUYỆT
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     <p className="text-[11px] font-medium text-[#38BDF8] truncate mt-0.5">
                       {conv.propertyTitle}
                     </p>
 
-                    <p className="text-xs text-slate-300/80 truncate mt-0.5">
+                    <p
+                      className={`text-xs truncate mt-0.5 ${
+                        conv.isNewMember && !lastMsg
+                          ? 'text-[#3BE3A5] font-medium'
+                          : 'text-slate-300/80'
+                      }`}
+                    >
                       {lastMsg?.sender === 'admin' ? `${isVi ? 'Bạn: ' : 'You: '}` : ''}
                       {previewText}
                     </p>
