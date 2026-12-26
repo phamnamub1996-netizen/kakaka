@@ -85,12 +85,11 @@ export const DEFAULT_POEM = [
   'Chẳng còn nông nổi buổi ban đầu,',
   'Thương nhau lặng lẽ, nghĩa bền lâu.',
   'Tóc dẫu pha sương theo năm tháng,',
-  'Chạm tay vẫn ấm trọn đêm sâu',
+  'Chạm tay vẫn ấm trọn đêm sâu.',
 ].join('\n');
 
 export const PRESET_MESSAGES: string[] = [
   DEFAULT_POEM,
-  'Yêu thương lan tỏa muôn nơi ✨',
   'Chạm nhẹ một nhịp, vỡ òa ngàn ánh sáng',
   'Trái tim rực rỡ như triệu vì sao ♥',
   'Gửi trọn vẹn yêu thương đến bạn',
