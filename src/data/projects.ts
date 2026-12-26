@@ -1,10 +1,3 @@
-import heroCity from '../assets/hero-city.svg';
-import heroCoast from '../assets/hero-coast.svg';
-import heroTrain from '../assets/hero-train.jpg';
-import newsVinfast from '../assets/news-vinfast.jpg';
-import fundEcosystemSkyline from '../assets/images/fund_ecosystem_skyline_1798190930302.jpg';
-import fundGreenEnergy from '../assets/images/fund_green_energy_1798190927268.jpg';
-import fundTreasuryReserve from '../assets/images/fund_treasury_reserve_1798190926337.jpg';
 import type { InvestmentBrand, InvestmentProject } from '../types';
 
 export const vinhomesProjects: InvestmentProject[] = [
@@ -101,7 +94,8 @@ export const vinfastProjects: InvestmentProject[] = [
     name: 'Hạ tầng Trạm sạc Siêu nhanh V-Green Toàn quốc',
     location: 'Toàn quốc',
     scaleText: '150.000 cổng sạc',
-    image: newsVinfast,
+    image: '/assets/projects/vf-vgreen-charging.webp',
+    panoramaImage: '/assets/projects/vf-vgreen-charging-pano.webp',
     badge: 'ĐANG MỞ ĐẦU TƯ • HẠ TẦNG XANH',
     profitRate: '5,0%',
     durationText: '10 ngày',
@@ -121,7 +115,8 @@ export const vinfastProjects: InvestmentProject[] = [
     name: 'Tổ hợp Sản xuất Pin & Xe điện Thông minh Hải Phòng',
     location: 'Hải Phòng',
     scaleText: 'Quy mô 335 ha',
-    image: heroTrain,
+    image: '/assets/projects/vf-haiphong-ev-hub.webp',
+    panoramaImage: '/assets/projects/vf-haiphong-ev-hub.webp',
     badge: 'ĐANG MỞ ĐẦU TƯ • CÔNG NGHỆ EV',
     profitRate: '6,2%',
     durationText: '15 ngày',
@@ -144,7 +139,8 @@ export const vinpearlProjects: InvestmentProject[] = [
     name: 'Quần thể Nghỉ dưỡng & Giải trí Vinpearl Phú Quốc United Center',
     location: 'Phú Quốc',
     scaleText: 'Quy mô 1.044 ha',
-    image: heroCoast,
+    image: '/assets/projects/vp-phuquoc-united.webp',
+    panoramaImage: '/assets/projects/vp-phuquoc-united.webp',
     badge: 'ĐANG MỞ ĐẦU TƯ • RESORT 5 SAO',
     profitRate: '5,4%',
     durationText: '9 ngày',
@@ -164,7 +160,8 @@ export const vinpearlProjects: InvestmentProject[] = [
     name: 'Tổ hợp Du lịch Biển & Cáp treo Đảo Hòn Tre – Vinpearl Nha Trang',
     location: 'Khánh Hòa',
     scaleText: 'Quy mô 420 ha',
-    image: heroCity,
+    image: '/assets/projects/vp-nhatrang-bay.webp',
+    panoramaImage: '/assets/projects/vp-nhatrang-bay.webp',
     badge: 'ĐANG MỞ ĐẦU TƯ • VỊNH BIỂN',
     profitRate: '4,8%',
     durationText: '7 ngày',
@@ -187,7 +184,8 @@ export const vingroupFundProjects: InvestmentProject[] = [
     name: 'Quỹ Tăng trưởng Hệ sinh thái VinGroup (VGF-GROWTH)',
     location: 'Toàn hệ sinh thái',
     scaleText: 'NAV 12.400 tỷ VNĐ',
-    image: fundEcosystemSkyline,
+    image: '/assets/projects/vgf-ecosystem-growth.webp',
+    panoramaImage: '/assets/projects/vgf-ecosystem-growth-pano.webp',
     badge: 'ĐANG MỞ GÓP VỐN • TĂNG TRƯỞNG',
     profitRate: '5,8%',
     durationText: '10 ngày',
@@ -207,7 +205,8 @@ export const vingroupFundProjects: InvestmentProject[] = [
     name: 'Quỹ Hạ tầng & Chuyển đổi Xanh VinGroup (VGF-GREEN)',
     location: 'Hà Nội · Hải Phòng · TP.HCM',
     scaleText: 'NAV 8.600 tỷ VNĐ',
-    image: fundGreenEnergy,
+    image: '/assets/projects/vgf-green-transition.webp',
+    panoramaImage: '/assets/projects/vgf-green-transition.webp',
     badge: 'ĐANG MỞ GÓP VỐN • ESG XANH',
     profitRate: '6,5%',
     durationText: '14 ngày',
@@ -227,7 +226,8 @@ export const vingroupFundProjects: InvestmentProject[] = [
     name: 'Quỹ Bảo toàn Thanh khoản T+0 VinGroup (VGF-TREASURY)',
     location: 'Quản lý Tập trung',
     scaleText: 'NAV 7.500 tỷ VNĐ',
-    image: fundTreasuryReserve,
+    image: '/assets/projects/vgf-flexible-treasury.webp',
+    panoramaImage: '/assets/projects/vgf-flexible-treasury.webp',
     badge: 'ĐANG MỞ GÓP VỐN • AN TOÀN T+0',
     profitRate: '4,4%',
     durationText: '5 ngày',
@@ -265,9 +265,9 @@ export function formatMinInvestmentText(amount: number): string {
 }
 
 export function getDefaultImageForBrand(brand: InvestmentBrand): string {
-  if (brand === 'VinFast') return newsVinfast;
-  if (brand === 'Vinpearl') return heroCoast;
-  if (brand === 'Quỹ VinGroup') return fundEcosystemSkyline;
+  if (brand === 'VinFast') return '/assets/projects/vf-vgreen-charging.webp';
+  if (brand === 'Vinpearl') return '/assets/projects/vp-phuquoc-united.webp';
+  if (brand === 'Quỹ VinGroup') return '/assets/projects/vgf-ecosystem-growth.webp';
   return '/assets/aistudio/IMG_1858_4bbda68e.jpeg';
 }
 
@@ -282,6 +282,52 @@ export const DEFAULT_PROJECTS: InvestmentProject[] = [
   isOpen: true,
   sortOrder: index,
 }));
+
+const DEFAULT_PROJECT_MAP = new Map<string, InvestmentProject>(
+  DEFAULT_PROJECTS.map((p) => [p.id, p]),
+);
+
+function isBrokenOrLegacyProjectImage(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('/src/assets/')) return true;
+  if (trimmed.startsWith('data:image/svg+xml')) return true;
+  return false;
+}
+
+export function resolveProjectImage(
+  projectId: string,
+  currentImage: unknown,
+  brand: InvestmentBrand,
+): string {
+  if (
+    typeof currentImage === 'string' &&
+    currentImage.trim().length > 0 &&
+    currentImage.length <= 320_000 &&
+    !isBrokenOrLegacyProjectImage(currentImage)
+  ) {
+    return currentImage.trim();
+  }
+  const preset = DEFAULT_PROJECT_MAP.get(projectId);
+  if (preset?.image) return preset.image;
+  return getDefaultImageForBrand(brand);
+}
+
+export function resolveProjectPanorama(
+  projectId: string,
+  currentPanorama: unknown,
+): string | undefined {
+  if (
+    typeof currentPanorama === 'string' &&
+    currentPanorama.trim().length > 0 &&
+    currentPanorama.length <= 320_000 &&
+    !isBrokenOrLegacyProjectImage(currentPanorama)
+  ) {
+    return currentPanorama.trim();
+  }
+  const preset = DEFAULT_PROJECT_MAP.get(projectId);
+  return preset?.panoramaImage;
+}
 
 export const BRAND_LEGAL_ENTITIES: Record<InvestmentBrand, string> = {
   Vinhomes: 'CÔNG TY CỔ PHẦN VINHOMES',

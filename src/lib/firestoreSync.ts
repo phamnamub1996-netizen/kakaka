@@ -18,8 +18,9 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   formatMinInvestmentText,
   formatProfitRateStr,
-  getDefaultImageForBrand,
   parseProfitRateNum,
+  resolveProjectImage,
+  resolveProjectPanorama,
 } from '../data/projects';
 import type {
   AdminAuditLogRecord,
@@ -1108,20 +1109,16 @@ function normalizeProjectBrand(raw: unknown): InvestmentBrand {
     : 'Vinhomes';
 }
 
-function sanitizeProjectImage(raw: unknown, brand: InvestmentBrand): string {
-  if (typeof raw === 'string' && raw.trim().length > 0 && raw.length <= 320_000) {
-    return raw.trim();
-  }
-  const fallback = getDefaultImageForBrand(brand);
-  if (fallback.length <= 320_000) return fallback;
-  return '/assets/aistudio/IMG_1858_4bbda68e.jpeg';
+function sanitizeProjectImage(
+  raw: unknown,
+  brand: InvestmentBrand,
+  projectId = '',
+): string {
+  return resolveProjectImage(projectId, raw, brand);
 }
 
-function sanitizeProjectPanorama(raw: unknown): string | undefined {
-  if (typeof raw === 'string' && raw.trim().length > 0 && raw.length <= 320_000) {
-    return raw.trim();
-  }
-  return undefined;
+function sanitizeProjectPanorama(raw: unknown, projectId = ''): string | undefined {
+  return resolveProjectPanorama(projectId, raw);
 }
 
 export function firestoreDocToProject(
@@ -1129,6 +1126,7 @@ export function firestoreDocToProject(
   data: Record<string, unknown>,
 ): InvestmentProject {
   const brand = normalizeProjectBrand(data.brand);
+  const resolvedId = clampStr(data.id, 128, id);
   const profitRateNum =
     typeof data.profitRateNum === 'number' && Number.isFinite(data.profitRateNum) && data.profitRateNum > 0
       ? data.profitRateNum
@@ -1155,13 +1153,13 @@ export function firestoreDocToProject(
       : 50;
 
   return {
-    id: clampStr(data.id, 128, id),
+    id: resolvedId,
     brand,
     name: clampStr(data.name, 200, 'Gói dự án VinClub'),
     location: clampStr(data.location, 120, 'Việt Nam'),
     scaleText: clampStr(data.scaleText, 120, 'Đang cập nhật'),
-    image: sanitizeProjectImage(data.image, brand),
-    panoramaImage: sanitizeProjectPanorama(data.panoramaImage),
+    image: sanitizeProjectImage(data.image, brand, resolvedId),
+    panoramaImage: sanitizeProjectPanorama(data.panoramaImage, resolvedId),
     badge: clampStr(data.badge, 120, `ĐANG MỞ ĐẦU TƯ • ${brand.toUpperCase()}`),
     profitRate:
       typeof data.profitRate === 'string' && data.profitRate.trim().length > 0

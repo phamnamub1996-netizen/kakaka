@@ -40,6 +40,8 @@ import {
   formatProfitRateStr,
   getDefaultImageForBrand,
   parseProfitRateNum,
+  resolveProjectImage,
+  resolveProjectPanorama,
 } from '../data/projects';
 import { member as baseMember } from '../data/content.js';
 import {
@@ -236,7 +238,8 @@ function normalizeProjectRecord(project: InvestmentProject, index: number): Inve
     minInvestmentRaw,
     minInvestmentText: project.minInvestmentText || formatMinInvestmentText(minInvestmentRaw),
     maxInvestmentRaw,
-    image: project.image || getDefaultImageForBrand(project.brand),
+    image: resolveProjectImage(project.id, project.image, project.brand),
+    panoramaImage: resolveProjectPanorama(project.id, project.panoramaImage),
     isOpen: project.isOpen !== false,
     sortOrder: typeof project.sortOrder === 'number' ? project.sortOrder : index,
     scheduledOpenAt:
