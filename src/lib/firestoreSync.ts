@@ -710,6 +710,21 @@ export async function createInvestmentContractDoc(uid: string, inv: InvestmentRe
     updatedAt: serverTimestamp(),
   };
 
+  if (
+    typeof inv.durationMinutes === 'number' &&
+    Number.isFinite(inv.durationMinutes) &&
+    inv.durationMinutes >= 1
+  ) {
+    payload.durationMinutes = Math.max(1, Math.min(525_600, Math.round(inv.durationMinutes)));
+  }
+  if (
+    typeof inv.maturityAt === 'number' &&
+    Number.isFinite(inv.maturityAt) &&
+    inv.maturityAt > 0
+  ) {
+    payload.maturityAt = Math.round(inv.maturityAt);
+  }
+
   try {
     await setDoc(doc(db, 'users', uid, 'investments', invId), payload);
   } catch (error) {
@@ -955,10 +970,20 @@ export function firestoreDocToInvestment(id: string, data: Record<string, unknow
           : 0,
     profitRateStr: clampStr(data.profitRateStr, 20),
     durationText: clampStr(data.durationText, 40),
+    durationMinutes:
+      typeof data.durationMinutes === 'number' &&
+      Number.isFinite(data.durationMinutes) &&
+      data.durationMinutes >= 1
+        ? Math.round(data.durationMinutes)
+        : undefined,
     paymentMethod,
     paymentTerms: clampStr(data.paymentTerms, 300),
     startDate: clampStr(data.startDate, 20),
     maturityDate: clampStr(data.maturityDate, 20),
+    maturityAt:
+      typeof data.maturityAt === 'number' && Number.isFinite(data.maturityAt) && data.maturityAt > 0
+        ? Math.round(data.maturityAt)
+        : undefined,
     signedAt: typeof data.signedAt === 'number' ? data.signedAt : timestampToMillis(data.createdAt),
     settledAt: typeof data.settledAt === 'number' ? data.settledAt : null,
     status: data.status === 'completed' ? 'completed' : 'active',
@@ -1131,10 +1156,21 @@ export function firestoreDocToProject(
     typeof data.profitRateNum === 'number' && Number.isFinite(data.profitRateNum) && data.profitRateNum > 0
       ? data.profitRateNum
       : parseProfitRateNum(typeof data.profitRate === 'string' ? data.profitRate : '5%');
-  const durationDays =
-    typeof data.durationDays === 'number' && Number.isFinite(data.durationDays) && data.durationDays >= 1
-      ? Math.round(data.durationDays)
-      : 7;
+  const durationMinutes =
+    typeof data.durationMinutes === 'number' &&
+    Number.isFinite(data.durationMinutes) &&
+    data.durationMinutes >= 1
+      ? Math.round(data.durationMinutes)
+      : typeof data.durationDays === 'number' &&
+          Number.isFinite(data.durationDays) &&
+          data.durationDays >= 1
+        ? Math.round(data.durationDays)
+        : 10;
+  const rawDurationText = typeof data.durationText === 'string' ? data.durationText.trim() : '';
+  const durationText =
+    rawDurationText.length > 0 && /phút/i.test(rawDurationText)
+      ? clampStr(rawDurationText, 40)
+      : `${durationMinutes} phút`;
   const minInvestmentRaw =
     typeof data.minInvestmentRaw === 'number' &&
     Number.isFinite(data.minInvestmentRaw) &&
@@ -1166,11 +1202,9 @@ export function firestoreDocToProject(
         ? clampStr(data.profitRate, 24)
         : formatProfitRateStr(profitRateNum),
     profitRateNum,
-    durationText:
-      typeof data.durationText === 'string' && data.durationText.trim().length > 0
-        ? clampStr(data.durationText, 40)
-        : `${durationDays} ngày`,
-    durationDays,
+    durationText,
+    durationMinutes,
+    durationDays: durationMinutes,
     minInvestmentText:
       typeof data.minInvestmentText === 'string' && data.minInvestmentText.trim().length > 0
         ? clampStr(data.minInvestmentText, 40)
@@ -1226,7 +1260,13 @@ export function buildProjectFirestorePayload(
       ? project.profitRateNum
       : parseProfitRateNum(project.profitRate);
   const profitRateNum = Math.max(0.01, Math.min(1000, Math.round(rawRate * 100) / 100));
-  const durationDays = Math.max(1, Math.min(36_500, Math.round(Number(project.durationDays) || 7)));
+  const rawMinutes =
+    typeof project.durationMinutes === 'number' &&
+    Number.isFinite(project.durationMinutes) &&
+    project.durationMinutes >= 1
+      ? project.durationMinutes
+      : Number(project.durationDays) || 10;
+  const durationMinutes = Math.max(1, Math.min(525_600, Math.round(rawMinutes)));
   const minInvestmentRaw = Math.max(
     1,
     Math.min(1_000_000_000_000, Math.round(Number(project.minInvestmentRaw) || 20_000_000)),
@@ -1253,8 +1293,14 @@ export function buildProjectFirestorePayload(
     ),
     profitRate: clampStr(project.profitRate?.trim() || formatProfitRateStr(profitRateNum), 24),
     profitRateNum,
-    durationText: clampStr(project.durationText?.trim() || `${durationDays} ngày`, 40),
-    durationDays,
+    durationText: clampStr(
+      project.durationText?.trim() && /phút/i.test(project.durationText)
+        ? project.durationText.trim()
+        : `${durationMinutes} phút`,
+      40,
+    ),
+    durationMinutes,
+    durationDays: durationMinutes,
     minInvestmentText: clampStr(
       project.minInvestmentText?.trim() || formatMinInvestmentText(minInvestmentRaw),
       40,

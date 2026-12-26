@@ -246,10 +246,21 @@ function normalizeProjectRecord(project: InvestmentProject, index: number): Inve
     project.profitRateNum > 0
       ? project.profitRateNum
       : parseProfitRateNum(project.profitRate);
-  const durationDays =
-    typeof project.durationDays === 'number' && Number.isFinite(project.durationDays) && project.durationDays >= 1
-      ? Math.round(project.durationDays)
-      : 7;
+  const durationMinutes =
+    typeof project.durationMinutes === 'number' &&
+    Number.isFinite(project.durationMinutes) &&
+    project.durationMinutes >= 1
+      ? Math.round(project.durationMinutes)
+      : typeof project.durationDays === 'number' &&
+          Number.isFinite(project.durationDays) &&
+          project.durationDays >= 1
+        ? Math.round(project.durationDays)
+        : 10;
+  const rawDurationText = typeof project.durationText === 'string' ? project.durationText.trim() : '';
+  const durationText =
+    rawDurationText.length > 0 && /phút/i.test(rawDurationText)
+      ? rawDurationText
+      : `${durationMinutes} phút`;
   const minInvestmentRaw =
     typeof project.minInvestmentRaw === 'number' &&
     Number.isFinite(project.minInvestmentRaw) &&
@@ -267,8 +278,9 @@ function normalizeProjectRecord(project: InvestmentProject, index: number): Inve
     ...project,
     profitRateNum: rateNum,
     profitRate: project.profitRate || formatProfitRateStr(rateNum),
-    durationDays,
-    durationText: project.durationText || `${durationDays} ngày`,
+    durationMinutes,
+    durationDays: durationMinutes,
+    durationText,
     minInvestmentRaw,
     minInvestmentText: project.minInvestmentText || formatMinInvestmentText(minInvestmentRaw),
     maxInvestmentRaw,
@@ -1817,7 +1829,7 @@ export function useAccount() {
               targetUserId: u.id,
               targetUserName: u.fullName,
               title: `Tự động trả gốc & lãi ${inv.contractCode} (+${formatVnd(schedule.totalMaturityPayout)})`,
-              body: `Hợp đồng đầu tư "${inv.projectName}" (${inv.brand}) đã đáo hạn ngày ${inv.maturityDate}. Hệ thống đã tự động hoàn trả gốc ${formatVnd(schedule.principal)} và lãi ${formatVnd(schedule.expectedProfit)} (${inv.profitRateStr}) vào số dư của bạn.`,
+              body: `Hợp đồng đầu tư "${inv.projectName}" (${inv.brand}) đã đáo hạn lúc ${formatDate(inv.maturityDate)}. Hệ thống đã tự động hoàn trả gốc ${formatVnd(schedule.principal)} và lãi ${formatVnd(schedule.expectedProfit)} (${inv.profitRateStr}) vào số dư của bạn.`,
               sender: 'Hệ thống Đối soát Hợp đồng VinClub',
               createdAt: now.getTime(),
               date: vn.dateKey,
@@ -1924,7 +1936,7 @@ export function useAccount() {
     void runAutoContractSettlements();
     const timer = window.setInterval(() => {
       void runAutoContractSettlements();
-    }, 60_000);
+    }, 10_000);
 
     return () => {
       cancelled = true;
@@ -4331,7 +4343,9 @@ export function useAccount() {
         const location = input.location.trim();
         const scaleText = input.scaleText.trim();
         const profitRateNum = Number(input.profitRateNum);
-        const durationDays = Math.round(Number(input.durationDays));
+        const durationMinutes = Math.round(
+          Number(input.durationMinutes ?? input.durationDays),
+        );
         const minInvestmentRaw = Math.round(Number(input.minInvestmentRaw));
         const maxInvestmentRaw =
           input.maxInvestmentRaw && Number(input.maxInvestmentRaw) > 0
@@ -4344,8 +4358,8 @@ export function useAccount() {
         if (!Number.isFinite(profitRateNum) || profitRateNum <= 0 || profitRateNum > 1000) {
           return { ok: false, synced: false, error: 'Lợi nhuận/lãi suất (%) phải lớn hơn 0.' };
         }
-        if (!Number.isFinite(durationDays) || durationDays < 1) {
-          return { ok: false, synced: false, error: 'Kỳ hạn (ngày) phải tối thiểu 1 ngày.' };
+        if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 525_600) {
+          return { ok: false, synced: false, error: 'Kỳ hạn (phút) phải từ 1 đến 525.600 phút.' };
         }
         if (!Number.isFinite(minInvestmentRaw) || minInvestmentRaw <= 0) {
           return { ok: false, synced: false, error: 'Số tiền đầu tư tối thiểu phải lớn hơn 0.' };
@@ -4375,8 +4389,9 @@ export function useAccount() {
             `${input.isOpen ? 'ĐANG MỞ ĐẦU TƯ' : 'TẠM ĐÓNG'} • ${input.brand.toUpperCase()}`,
           profitRate: formatProfitRateStr(profitRateNum),
           profitRateNum: Math.round(profitRateNum * 100) / 100,
-          durationText: `${durationDays} ngày`,
-          durationDays,
+          durationText: `${durationMinutes} phút`,
+          durationMinutes,
+          durationDays: durationMinutes,
           minInvestmentText: formatMinInvestmentText(minInvestmentRaw),
           minInvestmentRaw,
           maxInvestmentRaw,
@@ -4441,7 +4456,9 @@ export function useAccount() {
         const location = input.location.trim();
         const scaleText = input.scaleText.trim();
         const profitRateNum = Number(input.profitRateNum);
-        const durationDays = Math.round(Number(input.durationDays));
+        const durationMinutes = Math.round(
+          Number(input.durationMinutes ?? input.durationDays),
+        );
         const minInvestmentRaw = Math.round(Number(input.minInvestmentRaw));
         const maxInvestmentRaw =
           input.maxInvestmentRaw && Number(input.maxInvestmentRaw) > 0
@@ -4454,8 +4471,8 @@ export function useAccount() {
         if (!Number.isFinite(profitRateNum) || profitRateNum <= 0 || profitRateNum > 1000) {
           return { ok: false, synced: false, error: 'Lợi nhuận/lãi suất (%) phải lớn hơn 0.' };
         }
-        if (!Number.isFinite(durationDays) || durationDays < 1) {
-          return { ok: false, synced: false, error: 'Kỳ hạn (ngày) phải tối thiểu 1 ngày.' };
+        if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 525_600) {
+          return { ok: false, synced: false, error: 'Kỳ hạn (phút) phải từ 1 đến 525.600 phút.' };
         }
         if (!Number.isFinite(minInvestmentRaw) || minInvestmentRaw <= 0) {
           return { ok: false, synced: false, error: 'Số tiền đầu tư tối thiểu phải lớn hơn 0.' };
@@ -4482,8 +4499,9 @@ export function useAccount() {
             `${input.isOpen ? 'ĐANG MỞ ĐẦU TƯ' : 'TẠM ĐÓNG'} • ${input.brand.toUpperCase()}`,
           profitRate: formatProfitRateStr(profitRateNum),
           profitRateNum: Math.round(profitRateNum * 100) / 100,
-          durationText: `${durationDays} ngày`,
-          durationDays,
+          durationText: `${durationMinutes} phút`,
+          durationMinutes,
+          durationDays: durationMinutes,
           minInvestmentText: formatMinInvestmentText(minInvestmentRaw),
           minInvestmentRaw,
           maxInvestmentRaw,

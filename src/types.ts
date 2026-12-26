@@ -109,6 +109,9 @@ export interface InvestmentProject {
   profitRate: string;
   profitRateNum?: number;
   durationText: string;
+  /** Kỳ hạn gói đầu tư tính theo phút. */
+  durationMinutes?: number;
+  /** Trường tương thích ngược (đồng bộ cùng durationMinutes). */
   durationDays: number;
   minInvestmentText: string;
   minInvestmentRaw: number;
@@ -137,6 +140,9 @@ export interface InvestmentProjectInput {
   location: string;
   scaleText: string;
   profitRateNum: number;
+  /** Kỳ hạn gói đầu tư tính theo phút. */
+  durationMinutes?: number;
+  /** Trường tương thích ngược (đồng bộ cùng durationMinutes). */
   durationDays: number;
   minInvestmentRaw: number;
   maxInvestmentRaw?: number;
@@ -162,10 +168,14 @@ export interface InvestmentRecord {
   expectedProfit: number;
   profitRateStr: string;
   durationText: string;
+  /** Kỳ hạn gói đầu tư tính theo phút. */
+  durationMinutes?: number;
   paymentMethod: PaymentMethodType;
   paymentTerms: string;
   startDate: string;
   maturityDate: string;
+  /** Mốc thời gian đáo hạn chính xác (epoch ms). */
+  maturityAt?: number;
   signedAt: number;
   settledAt?: number | null;
   status: 'active' | 'completed';

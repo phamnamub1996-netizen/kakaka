@@ -2286,7 +2286,7 @@ export default function AdminPortal({
                                     ? 'ĐÃ TẤT TOÁN'
                                     : sched.isMatured
                                       ? 'ĐÃ ĐẾN HẠN TRẢ'
-                                      : `ĐANG CHẠY (${sched.elapsedDays}/${sched.durationDays} NGÀY)`}
+                                      : `ĐANG CHẠY (${sched.elapsedValue}/${sched.durationValue} ${sched.unitLabel.toUpperCase()})`}
                                 </span>
                                 <span className="font-bold text-[#083a56] tabular-nums">
                                   {inv.contractCode}

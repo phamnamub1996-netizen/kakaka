@@ -31,8 +31,9 @@ import {
   getEffectiveProjectTiming,
 } from '../lib/projectSchedule';
 import {
-  addDaysVietnamIso,
+  addMinutesVietnam,
   computeContractExpectedProfit,
+  getProjectDurationMinutes,
   getVietnamDateKey,
 } from '../services/contractPayoutService';
 import type {
@@ -332,11 +333,12 @@ export default function EcosystemInvestmentPage({
 
     const rateNum = parseRate(selectedProject.profitRate, selectedProject.profitRateNum);
     const expectedProfit = computeContractExpectedProfit(investAmount, rateNum);
-    const startDate = getVietnamDateKey();
-    const maturityDate = addDaysVietnamIso(selectedProject.durationDays);
+    const signedAt = Date.now();
+    const durationMinutes = getProjectDurationMinutes(selectedProject);
+    const timing = addMinutesVietnam(durationMinutes, new Date(signedAt));
 
     const record: InvestmentRecord = {
-      id: `inv-${Date.now()}`,
+      id: `inv-${signedAt}`,
       contractCode: draftMeta.contractCode,
       reconciliationCode: draftMeta.reconciliationCode,
       brand,
@@ -346,12 +348,14 @@ export default function EcosystemInvestmentPage({
       amount: investAmount,
       expectedProfit,
       profitRateStr: selectedProject.profitRate,
-      durationText: selectedProject.durationText,
+      durationText: `${durationMinutes} phút`,
+      durationMinutes,
       paymentMethod,
       paymentTerms: selectedProject.paymentTerms,
-      startDate,
-      maturityDate,
-      signedAt: Date.now(),
+      startDate: timing.startDate,
+      maturityDate: timing.maturityDate,
+      maturityAt: timing.maturityAt,
+      signedAt,
       status: 'active',
       reconciliationStatus: 'reconciled',
       signatureImage: finalSignatureUrl,
@@ -377,7 +381,7 @@ export default function EcosystemInvestmentPage({
   const maturityTotal = investAmount + expectedProfit;
   const estimatedStartDate = getVietnamDateKey();
   const estimatedMaturityDate = selectedProject
-    ? addDaysVietnamIso(selectedProject.durationDays)
+    ? addMinutesVietnam(getProjectDurationMinutes(selectedProject)).maturityDate
     : estimatedStartDate;
 
   return (
@@ -991,8 +995,8 @@ export default function EcosystemInvestmentPage({
                 </dd>
               </div>
               <div className="flex justify-between gap-2 py-2.5">
-                <dt className="text-muted">Ngày đáo hạn</dt>
-                <dd className="font-semibold text-brand-deep">{formatDate(lastRecord.maturityDate)}</dd>
+                <dt className="text-muted">Thời điểm đáo hạn</dt>
+                <dd className="font-semibold text-brand-deep tabular-nums">{formatDate(lastRecord.maturityDate)}</dd>
               </div>
               <div className="flex justify-between gap-2 py-2.5">
                 <dt className="text-muted">Tổng nhận khi đáo hạn</dt>
@@ -1002,7 +1006,7 @@ export default function EcosystemInvestmentPage({
               </div>
             </dl>
             <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-[12px] leading-relaxed text-emerald-800">
-              Hệ thống tự động theo dõi kỳ hạn và hoàn trả đúng gốc + lãi theo hợp đồng trực tiếp vào số dư khi đến ngày đáo hạn.
+              Hệ thống tự động theo dõi kỳ hạn theo từng phút và hoàn trả đúng gốc + lãi theo hợp đồng trực tiếp vào số dư ngay khi đáo hạn.
             </p>
 
             <div className="mt-5 flex flex-col gap-2.5">

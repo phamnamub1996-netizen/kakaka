@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   CheckCircle2,
@@ -86,7 +86,15 @@ export default function ContractsPage({
 }: ContractsPageProps) {
   const [selected, setSelected] = useState<ContractItem | null>(null);
   const [brandFilter, setBrandFilter] = useState<FilterBrand>('Tất cả');
+  const [, setLiveTick] = useState(() => Date.now());
   const signedSet = new Set(signedIds);
+  const hasActiveInvestments = investments.some((inv) => inv.status === 'active');
+
+  useEffect(() => {
+    if (!hasActiveInvestments) return undefined;
+    const timer = window.setInterval(() => setLiveTick(Date.now()), 10_000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveInvestments]);
 
   const allContracts = useMemo<ContractItem[]>(() => {
     const investmentContracts: ContractItem[] = investments.map((inv) => ({
@@ -100,7 +108,7 @@ export default function ContractsPage({
       summary: `Góp vốn ${formatVnd(inv.amount)} · Lợi nhuận ${inv.profitRateStr} (${inv.durationText}) · Đáo hạn ${formatDate(inv.maturityDate)}.`,
       clauses: [
         `Bên B (${member.name} – ${member.memberCode}) đã góp vốn ${formatVnd(inv.amount)} vào dự án ${inv.projectName} qua ${PAYMENT_LABELS[inv.paymentMethod]}.`,
-        `Tỷ suất lợi nhuận toàn kỳ cam kết: ${inv.profitRateStr} (+${formatVnd(inv.expectedProfit)}) trong kỳ hạn ${inv.durationText} (đến ngày ${formatDate(inv.maturityDate)}).`,
+        `Tỷ suất lợi nhuận toàn kỳ cam kết: ${inv.profitRateStr} (+${formatVnd(inv.expectedProfit)}) trong kỳ hạn ${inv.durationText} (đến lúc ${formatDate(inv.maturityDate)}).`,
         `${inv.paymentTerms}. Bản hợp đồng đã được ký điện tử và lưu trữ để theo dõi đối soát tự động.`,
       ],
       signatureImage: inv.signatureImage,
@@ -273,7 +281,7 @@ export default function ContractsPage({
                                 <span>
                                   {sched.isCompleted
                                     ? 'Hoàn tất kỳ hạn'
-                                    : `Tiến độ ${sched.elapsedDays}/${sched.durationDays} ngày · Đáo hạn ${formatDate(contract.investment.maturityDate)}`}
+                                    : `Tiến độ ${sched.elapsedValue}/${sched.durationValue} ${sched.unitLabel} · Đáo hạn ${formatDate(contract.investment.maturityDate)}`}
                                 </span>
                                 <span className="font-semibold text-emerald-700">
                                   +{formatVnd(sched.accruedProfitSoFar)}
@@ -394,9 +402,9 @@ export default function ContractsPage({
                         <p className="mt-1.5 text-[11.5px] font-medium text-emerald-900 tabular-nums">
                           {sched.isCompleted
                             ? `Hợp đồng đã tất toán đủ ${formatVnd(sched.totalMaturityPayout)} về số dư tài khoản.`
-                            : sched.remainingDays === 0
-                              ? 'Hợp đồng đã đến ngày đáo hạn — hệ thống đang tự động hoàn trả gốc và lãi về số dư.'
-                              : `Đã chạy ${sched.elapsedDays}/${sched.durationDays} ngày · Còn ${sched.remainingDays} ngày đến ngày tự động trả gốc & lãi (${formatDate(selected.investment.maturityDate)}).`}
+                            : sched.remainingValue === 0
+                              ? 'Hợp đồng đã đến thời điểm đáo hạn — hệ thống đang tự động hoàn trả gốc và lãi về số dư.'
+                              : `Đã chạy ${sched.elapsedValue}/${sched.durationValue} ${sched.unitLabel} · Còn ${sched.remainingValue} ${sched.unitLabel} đến thời điểm tự động trả gốc & lãi (${formatDate(selected.investment.maturityDate)}).`}
                         </p>
                       </div>
 
@@ -428,9 +436,9 @@ export default function ContractsPage({
                           </dd>
                         </div>
                         <div className="flex justify-between py-1.5">
-                          <dt className="text-emerald-900/75">Lãi tạm tính đến hôm nay</dt>
+                          <dt className="text-emerald-900/75">Lãi tạm tính hiện tại</dt>
                           <dd className="font-bold text-emerald-800 tabular-nums">
-                            +{formatVnd(sched.accruedProfitSoFar)} (~+{formatVnd(sched.dailyProfitEstimate)}/ngày)
+                            +{formatVnd(sched.accruedProfitSoFar)} (~+{formatVnd(sched.dailyProfitEstimate)}/{sched.unitLabel})
                           </dd>
                         </div>
                         <div className="flex justify-between py-1.5">

@@ -57,7 +57,20 @@ export const numberToVietnameseWords = (amount: number): string => {
   return whole % 1000 === 0 ? `${capitalized} đồng chẵn` : `${capitalized} đồng`;
 };
 
-export const formatDate = (iso: string) => iso.split('-').reverse().join('/');
+export const formatDate = (iso: string) => {
+  const trimmed = String(iso ?? '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(trimmed)) {
+    const [datePart, timePart] = trimmed.split(/\s+/);
+    return `${timePart.slice(0, 5)} ${datePart.split('-').reverse().join('/')}`;
+  }
+  return trimmed.split('-').reverse().join('/');
+};
+
+export const formatDurationMinutes = (minutes: number) => {
+  const safe = Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : 1;
+  return `${safe.toLocaleString('vi-VN')} phút`;
+};
 
 export const formatMonth = (iso: string) => `Tháng ${Number(iso.slice(5, 7))}/${iso.slice(0, 4)}`;
 

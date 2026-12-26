@@ -9,6 +9,7 @@ import {
 import type { AdminUserRecord, InvestmentRecord } from '../types';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
 function parseIsoUtcMs(iso: string): number | null {
   if (!ISO_DATE_RE.test(iso)) return null;
@@ -17,9 +18,51 @@ function parseIsoUtcMs(iso: string): number | null {
   return Date.UTC(y, m - 1, d);
 }
 
+/** Chuyển mốc thời gian sang chuỗi YYYY-MM-DD HH:mm theo múi giờ Việt Nam (GMT+7). */
+export function formatVietnamDateTime(date: Date): string {
+  const vnMs = date.getTime() + 7 * 3_600_000;
+  const vn = new Date(vnMs);
+  const y = vn.getUTCFullYear();
+  const mo = String(vn.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(vn.getUTCDate()).padStart(2, '0');
+  const h = String(vn.getUTCHours()).padStart(2, '0');
+  const mi = String(vn.getUTCMinutes()).padStart(2, '0');
+  return `${y}-${mo}-${d} ${h}:${mi}`;
+}
+
+/** Chuyển chuỗi YYYY-MM-DD HH:mm (GMT+7) về mốc Unix epoch ms. */
+export function parseVietnamDateTimeMs(str: string): number | null {
+  if (!ISO_DATETIME_RE.test(str)) return null;
+  const [datePart, timePart] = str.split(' ');
+  const [y, mo, d] = datePart.split('-').map(Number);
+  const [h, mi] = timePart.split(':').map(Number);
+  if (![y, mo, d, h, mi].every(Number.isFinite)) return null;
+  return Date.UTC(y, mo - 1, d, h, mi) - 7 * 3_600_000;
+}
+
+/**
+ * Cộng thêm `minutes` phút tính từ thời điểm hiện tại theo múi giờ Việt Nam (GMT+7).
+ * Trả về cả chuỗi `YYYY-MM-DD HH:mm` và mốc mili-giây `maturityAt` chính xác tuyệt đối.
+ */
+export function addMinutesVietnam(
+  minutes: number,
+  now: Date = new Date(),
+): { startDate: string; startDateTime: string; maturityDate: string; maturityAt: number; durationMinutes: number } {
+  const safeMinutes = Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : 1;
+  const startMs = now.getTime();
+  const maturityAt = startMs + safeMinutes * 60_000;
+  return {
+    startDate: getVietnamTimeInfo(now).dateKey,
+    startDateTime: formatVietnamDateTime(now),
+    maturityDate: formatVietnamDateTime(new Date(maturityAt)),
+    maturityAt,
+    durationMinutes: safeMinutes,
+  };
+}
+
 /**
  * Cộng thêm `days` ngày dương lịch dựa trên ngày hiện tại theo múi giờ Việt Nam (GMT+7).
- * Đảm bảo startDate & maturityDate khớp tuyệt đối với `request.time + 7h` của Firestore Rules.
+ * Giữ lại để tương thích ngược với hợp đồng cũ.
  */
 export function addDaysVietnamIso(days: number, now: Date = new Date()): string {
   const vn = getVietnamTimeInfo(now);
@@ -50,6 +93,35 @@ export function parseDurationDaysFromText(durationText: string): number {
   return Number.isFinite(n) && n >= 1 ? Math.round(n) : 7;
 }
 
+export function parseDurationMinutesFromText(durationText: string): number {
+  const match = String(durationText ?? '').match(/(\d+)/);
+  if (!match) return 10;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 1 ? Math.round(n) : 10;
+}
+
+export function getProjectDurationMinutes(project: {
+  durationMinutes?: number;
+  durationDays?: number;
+  durationText?: string;
+}): number {
+  if (
+    typeof project.durationMinutes === 'number' &&
+    Number.isFinite(project.durationMinutes) &&
+    project.durationMinutes >= 1
+  ) {
+    return Math.round(project.durationMinutes);
+  }
+  if (
+    typeof project.durationDays === 'number' &&
+    Number.isFinite(project.durationDays) &&
+    project.durationDays >= 1
+  ) {
+    return Math.round(project.durationDays);
+  }
+  return parseDurationMinutesFromText(project.durationText ?? '');
+}
+
 export function computeContractExpectedProfit(amount: number, profitRateNum: number): number {
   const safeAmount = Number.isFinite(amount) ? Math.max(0, Math.round(amount)) : 0;
   const safeRate = Number.isFinite(profitRateNum) ? Math.max(0, profitRateNum) : 0;
@@ -61,6 +133,15 @@ export function buildContractSettlementTxId(investmentId: string): string {
 }
 
 export interface ContractScheduleSnapshot {
+  /** Đơn vị kỳ hạn của hợp đồng ('minute' cho gói mới theo phút, 'day' cho hợp đồng cũ). */
+  unit: 'minute' | 'day';
+  unitLabel: 'phút' | 'ngày';
+  durationValue: number;
+  elapsedValue: number;
+  remainingValue: number;
+  durationMinutes: number;
+  elapsedMinutes: number;
+  remainingMinutes: number;
   durationDays: number;
   elapsedDays: number;
   remainingDays: number;
@@ -76,26 +157,101 @@ export interface ContractScheduleSnapshot {
 }
 
 /**
- * Tính chính xác tiến độ kỳ hạn, lãi tạm tính theo ngày và số tiền trả khi đáo hạn
- * khớp 100% với các điều khoản trên bản hợp đồng đã ký.
+ * Tính chính xác tiến độ kỳ hạn (theo phút cho hợp đồng mới, tương thích ngược theo ngày cho hợp đồng cũ),
+ * lãi tạm tính và số tiền trả khi đáo hạn khớp 100% với bản hợp đồng đã ký.
  */
 export function computeContractSchedule(
   inv: Pick<
     InvestmentRecord,
     'amount' | 'expectedProfit' | 'startDate' | 'maturityDate' | 'durationText' | 'status'
-  >,
+  > & {
+    durationMinutes?: number;
+    maturityAt?: number;
+    signedAt?: number;
+  },
   now: Date = new Date(),
 ): ContractScheduleSnapshot {
   const todayVn = getVietnamTimeInfo(now).dateKey;
+  const nowMs = now.getTime();
   const principal = Math.max(0, Math.round(inv.amount));
   const expectedProfit = Math.max(0, Math.round(inv.expectedProfit));
   const totalMaturityPayout = principal + expectedProfit;
+  const isCompleted = inv.status === 'completed';
+
+  const isMinuteContract =
+    (typeof inv.maturityAt === 'number' && Number.isFinite(inv.maturityAt) && inv.maturityAt > 0) ||
+    ISO_DATETIME_RE.test(inv.maturityDate) ||
+    (typeof inv.durationMinutes === 'number' && inv.durationMinutes >= 1) ||
+    /phút/i.test(inv.durationText ?? '');
+
+  if (isMinuteContract) {
+    const parsedMaturityMs =
+      typeof inv.maturityAt === 'number' && Number.isFinite(inv.maturityAt) && inv.maturityAt > 0
+        ? inv.maturityAt
+        : parseVietnamDateTimeMs(inv.maturityDate);
+    const durationMinutes =
+      typeof inv.durationMinutes === 'number' && Number.isFinite(inv.durationMinutes) && inv.durationMinutes >= 1
+        ? Math.round(inv.durationMinutes)
+        : parseDurationMinutesFromText(inv.durationText);
+    const startMs =
+      typeof inv.signedAt === 'number' && Number.isFinite(inv.signedAt) && inv.signedAt > 0
+        ? inv.signedAt
+        : parsedMaturityMs !== null
+          ? parsedMaturityMs - durationMinutes * 60_000
+          : nowMs;
+    const effectiveMaturityMs = parsedMaturityMs ?? startMs + durationMinutes * 60_000;
+    const totalDurationMs = Math.max(60_000, effectiveMaturityMs - startMs);
+    const isMatured = !isCompleted && nowMs >= effectiveMaturityMs;
+
+    const elapsedMs = isCompleted || isMatured
+      ? totalDurationMs
+      : Math.max(0, Math.min(totalDurationMs, nowMs - startMs));
+    const remainingMs = isCompleted || isMatured
+      ? 0
+      : Math.max(0, effectiveMaturityMs - nowMs);
+
+    const elapsedMinutes = isCompleted || isMatured
+      ? durationMinutes
+      : Math.max(0, Math.min(durationMinutes, Math.floor(elapsedMs / 60_000)));
+    const remainingMinutes = isCompleted || isMatured
+      ? 0
+      : Math.max(1, Math.ceil(remainingMs / 60_000));
+    const progressPercent = isCompleted || isMatured
+      ? 100
+      : Math.max(0, Math.min(99, Math.round((elapsedMs / totalDurationMs) * 100)));
+    const perUnitProfit = Math.floor(expectedProfit / durationMinutes);
+    const accruedProfitSoFar = isCompleted || isMatured
+      ? expectedProfit
+      : Math.floor((expectedProfit * elapsedMs) / totalDurationMs);
+
+    return {
+      unit: 'minute',
+      unitLabel: 'phút',
+      durationValue: durationMinutes,
+      elapsedValue: elapsedMinutes,
+      remainingValue: remainingMinutes,
+      durationMinutes,
+      elapsedMinutes,
+      remainingMinutes,
+      durationDays: durationMinutes,
+      elapsedDays: elapsedMinutes,
+      remainingDays: remainingMinutes,
+      progressPercent,
+      principal,
+      expectedProfit,
+      totalMaturityPayout,
+      dailyProfitEstimate: perUnitProfit,
+      accruedProfitSoFar,
+      todayVn,
+      isMatured,
+      isCompleted,
+    };
+  }
 
   const spanFromDates = diffIsoDays(inv.startDate, inv.maturityDate);
   const durationDays =
     spanFromDates >= 1 ? spanFromDates : parseDurationDaysFromText(inv.durationText);
 
-  const isCompleted = inv.status === 'completed';
   const hasValidMaturity = ISO_DATE_RE.test(inv.maturityDate);
   const isMatured = !isCompleted && hasValidMaturity && todayVn >= inv.maturityDate;
 
@@ -117,6 +273,14 @@ export function computeContractSchedule(
     : Math.floor((expectedProfit * elapsedDays) / durationDays);
 
   return {
+    unit: 'day',
+    unitLabel: 'ngày',
+    durationValue: durationDays,
+    elapsedValue: elapsedDays,
+    remainingValue: remainingDays,
+    durationMinutes: durationDays * 1440,
+    elapsedMinutes: elapsedDays * 1440,
+    remainingMinutes: remainingDays * 1440,
     durationDays,
     elapsedDays,
     remainingDays,
@@ -228,7 +392,15 @@ export async function settleMaturedContractInFirestore(
       }
 
       const maturityDate = String(invData.maturityDate ?? '');
-      const isMatured = ISO_DATE_RE.test(maturityDate) && vn.dateKey >= maturityDate;
+      const maturityAt =
+        typeof invData.maturityAt === 'number' && Number.isFinite(invData.maturityAt) && invData.maturityAt > 0
+          ? invData.maturityAt
+          : null;
+      const nowDateTimeVn = formatVietnamDateTime(new Date());
+      const isMatured =
+        (maturityAt !== null && Date.now() >= maturityAt) ||
+        (ISO_DATETIME_RE.test(maturityDate) && nowDateTimeVn >= maturityDate) ||
+        (ISO_DATE_RE.test(maturityDate) && vn.dateKey >= maturityDate);
       if (!forceEarly && !isMatured) {
         return {
           uid: cleanUid,
@@ -238,7 +410,7 @@ export async function settleMaturedContractInFirestore(
           principal,
           profit,
           totalPayout,
-          reason: `Đáo hạn ngày ${maturityDate}`,
+          reason: `Đáo hạn lúc ${maturityDate}`,
         };
       }
 

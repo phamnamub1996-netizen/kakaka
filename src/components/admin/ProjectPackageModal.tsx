@@ -71,7 +71,9 @@ export function ProjectFormModal({
     return String(num);
   });
   const [durationInput, setDurationInput] = useState(
-    initialProject ? String(initialProject.durationDays) : '10',
+    initialProject
+      ? String(initialProject.durationMinutes ?? initialProject.durationDays)
+      : '10',
   );
   const [minInvestmentInput, setMinInvestmentInput] = useState(
     initialProject ? initialProject.minInvestmentRaw.toLocaleString('vi-VN') : '30.000.000',
@@ -149,7 +151,7 @@ export function ProjectFormModal({
     const cleanLocation = location.trim();
     const cleanScale = scaleText.trim();
     const rateNum = parseRateInput(profitRateInput);
-    const days = Math.round(Number(durationInput.replace(/\D/g, '')));
+    const minutes = Math.round(Number(durationInput.replace(/\D/g, '')));
     const minVnd = parsePositiveVnd(minInvestmentInput);
     const maxVnd = maxInvestmentInput.trim() ? parsePositiveVnd(maxInvestmentInput) : 0;
     const progress = Math.max(1, Math.min(100, Math.round(Number(progressInput) || 45)));
@@ -170,8 +172,8 @@ export function ProjectFormModal({
       setErrorMsg('Lợi nhuận / lãi suất (%) phải là số lớn hơn 0.');
       return;
     }
-    if (!Number.isFinite(days) || days < 1 || days > 36500) {
-      setErrorMsg('Kỳ hạn (ngày) phải từ 1 ngày trở lên.');
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 525_600) {
+      setErrorMsg('Kỳ hạn (phút) phải từ 1 đến 525.600 phút.');
       return;
     }
     if (!Number.isFinite(minVnd) || minVnd <= 0) {
@@ -191,7 +193,8 @@ export function ProjectFormModal({
         location: cleanLocation,
         scaleText: cleanScale,
         profitRateNum: rateNum,
-        durationDays: days,
+        durationMinutes: minutes,
+        durationDays: minutes,
         minInvestmentRaw: minVnd,
         maxInvestmentRaw: maxVnd > 0 ? maxVnd : undefined,
         progressPercent: progress,
@@ -371,7 +374,7 @@ export function ProjectFormModal({
             </div>
           </div>
 
-          {/* Lợi nhuận %, Kỳ hạn ngày, Tiến độ % */}
+          {/* Lợi nhuận %, Kỳ hạn phút, Tiến độ % */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             <div>
               <label htmlFor="proj-rate" className="block text-[12px] font-semibold text-slate-700">
@@ -390,17 +393,17 @@ export function ProjectFormModal({
             </div>
 
             <div>
-              <label htmlFor="proj-days" className="block text-[12px] font-semibold text-slate-700">
-                Kỳ hạn (ngày) <span className="text-red-500">*</span>
+              <label htmlFor="proj-minutes" className="block text-[12px] font-semibold text-slate-700">
+                Kỳ hạn (phút) <span className="text-red-500">*</span>
               </label>
               <input
-                id="proj-days"
+                id="proj-minutes"
                 type="text"
                 inputMode="numeric"
                 required
                 value={durationInput}
-                onChange={(e) => setDurationInput(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                placeholder="VD: 8"
+                onChange={(e) => setDurationInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="VD: 10"
                 className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-[14px] font-semibold text-slate-900 tabular-nums outline-none focus:border-[#077d8e]"
               />
             </div>

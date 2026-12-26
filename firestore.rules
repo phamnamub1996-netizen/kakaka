@@ -73,12 +73,24 @@ service cloud.firestore {
       return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
+    function isValidIsoDateTime(val) {
+      return val is string && val.size() == 16 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$');
+    }
+
+    function isValidMaturityStr(val) {
+      return isValidIsoDate(val) || isValidIsoDateTime(val);
+    }
+
     function pad2(n) {
       return n < 10 ? '0' + string(n) : string(n);
     }
 
     function vnDateStr(t) {
       return string(t.year()) + '-' + pad2(t.month()) + '-' + pad2(t.day());
+    }
+
+    function vnDateTimeStr(t) {
+      return vnDateStr(t) + ' ' + pad2(t.hours()) + ':' + pad2(t.minutes());
     }
 
     function isTodayVn(dateStr) {
@@ -92,6 +104,18 @@ service cloud.firestore {
     function isMaturedVn(maturityDateStr) {
       return isValidIsoDate(maturityDateStr) &&
         vnDateStr(request.time + duration.value(7, 'h')) >= maturityDateStr;
+    }
+
+    function isInvestmentMatured(inv) {
+      let matStr = inv.get('maturityDate', '');
+      return ('maturityAt' in inv && inv.maturityAt is number)
+        ? request.time.toMillis() >= inv.maturityAt
+        : (
+            (isValidIsoDateTime(matStr) &&
+              vnDateTimeStr(request.time + duration.value(7, 'h')) >= matStr) ||
+            (isValidIsoDate(matStr) &&
+              vnDateStr(request.time + duration.value(7, 'h')) >= matStr)
+          );
     }
 
     function isValidTier(val) {
@@ -542,7 +566,7 @@ service cloud.firestore {
 
     function matchesContractPayoutData(d, e, inv) {
       return inv.status == 'active' &&
-        isMaturedVn(inv.maturityDate) &&
+        isInvestmentMatured(inv) &&
         d.points == e.points + inv.amount + inv.expectedProfit &&
         d.totalProfitAccumulated == e.get('totalProfitAccumulated', 0) + inv.expectedProfit;
     }
@@ -638,7 +662,7 @@ service cloud.firestore {
 
     function matchesInvSettleTx(d, inv) {
       return inv.status == 'active' &&
-        isMaturedVn(inv.maturityDate) &&
+        isInvestmentMatured(inv) &&
         d.points == inv.amount + inv.expectedProfit &&
         'vndAmount' in d &&
         d.vndAmount == d.points;
@@ -694,10 +718,12 @@ service cloud.firestore {
           'profit',
           'profitRateStr',
           'durationText',
+          'durationMinutes',
           'paymentMethod',
           'paymentTerms',
           'startDate',
           'maturityDate',
+          'maturityAt',
           'signedAt',
           'settledAt',
           'status',
@@ -719,10 +745,12 @@ service cloud.firestore {
         (!('profit' in d) || (d.profit is number && d.profit >= 0 && d.profit <= 100000000000)) &&
         d.profitRateStr is string && d.profitRateStr.size() <= 20 &&
         d.durationText is string && d.durationText.size() <= 40 &&
+        (!('durationMinutes' in d) || (d.durationMinutes is number && d.durationMinutes >= 1 && d.durationMinutes <= 525600)) &&
         d.paymentMethod in ['vpoint', 'wallet', 'bank'] &&
         d.paymentTerms is string && d.paymentTerms.size() <= 300 &&
         d.startDate is string && d.startDate.size() <= 20 &&
         d.maturityDate is string && d.maturityDate.size() <= 20 &&
+        (!('maturityAt' in d) || (d.maturityAt is number && d.maturityAt >= 0 && d.maturityAt <= 9999999999999)) &&
         d.signedAt is number &&
         (d.get('settledAt', null) == null || (d.settledAt is number && d.settledAt >= 0 && d.settledAt <= 9999999999999)) &&
         d.status in ['active', 'completed'] &&
@@ -733,11 +761,20 @@ service cloud.firestore {
 
     function matchesProjectTerms(d, p) {
       let expected = int((d.amount * p.profitRateNum) / 100);
+      let durMin = p.get('durationMinutes', p.durationDays);
       return d.amount >= p.minInvestmentRaw &&
         d.amount <= p.maxInvestmentRaw &&
         d.expectedProfit >= expected &&
         d.expectedProfit <= expected + 1 &&
-        d.maturityDate == vnDateStr(request.time + duration.value(7, 'h') + duration.value(int(p.durationDays), 'd'));
+        (
+          ('maturityAt' in d && d.maturityAt is number)
+            ? (
+                d.maturityAt >= request.time.toMillis() + int(durMin) * 60000 - 120000 &&
+                d.maturityAt <= request.time.toMillis() + int(durMin) * 60000 + 120000 &&
+                isValidMaturityStr(d.maturityDate)
+              )
+            : d.maturityDate == vnDateStr(request.time + duration.value(7, 'h') + duration.value(int(p.durationDays), 'd'))
+        );
     }
 
     function isValidOwnerInvestmentCreate(userId, d) {
@@ -747,8 +784,12 @@ service cloud.firestore {
         d.get('settledAt', null) == null &&
         isValidIsoDate(d.startDate) &&
         isTodayVn(d.startDate) &&
-        isValidIsoDate(d.maturityDate) &&
-        d.maturityDate > d.startDate &&
+        isValidMaturityStr(d.maturityDate) &&
+        (
+          ('maturityAt' in d && d.maturityAt is number)
+            ? (d.maturityAt >= request.time.toMillis() - 60000 && isValidIsoDateTime(d.maturityDate))
+            : (isValidIsoDate(d.maturityDate) && d.maturityDate > d.startDate)
+        ) &&
         (!exists(projPath) || matchesProjectTerms(d, get(projPath).data));
     }
 
@@ -765,6 +806,8 @@ service cloud.firestore {
         d.expectedProfit == e.expectedProfit &&
         d.startDate == e.startDate &&
         d.maturityDate == e.maturityDate &&
+        d.get('maturityAt', null) == e.get('maturityAt', null) &&
+        d.get('durationMinutes', null) == e.get('durationMinutes', null) &&
         d.createdAt == e.createdAt &&
         d.updatedAt == request.time &&
         e.status != 'completed' &&
@@ -779,7 +822,7 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
         resource.data.status == 'active' &&
         request.resource.data.reconciliationStatus == 'reconciled' &&
-        isMaturedVn(resource.data.maturityDate) &&
+        isInvestmentMatured(resource.data) &&
         !exists(txPath) &&
         existsAfter(txPath) &&
         getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastSettledInvestmentId', '') == investmentId;
@@ -879,6 +922,7 @@ service cloud.firestore {
           'profitRateNum',
           'durationText',
           'durationDays',
+          'durationMinutes',
           'minInvestmentText',
           'minInvestmentRaw',
           'maxInvestmentRaw',
@@ -907,7 +951,8 @@ service cloud.firestore {
         d.profitRate is string && d.profitRate.size() >= 1 && d.profitRate.size() <= 24 &&
         d.profitRateNum is number && d.profitRateNum > 0 && d.profitRateNum <= 1000 &&
         d.durationText is string && d.durationText.size() >= 1 && d.durationText.size() <= 40 &&
-        d.durationDays is number && d.durationDays >= 1 && d.durationDays <= 36500 &&
+        d.durationDays is number && d.durationDays >= 1 && d.durationDays <= 525600 &&
+        (!('durationMinutes' in d) || (d.durationMinutes is number && d.durationMinutes >= 1 && d.durationMinutes <= 525600)) &&
         d.minInvestmentText is string && d.minInvestmentText.size() >= 1 && d.minInvestmentText.size() <= 40 &&
         d.minInvestmentRaw is number && d.minInvestmentRaw > 0 && d.minInvestmentRaw <= 1000000000000 &&
         d.maxInvestmentRaw is number && d.maxInvestmentRaw >= d.minInvestmentRaw && d.maxInvestmentRaw <= 1000000000000 &&
