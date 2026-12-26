@@ -27,12 +27,12 @@ export default function HeroBanner({ slides, interval = 5000, unread = '9+', unr
           alt={slide.alt}
           aria-hidden={i !== index}
           draggable={false}
-          className={`absolute inset-0 size-full object-cover transition-opacity duration-1000 ${
-            i === index ? 'opacity-100' : 'opacity-0'
-          }`}
+          className={`absolute inset-0 size-full object-cover ${
+            slide.objectPosition ?? 'object-center'
+          } transition-opacity duration-1000 ${i === index ? 'opacity-100' : 'opacity-0'}`}
         />
       ))}
-      <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/60 via-black/10 via-45% to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/45 via-black/10 via-40% to-transparent" />
 
       <div className="absolute inset-x-0 top-6 px-4 sm:px-6">
         <div className="mx-auto flex max-w-4xl items-center justify-between text-white">

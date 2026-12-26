@@ -1,6 +1,3 @@
-import heroTrain from '../assets/hero-train.jpg';
-import heroCoast from '../assets/hero-coast.svg';
-import heroCity from '../assets/hero-city.svg';
 import iconVinpearl from '../assets/icons/vinpearl.webp';
 import iconVinhomes from '../assets/icons/vinhomes.webp';
 import iconVinfast from '../assets/icons/vinfast.webp';
@@ -17,9 +14,24 @@ export const member = {
 };
 
 export const heroSlides = [
-  { id: 'train', src: heroTrain, alt: 'Tàu cao tốc chạy giữa đô thị hiện đại' },
-  { id: 'coast', src: heroCoast, alt: 'Khu nghỉ dưỡng ven biển lúc bình minh' },
-  { id: 'city', src: heroCity, alt: 'Đô thị ven sông lúc chạng vạng' },
+  {
+    id: 'vinclub-360',
+    src: '/assets/banners/hero-banner-1.png',
+    alt: 'VinClub Đặc quyền 360° — Trọn vẹn trải nghiệm, kết nối hệ sinh thái',
+    objectPosition: 'object-[center_20%]',
+  },
+  {
+    id: 'vinclub-connect',
+    src: '/assets/banners/hero-banner-2.png',
+    alt: 'VinClub Kết nối nhà đầu tư — Gắn kết thân thiết, đồng hành bền vững',
+    objectPosition: 'object-[center_25%]',
+  },
+  {
+    id: 'vinclub-ecosystem',
+    src: '/assets/banners/hero-banner-3.png',
+    alt: 'VinClub Tâm điểm kết nối đầu tư — Hệ sinh thái đặc quyền Vingroup',
+    objectPosition: 'object-center',
+  },
 ];
 
 // Mỗi mục dùng icon (lucide) hoặc image (ảnh thương hiệu).
