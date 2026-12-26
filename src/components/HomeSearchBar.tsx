@@ -186,7 +186,7 @@ export default function HomeSearchBar({
           placeholder="Tìm dự án, tiện ích, ưu đãi..."
           aria-label="Thanh tìm kiếm trang chủ"
           autoComplete="off"
-          className="h-9 min-w-0 flex-1 bg-transparent text-[clamp(0.8rem,3.4vw,0.875rem)] text-ink placeholder:text-muted focus:outline-none"
+          className="h-9 min-w-0 flex-1 bg-transparent text-[16px] leading-normal text-ink placeholder:text-[14px] placeholder:text-muted focus:outline-none"
         />
         {query.length > 0 && (
           <button

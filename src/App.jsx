@@ -363,7 +363,7 @@ export default function App() {
       region="VN"
       libraries={['places', 'marker']}
     >
-      <div className="relative h-dvh w-full overflow-hidden bg-canvas font-sans text-ink">
+      <div className="relative h-svh w-full overflow-hidden bg-canvas font-sans text-ink">
         {mapsQuotaExceeded && (
           <div className="sticky top-0 z-[95] border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900 shadow-sm md:text-sm">
             <span>
