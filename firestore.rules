@@ -29,49 +29,39 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // ==================== PHASE 3: GLOBAL PRIMITIVES ====================
+    // ==================== GLOBAL PRIMITIVES ====================
 
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() &&
-        'email_verified' in request.auth.token &&
-        request.auth.token.email_verified == true;
+    function isMemberToken(t) {
+      return t.get('email_verified', false) == true ||
+        (
+          'firebase' in t &&
+          t.firebase.get('sign_in_provider', '') == 'password' &&
+          'email' in t &&
+          t.email is string &&
+          t.email.matches('^[a-z0-9._\\-]{4,32}@member\\.vinclub\\.app$')
+        );
     }
 
     function isAuthenticatedMember() {
-      return isSignedIn() && (
-        (
-          'email_verified' in request.auth.token &&
-          request.auth.token.email_verified == true
-        ) ||
-        (
-          'firebase' in request.auth.token &&
-          'sign_in_provider' in request.auth.token.firebase &&
-          request.auth.token.firebase.sign_in_provider == 'password' &&
-          'email' in request.auth.token &&
-          request.auth.token.email is string &&
-          request.auth.token.email.matches('^[a-z0-9._\\-]{4,32}@member\\.vinclub\\.app$')
-        )
-      );
+      return request.auth != null && isMemberToken(request.auth.token);
     }
 
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return request.auth != null && request.auth.uid == userId;
     }
 
     function isAdmin() {
-      return isSignedIn() && (
+      return request.auth != null && (
         request.auth.uid == 'vLb30CBb7bMTLsYgBCjZCgBc3c53' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (
-          'email_verified' in request.auth.token &&
-          request.auth.token.email_verified == true &&
-          'email' in request.auth.token &&
-          request.auth.token.email == 'phamnamub1996@gmail.com'
-        )
+          request.auth.token.get('email_verified', false) == true &&
+          request.auth.token.get('email', '') == 'phamnamub1996@gmail.com'
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -104,70 +94,36 @@ service cloud.firestore {
         vnDateStr(request.time + duration.value(7, 'h')) >= maturityDateStr;
     }
 
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
-
-    function isOptString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
-    }
-
-    function isOptNullableString(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
-    }
-
-    function isOptNumber(data, key, minVal, maxVal) {
-      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
-    }
-
-    function isOptNullableNumber(data, key, minVal, maxVal) {
-      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
-    }
-
-    function isOptBool(data, key) {
-      return !(key in data) || data[key] is bool;
-    }
-
     function isValidTier(val) {
       return val in ['member', 'gold', 'platinum', 'diamond'];
     }
 
     function isValidDailyInterestCalc(baseBalance, tier, rate, amount, tierLockedByAdmin, assignedTier) {
+      let expectedTier = tierLockedByAdmin == true
+        ? assignedTier
+        : (baseBalance >= 8000000000 ? 'diamond'
+          : (baseBalance >= 3000000000 ? 'platinum'
+            : (baseBalance >= 1000000000 ? 'gold' : 'member')));
+      let expectedBps = expectedTier == 'diamond' ? 12
+        : (expectedTier == 'platinum' ? 8
+          : (expectedTier == 'gold' ? 4 : 2));
+      let expectedRate = expectedTier == 'diamond' ? 1.2
+        : (expectedTier == 'platinum' ? 0.8
+          : (expectedTier == 'gold' ? 0.4 : 0.2));
       return baseBalance is number &&
         baseBalance >= 0 &&
         baseBalance <= 1000000000000 &&
         amount is number &&
         amount >= 0 &&
-        (
-          (
-            tierLockedByAdmin == true &&
-            tier == assignedTier &&
-            (
-              (tier == 'diamond' && rate == 1.2 && amount == int((baseBalance * 12) / 1000)) ||
-              (tier == 'platinum' && rate == 0.8 && amount == int((baseBalance * 8) / 1000)) ||
-              (tier == 'gold' && rate == 0.4 && amount == int((baseBalance * 4) / 1000)) ||
-              (tier == 'member' && rate == 0.2 && amount == int((baseBalance * 2) / 1000))
-            )
-          ) ||
-          (
-            tierLockedByAdmin != true &&
-            (
-              (tier == 'diamond' && baseBalance >= 8000000000 && rate == 1.2 && amount == int((baseBalance * 12) / 1000)) ||
-              (tier == 'platinum' && baseBalance >= 3000000000 && baseBalance < 8000000000 && rate == 0.8 && amount == int((baseBalance * 8) / 1000)) ||
-              (tier == 'gold' && baseBalance >= 1000000000 && baseBalance < 3000000000 && rate == 0.4 && amount == int((baseBalance * 4) / 1000)) ||
-              (tier == 'member' && baseBalance < 1000000000 && rate == 0.2 && amount == int((baseBalance * 2) / 1000))
-            )
-          )
-        );
+        isValidTier(tier) &&
+        tier == expectedTier &&
+        rate == expectedRate &&
+        amount == int((baseBalance * expectedBps) / 1000);
     }
 
-    function isValidPersonalInfo(info) {
-      return info is map &&
-        info.keys().hasOnly([
+    function isValidPersonalInfo(i) {
+      return i is map &&
+        i.keys().hasOnly([
           'birthday',
           'gender',
           'phone',
@@ -177,68 +133,18 @@ service cloud.firestore {
           'province',
           'occupation'
         ]) &&
-        isOptString(info, 'birthday', 40) &&
-        isOptString(info, 'gender', 32) &&
-        isOptString(info, 'phone', 24) &&
-        isOptString(info, 'cccd', 32) &&
-        isOptString(info, 'email', 160) &&
-        isOptString(info, 'address', 240) &&
-        isOptString(info, 'province', 80) &&
-        isOptString(info, 'occupation', 80);
-    }
-
-    function isValidBoundedList(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen;
-    }
-
-    function isValidStringList(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen &&
-        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
-    }
-
-    function isValidMapList(arr, maxLen) {
-      return arr is list && arr.size() <= maxLen &&
-        (arr.size() == 0 || arr[0] is map);
-    }
-
-    function isBoundedStringItem(arr, idx, minLen, maxLen) {
-      return arr.size() <= idx ||
-        (arr[idx] is string && arr[idx].size() >= minLen && arr[idx].size() <= maxLen);
-    }
-
-    function isValidBoundedStringArray12(arr, minCount, maxCount, minLen, maxLen) {
-      return arr is list &&
-        arr.size() >= minCount &&
-        arr.size() <= maxCount &&
-        isBoundedStringItem(arr, 0, minLen, maxLen) &&
-        isBoundedStringItem(arr, 1, minLen, maxLen) &&
-        isBoundedStringItem(arr, 2, minLen, maxLen) &&
-        isBoundedStringItem(arr, 3, minLen, maxLen) &&
-        isBoundedStringItem(arr, 4, minLen, maxLen) &&
-        isBoundedStringItem(arr, 5, minLen, maxLen) &&
-        isBoundedStringItem(arr, 6, minLen, maxLen) &&
-        isBoundedStringItem(arr, 7, minLen, maxLen) &&
-        isBoundedStringItem(arr, 8, minLen, maxLen) &&
-        isBoundedStringItem(arr, 9, minLen, maxLen) &&
-        isBoundedStringItem(arr, 10, minLen, maxLen) &&
-        isBoundedStringItem(arr, 11, minLen, maxLen);
-    }
-
-    function isValidBoundedStringArray20(arr, minCount, maxCount, minLen, maxLen) {
-      return isValidBoundedStringArray12(arr, minCount, maxCount, minLen, maxLen) &&
-        isBoundedStringItem(arr, 12, minLen, maxLen) &&
-        isBoundedStringItem(arr, 13, minLen, maxLen) &&
-        isBoundedStringItem(arr, 14, minLen, maxLen) &&
-        isBoundedStringItem(arr, 15, minLen, maxLen) &&
-        isBoundedStringItem(arr, 16, minLen, maxLen) &&
-        isBoundedStringItem(arr, 17, minLen, maxLen) &&
-        isBoundedStringItem(arr, 18, minLen, maxLen) &&
-        isBoundedStringItem(arr, 19, minLen, maxLen);
+        (!('birthday' in i) || (i.birthday is string && i.birthday.size() <= 40)) &&
+        (!('gender' in i) || (i.gender is string && i.gender.size() <= 32)) &&
+        (!('phone' in i) || (i.phone is string && i.phone.size() <= 24)) &&
+        (!('cccd' in i) || (i.cccd is string && i.cccd.size() <= 32)) &&
+        (!('email' in i) || (i.email is string && i.email.size() <= 160)) &&
+        (!('address' in i) || (i.address is string && i.address.size() <= 240)) &&
+        (!('province' in i) || (i.province is string && i.province.size() <= 80)) &&
+        (!('occupation' in i) || (i.occupation is string && i.occupation.size() <= 80));
     }
 
     function isValidCskhImage(img) {
       return img is map &&
-        img.keys().hasAll(['id', 'url', 'name']) &&
         img.keys().hasOnly(['id', 'url', 'name']) &&
         img.id is string && img.id.size() <= 80 &&
         img.name is string && img.name.size() <= 160 &&
@@ -253,18 +159,78 @@ service cloud.firestore {
         (images.size() < 3 || isValidCskhImage(images[2]));
     }
 
-    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidBoundedStringArray12(arr, minCount, maxCount, minLen, maxLen) {
+      return arr is list &&
+        arr.size() >= minCount &&
+        arr.size() <= maxCount &&
+        (arr.size() <= 0 || (arr[0] is string && arr[0].size() >= minLen && arr[0].size() <= maxLen)) &&
+        (arr.size() <= 1 || (arr[1] is string && arr[1].size() >= minLen && arr[1].size() <= maxLen)) &&
+        (arr.size() <= 2 || (arr[2] is string && arr[2].size() >= minLen && arr[2].size() <= maxLen)) &&
+        (arr.size() <= 3 || (arr[3] is string && arr[3].size() >= minLen && arr[3].size() <= maxLen)) &&
+        (arr.size() <= 4 || (arr[4] is string && arr[4].size() >= minLen && arr[4].size() <= maxLen)) &&
+        (arr.size() <= 5 || (arr[5] is string && arr[5].size() >= minLen && arr[5].size() <= maxLen)) &&
+        (arr.size() <= 6 || (arr[6] is string && arr[6].size() >= minLen && arr[6].size() <= maxLen)) &&
+        (arr.size() <= 7 || (arr[7] is string && arr[7].size() >= minLen && arr[7].size() <= maxLen)) &&
+        (arr.size() <= 8 || (arr[8] is string && arr[8].size() >= minLen && arr[8].size() <= maxLen)) &&
+        (arr.size() <= 9 || (arr[9] is string && arr[9].size() >= minLen && arr[9].size() <= maxLen)) &&
+        (arr.size() <= 10 || (arr[10] is string && arr[10].size() >= minLen && arr[10].size() <= maxLen)) &&
+        (arr.size() <= 11 || (arr[11] is string && arr[11].size() >= minLen && arr[11].size() <= maxLen));
+    }
 
-    function isValidUserProfile(data, userId) {
-      return data.keys().hasAll([
+    function isValidBoundedStringArray20(arr, minCount, maxCount, minLen, maxLen) {
+      return isValidBoundedStringArray12(arr, minCount, maxCount, minLen, maxLen) &&
+        (arr.size() <= 12 || (arr[12] is string && arr[12].size() >= minLen && arr[12].size() <= maxLen)) &&
+        (arr.size() <= 13 || (arr[13] is string && arr[13].size() >= minLen && arr[13].size() <= maxLen)) &&
+        (arr.size() <= 14 || (arr[14] is string && arr[14].size() >= minLen && arr[14].size() <= maxLen)) &&
+        (arr.size() <= 15 || (arr[15] is string && arr[15].size() >= minLen && arr[15].size() <= maxLen)) &&
+        (arr.size() <= 16 || (arr[16] is string && arr[16].size() >= minLen && arr[16].size() <= maxLen)) &&
+        (arr.size() <= 17 || (arr[17] is string && arr[17].size() >= minLen && arr[17].size() <= maxLen)) &&
+        (arr.size() <= 18 || (arr[18] is string && arr[18].size() >= minLen && arr[18].size() <= maxLen)) &&
+        (arr.size() <= 19 || (arr[19] is string && arr[19].size() >= minLen && arr[19].size() <= maxLen));
+    }
+
+    // ==================== USER PROFILE VALIDATORS ====================
+
+    function isValidUserCoreIdentity(d, userId) {
+      return d.uid == userId &&
+        d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120 &&
+        d.username is string && d.username.size() >= 1 && d.username.size() <= 120 &&
+        d.email is string && d.email.size() <= 160 &&
+        d.phone is string && d.phone.size() <= 24 &&
+        (!('referralCode' in d) || (d.referralCode is string && d.referralCode.size() <= 40)) &&
+        d.memberCode is string && d.memberCode.size() >= 3 && d.memberCode.size() <= 32 &&
+        d.memberCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        d.registeredAt is string && d.registeredAt.size() <= 40 &&
+        (d.get('avatarUrl', null) == null || (d.avatarUrl is string && d.avatarUrl.size() <= 140000)) &&
+        isValidPersonalInfo(d.info) &&
+        d.infoLocked is bool &&
+        d.hasWithdrawPin is bool &&
+        d.cards is list && d.cards.size() <= 10 && (d.cards.size() == 0 || d.cards[0] is map) &&
+        d.vouchers is list && d.vouchers.size() <= 50 && (d.vouchers.size() == 0 || d.vouchers[0] is map) &&
+        d.signedContractIds is list && d.signedContractIds.size() <= 100 &&
+        (d.signedContractIds.size() == 0 || (d.signedContractIds[0] is string && d.signedContractIds[0].size() <= 128)) &&
+        d.createdAt == request.time &&
+        d.updatedAt == request.time;
+    }
+
+    function isValidOwnerUserCreate(d, userId) {
+      return d.keys().hasOnly([
           'uid',
           'fullName',
           'username',
           'email',
           'phone',
+          'referralCode',
           'memberCode',
           'registeredAt',
+          'avatarUrl',
           'points',
+          'tier',
+          'availableBalance',
+          'lockedProjectBalance',
+          'totalProfitAccumulated',
+          'lastInterestDate',
+          'dailyInterestEnabled',
           'info',
           'infoLocked',
           'hasWithdrawPin',
@@ -275,7 +241,19 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        isValidUserCoreIdentity(d, userId) &&
+        d.points == 0 &&
+        d.get('availableBalance', 0) == 0 &&
+        d.get('lockedProjectBalance', 0) == 0 &&
+        d.get('totalProfitAccumulated', 0) == 0 &&
+        d.get('tier', 'member') == 'member' &&
+        d.get('lastInterestDate', null) == null &&
+        d.get('dailyInterestEnabled', false) == false &&
+        d.kycStatus == 'unverified';
+    }
+
+    function isValidAdminUserCreate(d, userId) {
+      return d.keys().hasOnly([
           'uid',
           'fullName',
           'username',
@@ -314,61 +292,317 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidId(data.uid) &&
-        data.uid == userId &&
-        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
-        data.username is string && data.username.size() >= 1 && data.username.size() <= 120 &&
-        data.email is string && data.email.size() <= 160 &&
-        data.phone is string && data.phone.size() <= 24 &&
-        isOptString(data, 'referralCode', 40) &&
-        data.memberCode is string && data.memberCode.size() >= 3 && data.memberCode.size() <= 32 &&
-        data.memberCode.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.registeredAt is string && data.registeredAt.size() <= 40 &&
-        isOptNullableString(data, 'avatarUrl', 140000) &&
-        data.points is number && data.points >= 0 && data.points <= 1000000000000 &&
-        (!('tier' in data) || isValidTier(data.tier)) &&
-        isOptBool(data, 'tierLockedByAdmin') &&
-        isOptBool(data, 'accountLocked') &&
-        isOptNullableString(data, 'accountLockReason', 300) &&
-        isOptBool(data, 'withdrawLocked') &&
-        isOptNullableString(data, 'withdrawLockReason', 300) &&
-        isOptNumber(data, 'availableBalance', 0, 1000000000000) &&
-        isOptNumber(data, 'lockedProjectBalance', 0, 1000000000000) &&
-        isOptNumber(data, 'totalProfitAccumulated', 0, 1000000000000) &&
-        (!('lastInterestDate' in data) || data.lastInterestDate == null || isValidIsoDate(data.lastInterestDate)) &&
-        isOptBool(data, 'dailyInterestEnabled') &&
-        isOptNullableString(data, 'lastSettledInvestmentId', 128) &&
-        isValidPersonalInfo(data.info) &&
-        data.infoLocked is bool &&
-        data.hasWithdrawPin is bool &&
-        isOptNullableString(data, 'withdrawPinHash', 128) &&
-        data.kycStatus in ['unverified', 'pending', 'verified'] &&
-        isOptNullableString(data, 'kycFrontImage', 260000) &&
-        isOptNullableString(data, 'kycBackImage', 260000) &&
-        isOptNullableNumber(data, 'kycSubmittedAt', 0, 9999999999999) &&
-        isOptNullableNumber(data, 'kycApprovedAt', 0, 9999999999999) &&
-        isOptNullableString(data, 'kycRejectReason', 300) &&
-        isValidMapList(data.cards, 10) &&
-        isValidMapList(data.vouchers, 50) &&
-        isValidStringList(data.signedContractIds, 100) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        isValidUserCoreIdentity(d, userId) &&
+        d.points is number && d.points >= 0 && d.points <= 1000000000000 &&
+        d.get('tier', 'member') in ['member', 'gold', 'platinum', 'diamond'] &&
+        d.get('tierLockedByAdmin', false) is bool &&
+        d.get('accountLocked', false) is bool &&
+        (d.get('accountLockReason', null) == null || (d.accountLockReason is string && d.accountLockReason.size() <= 300)) &&
+        d.get('withdrawLocked', false) is bool &&
+        (d.get('withdrawLockReason', null) == null || (d.withdrawLockReason is string && d.withdrawLockReason.size() <= 300)) &&
+        (!('availableBalance' in d) || (d.availableBalance is number && d.availableBalance >= 0 && d.availableBalance <= 1000000000000)) &&
+        (!('lockedProjectBalance' in d) || (d.lockedProjectBalance is number && d.lockedProjectBalance >= 0 && d.lockedProjectBalance <= 1000000000000)) &&
+        (!('totalProfitAccumulated' in d) || (d.totalProfitAccumulated is number && d.totalProfitAccumulated >= 0 && d.totalProfitAccumulated <= 1000000000000)) &&
+        (d.get('lastInterestDate', null) == null || isValidIsoDate(d.lastInterestDate)) &&
+        d.get('dailyInterestEnabled', false) is bool &&
+        (d.get('lastSettledInvestmentId', null) == null || (d.lastSettledInvestmentId is string && d.lastSettledInvestmentId.size() <= 128)) &&
+        (d.get('withdrawPinHash', null) == null || (d.withdrawPinHash is string && d.withdrawPinHash.size() <= 128)) &&
+        d.kycStatus in ['unverified', 'pending', 'verified'] &&
+        (d.get('kycFrontImage', null) == null || (d.kycFrontImage is string && d.kycFrontImage.size() <= 260000)) &&
+        (d.get('kycBackImage', null) == null || (d.kycBackImage is string && d.kycBackImage.size() <= 260000)) &&
+        (d.get('kycSubmittedAt', null) == null || (d.kycSubmittedAt is number && d.kycSubmittedAt >= 0 && d.kycSubmittedAt <= 9999999999999)) &&
+        (d.get('kycApprovedAt', null) == null || (d.kycApprovedAt is number && d.kycApprovedAt >= 0 && d.kycApprovedAt <= 9999999999999)) &&
+        (d.get('kycRejectReason', null) == null || (d.kycRejectReason is string && d.kycRejectReason.size() <= 300));
     }
 
-    function isValidPointTransaction(data, userId, txId) {
-      return data.keys().hasAll([
-          'id',
-          'userId',
-          'title',
-          'date',
-          'time',
+    function isValidChangedUserContentFields(d, ch) {
+      return (!ch.hasAny(['fullName']) || (d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120)) &&
+        (!ch.hasAny(['username']) || (d.username is string && d.username.size() >= 1 && d.username.size() <= 120)) &&
+        (!ch.hasAny(['email']) || (d.email is string && d.email.size() <= 160)) &&
+        (!ch.hasAny(['phone']) || (d.phone is string && d.phone.size() <= 24)) &&
+        (!ch.hasAny(['referralCode']) || !('referralCode' in d) || (d.referralCode is string && d.referralCode.size() <= 40)) &&
+        (!ch.hasAny(['avatarUrl']) || d.get('avatarUrl', null) == null || (d.avatarUrl is string && d.avatarUrl.size() <= 140000)) &&
+        (!ch.hasAny(['infoLocked']) || d.infoLocked is bool) &&
+        (!ch.hasAny(['hasWithdrawPin']) || d.hasWithdrawPin is bool) &&
+        (!ch.hasAny(['withdrawPinHash']) || d.get('withdrawPinHash', null) == null || (d.withdrawPinHash is string && d.withdrawPinHash.size() <= 128)) &&
+        (!ch.hasAny(['kycFrontImage']) || d.get('kycFrontImage', null) == null || (d.kycFrontImage is string && d.kycFrontImage.size() <= 260000)) &&
+        (!ch.hasAny(['kycBackImage']) || d.get('kycBackImage', null) == null || (d.kycBackImage is string && d.kycBackImage.size() <= 260000)) &&
+        (!ch.hasAny(['kycSubmittedAt']) || d.get('kycSubmittedAt', null) == null || (d.kycSubmittedAt is number && d.kycSubmittedAt >= 0 && d.kycSubmittedAt <= 9999999999999)) &&
+        (!ch.hasAny(['cards']) || (d.cards is list && d.cards.size() <= 10 && (d.cards.size() == 0 || d.cards[0] is map))) &&
+        (!ch.hasAny(['vouchers']) || (d.vouchers is list && d.vouchers.size() <= 50 && (d.vouchers.size() == 0 || d.vouchers[0] is map))) &&
+        (!ch.hasAny(['signedContractIds']) || (d.signedContractIds is list && d.signedContractIds.size() <= 100 && (d.signedContractIds.size() == 0 || (d.signedContractIds[0] is string && d.signedContractIds[0].size() <= 128))));
+    }
+
+    function isValidAdminUserUpdate(userId) {
+      let d = request.resource.data;
+      let e = resource.data;
+      let ch = d.diff(e).affectedKeys();
+      return d.uid == userId &&
+        d.uid == e.uid &&
+        d.memberCode == e.memberCode &&
+        d.registeredAt == e.registeredAt &&
+        d.createdAt == e.createdAt &&
+        d.updatedAt == request.time &&
+        d.keys().hasOnly([
+          'uid',
+          'fullName',
+          'username',
+          'email',
+          'phone',
+          'referralCode',
+          'memberCode',
+          'registeredAt',
+          'avatarUrl',
           'points',
-          'kind',
-          'status',
+          'tier',
+          'tierLockedByAdmin',
+          'accountLocked',
+          'accountLockReason',
+          'withdrawLocked',
+          'withdrawLockReason',
+          'availableBalance',
+          'lockedProjectBalance',
+          'totalProfitAccumulated',
+          'lastInterestDate',
+          'dailyInterestEnabled',
+          'lastSettledInvestmentId',
+          'info',
+          'infoLocked',
+          'hasWithdrawPin',
+          'withdrawPinHash',
+          'kycStatus',
+          'kycFrontImage',
+          'kycBackImage',
+          'kycSubmittedAt',
+          'kycApprovedAt',
+          'kycRejectReason',
+          'cards',
+          'vouchers',
+          'signedContractIds',
           'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        d.points is number && d.points >= 0 && d.points <= 1000000000000 &&
+        (!('availableBalance' in d) || (d.availableBalance is number && d.availableBalance >= 0 && d.availableBalance <= 1000000000000)) &&
+        (!('lockedProjectBalance' in d) || (d.lockedProjectBalance is number && d.lockedProjectBalance >= 0 && d.lockedProjectBalance <= 1000000000000)) &&
+        (!('totalProfitAccumulated' in d) || (d.totalProfitAccumulated is number && d.totalProfitAccumulated >= 0 && d.totalProfitAccumulated <= 1000000000000)) &&
+        d.get('tier', 'member') in ['member', 'gold', 'platinum', 'diamond'] &&
+        d.get('tierLockedByAdmin', false) is bool &&
+        d.get('accountLocked', false) is bool &&
+        d.get('withdrawLocked', false) is bool &&
+        d.get('dailyInterestEnabled', false) is bool &&
+        d.kycStatus in ['unverified', 'pending', 'verified'] &&
+        (!ch.hasAny(['accountLockReason']) || d.get('accountLockReason', null) == null || (d.accountLockReason is string && d.accountLockReason.size() <= 300)) &&
+        (!ch.hasAny(['withdrawLockReason']) || d.get('withdrawLockReason', null) == null || (d.withdrawLockReason is string && d.withdrawLockReason.size() <= 300)) &&
+        (!ch.hasAny(['kycRejectReason']) || d.get('kycRejectReason', null) == null || (d.kycRejectReason is string && d.kycRejectReason.size() <= 300)) &&
+        (!ch.hasAny(['kycApprovedAt']) || d.get('kycApprovedAt', null) == null || (d.kycApprovedAt is number && d.kycApprovedAt >= 0 && d.kycApprovedAt <= 9999999999999)) &&
+        (!ch.hasAny(['lastInterestDate']) || d.get('lastInterestDate', null) == null || isValidIsoDate(d.lastInterestDate)) &&
+        (!ch.hasAny(['lastSettledInvestmentId']) || d.get('lastSettledInvestmentId', null) == null || (d.lastSettledInvestmentId is string && d.lastSettledInvestmentId.size() <= 128)) &&
+        (!ch.hasAny(['info']) || isValidPersonalInfo(d.info)) &&
+        (!ch.hasAny([
+          'fullName',
+          'username',
+          'email',
+          'phone',
+          'referralCode',
+          'avatarUrl',
+          'infoLocked',
+          'hasWithdrawPin',
+          'withdrawPinHash',
+          'kycFrontImage',
+          'kycBackImage',
+          'kycSubmittedAt',
+          'cards',
+          'vouchers',
+          'signedContractIds'
+        ]) || isValidChangedUserContentFields(d, ch));
+    }
+
+    // Tier 2 Action A: Owner updates personal profile, cards, withdraw PIN hash, contracts, submits KYC pending, or resets non-verified KYC
+    function isValidOwnerProfilePatch(d, e, ch) {
+      return ch.hasOnly([
+          'fullName',
+          'phone',
+          'avatarUrl',
+          'info',
+          'infoLocked',
+          'hasWithdrawPin',
+          'withdrawPinHash',
+          'kycStatus',
+          'kycFrontImage',
+          'kycBackImage',
+          'kycSubmittedAt',
+          'kycRejectReason',
+          'cards',
+          'signedContractIds',
+          'updatedAt'
+        ]) &&
+        (!ch.hasAny(['fullName']) || (d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120)) &&
+        (!ch.hasAny(['phone']) || (d.phone is string && d.phone.size() <= 24)) &&
+        (!ch.hasAny(['avatarUrl']) || d.get('avatarUrl', null) == null || (d.avatarUrl is string && d.avatarUrl.size() <= 140000)) &&
+        (!ch.hasAny(['info']) || isValidPersonalInfo(d.info)) &&
+        (!ch.hasAny(['infoLocked']) || d.infoLocked is bool) &&
+        (!ch.hasAny(['cards']) || (d.cards is list && d.cards.size() <= 10 && (d.cards.size() == 0 || d.cards[0] is map))) &&
+        (!ch.hasAny(['signedContractIds']) || (d.signedContractIds is list && d.signedContractIds.size() <= 100 && (d.signedContractIds.size() == 0 || (d.signedContractIds[0] is string && d.signedContractIds[0].size() <= 128)))) &&
+        (
+          !ch.hasAny(['hasWithdrawPin', 'withdrawPinHash']) ||
+          (
+            d.hasWithdrawPin == true &&
+            'withdrawPinHash' in d &&
+            d.withdrawPinHash is string &&
+            d.withdrawPinHash.size() == 64
+          )
+        ) &&
+        (
+          !ch.hasAny(['kycStatus', 'kycFrontImage', 'kycBackImage', 'kycSubmittedAt', 'kycRejectReason']) ||
+          (
+            e.kycStatus != 'verified' &&
+            (
+              !ch.hasAny(['kycStatus', 'kycFrontImage', 'kycBackImage', 'kycSubmittedAt']) ||
+              (
+                d.kycStatus == 'pending' &&
+                'kycFrontImage' in d && d.kycFrontImage is string && d.kycFrontImage.size() >= 20 && d.kycFrontImage.size() <= 260000 &&
+                'kycBackImage' in d && d.kycBackImage is string && d.kycBackImage.size() >= 20 && d.kycBackImage.size() <= 260000 &&
+                'kycSubmittedAt' in d && d.kycSubmittedAt is number && d.kycSubmittedAt >= 0 && d.kycSubmittedAt <= 9999999999999
+              ) ||
+              (
+                d.kycStatus == 'unverified' &&
+                d.get('kycFrontImage', null) == null &&
+                d.get('kycBackImage', null) == null &&
+                d.get('kycSubmittedAt', null) == null &&
+                d.get('kycRejectReason', null) == null
+              )
+            ) &&
+            (
+              !ch.hasAny(['kycRejectReason']) ||
+              d.get('kycRejectReason', null) == null ||
+              d.kycRejectReason == ''
+            )
+          )
+        );
+    }
+
+    // Tier 2 Action B: Owner spends VNĐ balance (redeem/withdraw/invest) or receives bounded wheel reward (<= 500,000 đ)
+    function isValidOwnerWalletPatch(d, e, ch) {
+      return ch.hasOnly([
+          'points',
+          'availableBalance',
+          'lockedProjectBalance',
+          'tier',
+          'vouchers',
+          'signedContractIds',
+          'updatedAt'
+        ]) &&
+        (e.get('tierLockedByAdmin', false) != true || d.get('tier', 'member') == e.get('tier', 'member')) &&
+        d.points is number && d.points >= 0 && d.points <= 1000000000000 &&
+        d.points <= e.points + 500000 &&
+        (!('availableBalance' in d) || d.availableBalance == d.points) &&
+        (!ch.hasAny(['lockedProjectBalance']) || (d.lockedProjectBalance is number && d.lockedProjectBalance >= 0 && d.lockedProjectBalance <= 1000000000000)) &&
+        (!ch.hasAny(['tier']) || isValidTier(d.tier)) &&
+        (!ch.hasAny(['vouchers']) || (d.vouchers is list && d.vouchers.size() <= 50 && (d.vouchers.size() == 0 || d.vouchers[0] is map))) &&
+        (!ch.hasAny(['signedContractIds']) || (d.signedContractIds is list && d.signedContractIds.size() <= 100 && (d.signedContractIds.size() == 0 || (d.signedContractIds[0] is string && d.signedContractIds[0].size() <= 128))));
+    }
+
+    function matchesInterestAmount(d, e, amt) {
+      return d.points == e.points + amt &&
+        d.totalProfitAccumulated == e.get('totalProfitAccumulated', 0) + amt;
+    }
+
+    function isValidDailyInterestLogLink(userId, d, e) {
+      let logPath = /databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + d.lastInterestDate);
+      return !exists(logPath) &&
+        existsAfter(logPath) &&
+        matchesInterestAmount(d, e, getAfter(logPath).data.amount);
+    }
+
+    // Tier 2 Action C: Owner atomic daily interest settlement (idempotent {uid}_{YYYY-MM-DD} log + admin-enabled switch)
+    function isValidOwnerDailyInterestPatch(userId, d, e, ch) {
+      return ch.hasOnly([
+          'points',
+          'availableBalance',
+          'tier',
+          'totalProfitAccumulated',
+          'lastInterestDate',
+          'updatedAt'
+        ]) &&
+        e.get('dailyInterestEnabled', false) == true &&
+        (e.get('tierLockedByAdmin', false) != true || d.get('tier', 'member') == e.get('tier', 'member')) &&
+        (!ch.hasAny(['tier']) || isValidTier(d.tier)) &&
+        'lastInterestDate' in d &&
+        isValidIsoDate(d.lastInterestDate) &&
+        isTodayVn(d.lastInterestDate) &&
+        isAfterVnInterestCutoff() &&
+        e.get('lastInterestDate', null) != d.lastInterestDate &&
+        d.points is number && d.points >= 0 && d.points <= 1000000000000 &&
+        'availableBalance' in d && d.availableBalance == d.points &&
+        'totalProfitAccumulated' in d &&
+        d.totalProfitAccumulated is number && d.totalProfitAccumulated >= 0 && d.totalProfitAccumulated <= 1000000000000 &&
+        isValidDailyInterestLogLink(userId, d, e);
+    }
+
+    function matchesContractPayoutData(d, e, inv) {
+      return inv.status == 'active' &&
+        isMaturedVn(inv.maturityDate) &&
+        d.points == e.points + inv.amount + inv.expectedProfit &&
+        d.totalProfitAccumulated == e.get('totalProfitAccumulated', 0) + inv.expectedProfit;
+    }
+
+    function isValidContractPayoutLink(userId, d, e) {
+      let invPath = /databases/$(database)/documents/users/$(userId)/investments/$(d.lastSettledInvestmentId);
+      let txPath = /databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + d.lastSettledInvestmentId);
+      return exists(invPath) &&
+        !exists(txPath) &&
+        existsAfter(txPath) &&
+        getAfter(invPath).data.status == 'completed' &&
+        matchesContractPayoutData(d, e, get(invPath).data);
+    }
+
+    // Tier 2 Action D: Owner atomic matured investment contract payout (server VN maturity date + idempotent inv_settle_{id} tx)
+    function isValidOwnerContractPayoutPatch(userId, d, e, ch) {
+      return ch.hasOnly([
+          'points',
+          'availableBalance',
+          'lockedProjectBalance',
+          'tier',
+          'totalProfitAccumulated',
+          'lastSettledInvestmentId',
+          'updatedAt'
+        ]) &&
+        (e.get('tierLockedByAdmin', false) != true || d.get('tier', 'member') == e.get('tier', 'member')) &&
+        (!ch.hasAny(['tier']) || isValidTier(d.tier)) &&
+        (!ch.hasAny(['lockedProjectBalance']) || (d.lockedProjectBalance is number && d.lockedProjectBalance >= 0 && d.lockedProjectBalance <= 1000000000000)) &&
+        'lastSettledInvestmentId' in d &&
+        isValidId(d.lastSettledInvestmentId) &&
+        d.points is number && d.points >= 0 && d.points <= 1000000000000 &&
+        'availableBalance' in d && d.availableBalance == d.points &&
+        'totalProfitAccumulated' in d &&
+        d.totalProfitAccumulated is number && d.totalProfitAccumulated >= 0 && d.totalProfitAccumulated <= 1000000000000 &&
+        isValidContractPayoutLink(userId, d, e);
+    }
+
+    function isValidOwnerUserUpdate(userId) {
+      let d = request.resource.data;
+      let e = resource.data;
+      let ch = d.diff(e).affectedKeys();
+      return e.get('accountLocked', false) != true &&
+        d.uid == userId &&
+        d.uid == e.uid &&
+        d.memberCode == e.memberCode &&
+        d.registeredAt == e.registeredAt &&
+        d.createdAt == e.createdAt &&
+        d.updatedAt == request.time &&
+        (
+          isValidOwnerProfilePatch(d, e, ch) ||
+          isValidOwnerWalletPatch(d, e, ch) ||
+          isValidOwnerDailyInterestPatch(userId, d, e, ch) ||
+          isValidOwnerContractPayoutPatch(userId, d, e, ch)
+        );
+    }
+
+    // ==================== DOMAIN VALIDATORS ====================
+
+    function isValidPointTransaction(d, userId, txId) {
+      return d.keys().hasOnly([
           'id',
           'userId',
           'title',
@@ -385,50 +619,67 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == txId &&
-        isValidId(data.userId) &&
-        data.userId == userId &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
-        data.date is string && data.date.size() <= 20 &&
-        data.time is string && data.time.size() <= 16 &&
-        data.points is number && data.points >= -1000000000000 && data.points <= 1000000000000 &&
-        data.kind in ['deposit', 'withdraw', 'other'] &&
-        data.status in ['completed', 'pending', 'failed'] &&
-        isOptString(data, 'txCode', 40) &&
-        isOptNumber(data, 'vndAmount', 0, 1000000000000) &&
-        isOptString(data, 'channel', 120) &&
-        isOptString(data, 'note', 400) &&
-        isOptNullableString(data, 'receiptImage', 260000) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.id == txId &&
+        d.userId == userId &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 160 &&
+        d.date is string && d.date.size() <= 20 &&
+        d.time is string && d.time.size() <= 16 &&
+        d.points is number && d.points >= -1000000000000 && d.points <= 1000000000000 &&
+        d.kind in ['deposit', 'withdraw', 'other'] &&
+        d.status in ['completed', 'pending', 'failed'] &&
+        (!('txCode' in d) || (d.txCode is string && d.txCode.size() <= 40)) &&
+        (!('vndAmount' in d) || (d.vndAmount is number && d.vndAmount >= 0 && d.vndAmount <= 1000000000000)) &&
+        (!('channel' in d) || (d.channel is string && d.channel.size() <= 120)) &&
+        (!('note' in d) || (d.note is string && d.note.size() <= 400)) &&
+        (d.get('receiptImage', null) == null || (d.receiptImage is string && d.receiptImage.size() <= 260000)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
     }
 
-    function isValidInvestmentContract(data, userId, investmentId) {
-      return data.keys().hasAll([
-          'id',
-          'userId',
-          'contractCode',
-          'reconciliationCode',
-          'brand',
-          'projectId',
-          'projectName',
-          'image',
-          'amount',
-          'expectedProfit',
-          'profitRateStr',
-          'durationText',
-          'paymentMethod',
-          'paymentTerms',
-          'startDate',
-          'maturityDate',
-          'signedAt',
-          'status',
-          'reconciliationStatus',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
+    function matchesInvSettleTx(d, inv) {
+      return inv.status == 'active' &&
+        isMaturedVn(inv.maturityDate) &&
+        d.points == inv.amount + inv.expectedProfit &&
+        'vndAmount' in d &&
+        d.vndAmount == d.points;
+    }
+
+    function isValidInvSettleTx(userId, txId, d) {
+      let invPath = /databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''));
+      return txId.matches('^inv_settle_[a-zA-Z0-9_\\-]+$') &&
+        exists(invPath) &&
+        getAfter(invPath).data.status == 'completed' &&
+        matchesInvSettleTx(d, get(invPath).data);
+    }
+
+    function isValidInterestTx(userId, txId, d) {
+      let logPath = /databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + d.date);
+      return isValidIsoDate(d.date) &&
+        txId == 'int_' + d.date &&
+        existsAfter(logPath) &&
+        d.points == getAfter(logPath).data.amount;
+    }
+
+    function isValidOwnerTxCreate(userId, txId, d) {
+      let u = get(/databases/$(database)/documents/users/$(userId)).data;
+      return u.get('accountLocked', false) != true &&
+        (d.kind != 'withdraw' || u.get('withdrawLocked', false) != true) &&
+        (
+          (d.kind in ['deposit', 'withdraw'] && d.status == 'pending') ||
+          (
+            d.kind == 'other' &&
+            d.status == 'completed' &&
+            (
+              d.points <= 500000 ||
+              isValidInterestTx(userId, txId, d) ||
+              isValidInvSettleTx(userId, txId, d)
+            )
+          )
+        );
+    }
+
+    function isValidInvestmentContract(d, userId, investmentId) {
+      return d.keys().hasOnly([
           'id',
           'userId',
           'contractCode',
@@ -454,48 +705,88 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == investmentId &&
-        isValidId(data.userId) &&
-        data.userId == userId &&
-        data.contractCode is string && data.contractCode.size() >= 3 && data.contractCode.size() <= 40 &&
-        data.reconciliationCode is string && data.reconciliationCode.size() >= 3 && data.reconciliationCode.size() <= 40 &&
-        data.brand in ['Vinhomes', 'VinFast', 'Vinpearl', 'Quỹ VinGroup'] &&
-        isValidId(data.projectId) &&
-        data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 200 &&
-        data.image is string && data.image.size() <= 320000 &&
-        data.amount is number && data.amount > 0 && data.amount <= 100000000000 &&
-        isOptNumber(data, 'principal', 1, 100000000000) &&
-        data.expectedProfit is number && data.expectedProfit >= 0 && data.expectedProfit <= 100000000000 &&
-        isOptNumber(data, 'profit', 0, 100000000000) &&
-        data.profitRateStr is string && data.profitRateStr.size() <= 20 &&
-        data.durationText is string && data.durationText.size() <= 40 &&
-        data.paymentMethod in ['vpoint', 'wallet', 'bank'] &&
-        data.paymentTerms is string && data.paymentTerms.size() <= 300 &&
-        data.startDate is string && data.startDate.size() <= 20 &&
-        data.maturityDate is string && data.maturityDate.size() <= 20 &&
-        data.signedAt is number &&
-        isOptNullableNumber(data, 'settledAt', 0, 9999999999999) &&
-        data.status in ['active', 'completed'] &&
-        data.reconciliationStatus in ['reconciled', 'pending'] &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.id == investmentId &&
+        d.userId == userId &&
+        d.contractCode is string && d.contractCode.size() >= 3 && d.contractCode.size() <= 40 &&
+        d.reconciliationCode is string && d.reconciliationCode.size() >= 3 && d.reconciliationCode.size() <= 40 &&
+        d.brand in ['Vinhomes', 'VinFast', 'Vinpearl', 'Quỹ VinGroup'] &&
+        isValidId(d.projectId) &&
+        d.projectName is string && d.projectName.size() >= 1 && d.projectName.size() <= 200 &&
+        d.image is string && d.image.size() <= 320000 &&
+        d.amount is number && d.amount > 0 && d.amount <= 100000000000 &&
+        (!('principal' in d) || (d.principal is number && d.principal >= 1 && d.principal <= 100000000000)) &&
+        d.expectedProfit is number && d.expectedProfit >= 0 && d.expectedProfit <= 100000000000 &&
+        (!('profit' in d) || (d.profit is number && d.profit >= 0 && d.profit <= 100000000000)) &&
+        d.profitRateStr is string && d.profitRateStr.size() <= 20 &&
+        d.durationText is string && d.durationText.size() <= 40 &&
+        d.paymentMethod in ['vpoint', 'wallet', 'bank'] &&
+        d.paymentTerms is string && d.paymentTerms.size() <= 300 &&
+        d.startDate is string && d.startDate.size() <= 20 &&
+        d.maturityDate is string && d.maturityDate.size() <= 20 &&
+        d.signedAt is number &&
+        (d.get('settledAt', null) == null || (d.settledAt is number && d.settledAt >= 0 && d.settledAt <= 9999999999999)) &&
+        d.status in ['active', 'completed'] &&
+        d.reconciliationStatus in ['reconciled', 'pending'] &&
+        d.createdAt == request.time &&
+        d.updatedAt == request.time;
     }
 
-    function isValidInterestLog(data, userId, logId) {
-      return data.keys().hasAll([
-          'id',
-          'userId',
-          'idempotencyKey',
-          'date',
-          'tier',
-          'baseBalance',
-          'rate',
-          'amount',
-          'status',
-          'createdAt'
-        ]) &&
-        data.keys().hasOnly([
+    function matchesProjectTerms(d, p) {
+      let expected = int((d.amount * p.profitRateNum) / 100);
+      return d.amount >= p.minInvestmentRaw &&
+        d.amount <= p.maxInvestmentRaw &&
+        d.expectedProfit >= expected &&
+        d.expectedProfit <= expected + 1 &&
+        d.maturityDate == vnDateStr(request.time + duration.value(7, 'h') + duration.value(int(p.durationDays), 'd'));
+    }
+
+    function isValidOwnerInvestmentCreate(userId, d) {
+      let projPath = /databases/$(database)/documents/projects/$(d.projectId);
+      return get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
+        d.status == 'active' &&
+        d.get('settledAt', null) == null &&
+        isValidIsoDate(d.startDate) &&
+        isTodayVn(d.startDate) &&
+        isValidIsoDate(d.maturityDate) &&
+        d.maturityDate > d.startDate &&
+        (!exists(projPath) || matchesProjectTerms(d, get(projPath).data));
+    }
+
+    function isValidInvestmentUpdate(userId, investmentId) {
+      let d = request.resource.data;
+      let e = resource.data;
+      return d.id == investmentId &&
+        d.id == e.id &&
+        d.userId == userId &&
+        d.userId == e.userId &&
+        d.contractCode == e.contractCode &&
+        d.projectId == e.projectId &&
+        d.amount == e.amount &&
+        d.expectedProfit == e.expectedProfit &&
+        d.startDate == e.startDate &&
+        d.maturityDate == e.maturityDate &&
+        d.createdAt == e.createdAt &&
+        d.updatedAt == request.time &&
+        e.status != 'completed' &&
+        d.status == 'completed' &&
+        d.reconciliationStatus in ['reconciled', 'pending'] &&
+        (d.get('settledAt', null) == null || (d.settledAt is number && d.settledAt >= 0 && d.settledAt <= 9999999999999)) &&
+        d.diff(e).affectedKeys().hasOnly(['status', 'reconciliationStatus', 'settledAt', 'updatedAt']);
+    }
+
+    function isValidOwnerInvestmentSettlement(userId, investmentId) {
+      let txPath = /databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + investmentId);
+      return get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
+        resource.data.status == 'active' &&
+        request.resource.data.reconciliationStatus == 'reconciled' &&
+        isMaturedVn(resource.data.maturityDate) &&
+        !exists(txPath) &&
+        existsAfter(txPath) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastSettledInvestmentId', '') == investmentId;
+    }
+
+    function isValidInterestLog(d, userId, logId) {
+      return d.keys().hasOnly([
           'id',
           'userId',
           'idempotencyKey',
@@ -509,37 +800,43 @@ service cloud.firestore {
           'scheduledAt',
           'createdAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == logId &&
-        isValidId(data.userId) &&
-        data.userId == userId &&
-        isValidId(data.idempotencyKey) &&
-        data.idempotencyKey == logId &&
-        isValidIsoDate(data.date) &&
-        logId == userId + '_' + data.date &&
-        isValidTier(data.tier) &&
-        data.baseBalance is number && data.baseBalance >= 0 && data.baseBalance <= 1000000000000 &&
-        data.rate in [0.2, 0.4, 0.8, 1.2] &&
-        data.amount is number && data.amount >= 0 && data.amount <= 1000000000000 &&
-        data.status in ['paid', 'skipped'] &&
-        ((data.amount > 0 && data.status == 'paid') || (data.amount == 0 && data.status == 'skipped')) &&
-        (!('triggeredBy' in data) || data.triggeredBy in ['cron', 'admin', 'member_sync']) &&
-        isOptString(data, 'scheduledAt', 64) &&
-        data.createdAt is timestamp;
+        d.id == logId &&
+        d.userId == userId &&
+        d.idempotencyKey == logId &&
+        isValidIsoDate(d.date) &&
+        logId == userId + '_' + d.date &&
+        isValidTier(d.tier) &&
+        d.baseBalance is number && d.baseBalance >= 0 && d.baseBalance <= 1000000000000 &&
+        d.rate in [0.2, 0.4, 0.8, 1.2] &&
+        d.amount is number && d.amount >= 0 && d.amount <= 1000000000000 &&
+        ((d.amount > 0 && d.status == 'paid') || (d.amount == 0 && d.status == 'skipped')) &&
+        (!('triggeredBy' in d) || d.triggeredBy in ['cron', 'admin', 'member_sync']) &&
+        (!('scheduledAt' in d) || (d.scheduledAt is string && d.scheduledAt.size() <= 64)) &&
+        d.createdAt == request.time;
     }
 
-    function isValidCskhMessage(data, userId, messageId) {
-      return data.keys().hasAll([
-          'id',
-          'userId',
-          'from',
-          'senderName',
-          'text',
-          'timeLabel',
-          'timestamp',
-          'createdAt'
-        ]) &&
-        data.keys().hasOnly([
+    function isValidOwnerInterestLogCreate(userId, d) {
+      let userPath = /databases/$(database)/documents/users/$(userId);
+      let u = get(userPath).data;
+      return u.get('accountLocked', false) != true &&
+        u.get('dailyInterestEnabled', false) == true &&
+        isTodayVn(d.date) &&
+        isAfterVnInterestCutoff() &&
+        d.baseBalance == u.points &&
+        (!('availableBalance' in u) || d.baseBalance == u.availableBalance) &&
+        isValidDailyInterestCalc(
+          d.baseBalance,
+          d.tier,
+          d.rate,
+          d.amount,
+          u.get('tierLockedByAdmin', false),
+          u.get('tier', 'member')
+        ) &&
+        getAfter(userPath).data.get('lastInterestDate', '') == d.date;
+    }
+
+    function isValidCskhMessage(d, userId, messageId) {
+      return d.keys().hasOnly([
           'id',
           'userId',
           'from',
@@ -550,54 +847,26 @@ service cloud.firestore {
           'timestamp',
           'createdAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == messageId &&
-        isValidId(data.userId) &&
-        data.userId == userId &&
-        data.from in ['user', 'admin'] &&
-        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
-        data.text is string && data.text.size() <= 2000 &&
-        (!('images' in data) || isValidCskhImages(data.images)) &&
-        data.timeLabel is string && data.timeLabel.size() <= 16 &&
-        data.timestamp is number &&
-        data.createdAt is timestamp;
+        d.id == messageId &&
+        d.userId == userId &&
+        d.from in ['user', 'admin'] &&
+        d.senderName is string && d.senderName.size() >= 1 && d.senderName.size() <= 120 &&
+        d.text is string && d.text.size() <= 2000 &&
+        (!('images' in d) || isValidCskhImages(d.images)) &&
+        d.timeLabel is string && d.timeLabel.size() <= 16 &&
+        d.timestamp is number &&
+        d.createdAt == request.time;
     }
 
-    function isValidProjectStatus(data, projectId) {
-      return data.keys().hasAll(['projectId', 'isOpen', 'updatedAt']) &&
-        data.keys().hasOnly(['projectId', 'isOpen', 'updatedAt']) &&
-        isValidId(data.projectId) &&
-        data.projectId == projectId &&
-        data.isOpen is bool &&
-        data.updatedAt is timestamp;
+    function isValidProjectStatus(d, projectId) {
+      return d.keys().hasOnly(['projectId', 'isOpen', 'updatedAt']) &&
+        d.projectId == projectId &&
+        d.isOpen is bool &&
+        d.updatedAt == request.time;
     }
 
-    function isValidInvestmentProject(data, projectId) {
-      return data.keys().hasAll([
-          'id',
-          'brand',
-          'name',
-          'location',
-          'scaleText',
-          'image',
-          'badge',
-          'profitRate',
-          'profitRateNum',
-          'durationText',
-          'durationDays',
-          'minInvestmentText',
-          'minInvestmentRaw',
-          'maxInvestmentRaw',
-          'projectValuation',
-          'paymentTerms',
-          'description',
-          'progressPercent',
-          'isOpen',
-          'sortOrder',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
+    function isValidInvestmentProject(d, projectId) {
+      return d.keys().hasOnly([
           'id',
           'brand',
           'name',
@@ -627,81 +896,65 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == projectId &&
-        data.brand in ['Vinhomes', 'VinFast', 'Vinpearl', 'Quỹ VinGroup'] &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
-        data.location is string && data.location.size() >= 1 && data.location.size() <= 120 &&
-        data.scaleText is string && data.scaleText.size() >= 1 && data.scaleText.size() <= 120 &&
-        data.image is string && data.image.size() >= 1 && data.image.size() <= 320000 &&
-        isOptString(data, 'panoramaImage', 320000) &&
-        data.badge is string && data.badge.size() <= 120 &&
-        data.profitRate is string && data.profitRate.size() >= 1 && data.profitRate.size() <= 24 &&
-        data.profitRateNum is number && data.profitRateNum > 0 && data.profitRateNum <= 1000 &&
-        data.durationText is string && data.durationText.size() >= 1 && data.durationText.size() <= 40 &&
-        data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 36500 &&
-        data.minInvestmentText is string && data.minInvestmentText.size() >= 1 && data.minInvestmentText.size() <= 40 &&
-        data.minInvestmentRaw is number && data.minInvestmentRaw > 0 && data.minInvestmentRaw <= 1000000000000 &&
-        data.maxInvestmentRaw is number && data.maxInvestmentRaw >= data.minInvestmentRaw && data.maxInvestmentRaw <= 1000000000000 &&
-        data.projectValuation is string && data.projectValuation.size() <= 160 &&
-        data.paymentTerms is string && data.paymentTerms.size() <= 300 &&
-        data.description is string && data.description.size() <= 2000 &&
-        data.progressPercent is number && data.progressPercent >= 1 && data.progressPercent <= 100 &&
-        data.isOpen is bool &&
-        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
-        isOptNumber(data, 'scheduledOpenAt', 0, 9999999999999) &&
-        isOptNumber(data, 'openedAt', 0, 9999999999999) &&
-        isOptNumber(data, 'autoCloseAt', 0, 9999999999999) &&
-        isOptBool(data, 'autoNotifyOnToggle') &&
-        isOptString(data, 'lastAutoEventKey', 80) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.id == projectId &&
+        d.brand in ['Vinhomes', 'VinFast', 'Vinpearl', 'Quỹ VinGroup'] &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 200 &&
+        d.location is string && d.location.size() >= 1 && d.location.size() <= 120 &&
+        d.scaleText is string && d.scaleText.size() >= 1 && d.scaleText.size() <= 120 &&
+        d.image is string && d.image.size() >= 1 && d.image.size() <= 320000 &&
+        (!('panoramaImage' in d) || (d.panoramaImage is string && d.panoramaImage.size() <= 320000)) &&
+        d.badge is string && d.badge.size() <= 120 &&
+        d.profitRate is string && d.profitRate.size() >= 1 && d.profitRate.size() <= 24 &&
+        d.profitRateNum is number && d.profitRateNum > 0 && d.profitRateNum <= 1000 &&
+        d.durationText is string && d.durationText.size() >= 1 && d.durationText.size() <= 40 &&
+        d.durationDays is number && d.durationDays >= 1 && d.durationDays <= 36500 &&
+        d.minInvestmentText is string && d.minInvestmentText.size() >= 1 && d.minInvestmentText.size() <= 40 &&
+        d.minInvestmentRaw is number && d.minInvestmentRaw > 0 && d.minInvestmentRaw <= 1000000000000 &&
+        d.maxInvestmentRaw is number && d.maxInvestmentRaw >= d.minInvestmentRaw && d.maxInvestmentRaw <= 1000000000000 &&
+        d.projectValuation is string && d.projectValuation.size() <= 160 &&
+        d.paymentTerms is string && d.paymentTerms.size() <= 300 &&
+        d.description is string && d.description.size() <= 2000 &&
+        d.progressPercent is number && d.progressPercent >= 1 && d.progressPercent <= 100 &&
+        d.isOpen is bool &&
+        d.sortOrder is number && d.sortOrder >= 0 && d.sortOrder <= 100000 &&
+        (!('scheduledOpenAt' in d) || (d.scheduledOpenAt is number && d.scheduledOpenAt >= 0 && d.scheduledOpenAt <= 9999999999999)) &&
+        (!('openedAt' in d) || (d.openedAt is number && d.openedAt >= 0 && d.openedAt <= 9999999999999)) &&
+        (!('autoCloseAt' in d) || (d.autoCloseAt is number && d.autoCloseAt >= 0 && d.autoCloseAt <= 9999999999999)) &&
+        d.get('autoNotifyOnToggle', false) is bool &&
+        (!('lastAutoEventKey' in d) || (d.lastAutoEventKey is string && d.lastAutoEventKey.size() <= 80)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt == request.time;
     }
 
-    function isValidAppMetaSeed(data, metaId) {
-      return data.keys().hasAll(['id', 'initialized', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'initialized', 'updatedAt']) &&
-        isValidId(data.id) &&
-        data.id == metaId &&
-        data.id.size() <= 64 &&
-        data.initialized is bool &&
-        data.updatedAt is timestamp;
+    function isValidAppMetaSeed(d, metaId) {
+      return d.keys().hasOnly(['id', 'initialized', 'updatedAt']) &&
+        d.id == metaId &&
+        d.id.size() <= 64 &&
+        d.initialized is bool &&
+        d.updatedAt == request.time;
     }
 
-    function isValidCskhQuickRepliesConfig(data) {
-      return data.keys().hasAll(['id', 'customerReplies', 'adminReplies', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'customerReplies', 'adminReplies', 'updatedAt']) &&
-        data.id == 'cskhQuickReplies' &&
-        isValidBoundedStringArray12(data.customerReplies, 0, 12, 1, 120) &&
-        isValidBoundedStringArray12(data.adminReplies, 0, 12, 1, 240) &&
-        data.updatedAt is timestamp;
+    function isValidAppConfig(d, configId) {
+      return (
+          configId == 'cskhQuickReplies' &&
+          d.keys().hasOnly(['id', 'customerReplies', 'adminReplies', 'updatedAt']) &&
+          d.id == 'cskhQuickReplies' &&
+          isValidBoundedStringArray12(d.customerReplies, 0, 12, 1, 120) &&
+          isValidBoundedStringArray12(d.adminReplies, 0, 12, 1, 240) &&
+          d.updatedAt == request.time
+        ) ||
+        (
+          configId == 'referralConfig' &&
+          d.keys().hasOnly(['id', 'codes', 'required', 'updatedAt']) &&
+          d.id == 'referralConfig' &&
+          isValidBoundedStringArray20(d.codes, 1, 20, 1, 40) &&
+          d.required is bool &&
+          d.updatedAt == request.time
+        );
     }
 
-    function isValidReferralConfig(data) {
-      return data.keys().hasAll(['id', 'codes', 'required', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'codes', 'required', 'updatedAt']) &&
-        data.id == 'referralConfig' &&
-        isValidBoundedStringArray20(data.codes, 1, 20, 1, 40) &&
-        data.required is bool &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidAppConfig(data, configId) {
-      return (configId == 'cskhQuickReplies' && isValidCskhQuickRepliesConfig(data)) ||
-        (configId == 'referralConfig' && isValidReferralConfig(data));
-    }
-
-    function isValidAdminAuditLog(data, logId) {
-      return data.keys().hasAll([
-          'id',
-          'action',
-          'actorName',
-          'actorEmail',
-          'summary',
-          'timestamp',
-          'createdAt'
-        ]) &&
-        data.keys().hasOnly([
+    function isValidAdminAuditLog(d, logId) {
+      return d.keys().hasOnly([
           'id',
           'action',
           'actorName',
@@ -712,33 +965,19 @@ service cloud.firestore {
           'timestamp',
           'createdAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == logId &&
-        data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
-        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
-        data.actorEmail is string && data.actorEmail.size() <= 160 &&
-        isOptNullableString(data, 'targetUserId', 128) &&
-        isOptNullableString(data, 'targetLabel', 160) &&
-        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
-        data.timestamp is number && data.timestamp >= 0 && data.timestamp <= 9999999999999 &&
-        data.createdAt is timestamp;
+        d.id == logId &&
+        d.action is string && d.action.size() >= 1 && d.action.size() <= 64 &&
+        d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120 &&
+        d.actorEmail is string && d.actorEmail.size() <= 160 &&
+        (d.get('targetUserId', null) == null || (d.targetUserId is string && d.targetUserId.size() <= 128)) &&
+        (d.get('targetLabel', null) == null || (d.targetLabel is string && d.targetLabel.size() <= 160)) &&
+        d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 500 &&
+        d.timestamp is number && d.timestamp >= 0 && d.timestamp <= 9999999999999 &&
+        d.createdAt == request.time;
     }
 
-    function isValidDirectMessage(data, messageId) {
-      return data.keys().hasAll([
-          'id',
-          'kind',
-          'targetUserId',
-          'title',
-          'body',
-          'sender',
-          'date',
-          'time',
-          'readByUserIds',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
+    function isValidDirectMessage(d, messageId) {
+      return d.keys().hasOnly([
           'id',
           'kind',
           'targetUserId',
@@ -763,30 +1002,84 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidId(data.id) &&
-        data.id == messageId &&
-        data.kind in ['notification', 'inbox'] &&
-        isValidId(data.targetUserId) &&
-        isOptString(data, 'targetUserName', 120) &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
-        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
-        data.sender is string && data.sender.size() >= 1 && data.sender.size() <= 120 &&
-        data.date is string && data.date.size() <= 20 &&
-        data.time is string && data.time.size() <= 16 &&
-        isValidStringList(data.readByUserIds, 500) &&
-        isOptString(data, 'image', 320000) &&
-        (!('eventType' in data) || data.eventType in ['project_open', 'project_closing_soon', 'project_closed', 'general']) &&
-        (!('projectId' in data) || isValidId(data.projectId)) &&
-        isOptString(data, 'projectName', 200) &&
-        isOptBool(data, 'requiresSignature') &&
-        isOptNullableString(data, 'contractCode', 64) &&
-        (!('contractStatus' in data) || data.contractStatus == null || data.contractStatus in ['pending_signature', 'signed']) &&
-        isOptNullableNumber(data, 'signedAt', 0, 9999999999999) &&
-        isOptNullableString(data, 'signedByUserId', 128) &&
-        isOptNullableString(data, 'signedByName', 120) &&
-        isOptNullableString(data, 'signatureDataUrl', 180000) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.id == messageId &&
+        d.kind in ['notification', 'inbox'] &&
+        isValidId(d.targetUserId) &&
+        (!('targetUserName' in d) || (d.targetUserName is string && d.targetUserName.size() <= 120)) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 160 &&
+        d.body is string && d.body.size() >= 1 && d.body.size() <= 2000 &&
+        d.sender is string && d.sender.size() >= 1 && d.sender.size() <= 120 &&
+        d.date is string && d.date.size() <= 20 &&
+        d.time is string && d.time.size() <= 16 &&
+        d.readByUserIds is list && d.readByUserIds.size() <= 500 &&
+        (d.readByUserIds.size() == 0 || (d.readByUserIds[0] is string && d.readByUserIds[0].size() <= 128)) &&
+        (!('image' in d) || (d.image is string && d.image.size() <= 320000)) &&
+        (!('eventType' in d) || d.eventType in ['project_open', 'project_closing_soon', 'project_closed', 'general']) &&
+        (!('projectId' in d) || isValidId(d.projectId)) &&
+        (!('projectName' in d) || (d.projectName is string && d.projectName.size() <= 200)) &&
+        d.get('requiresSignature', false) is bool &&
+        (d.get('contractCode', null) == null || (d.contractCode is string && d.contractCode.size() <= 64)) &&
+        (d.get('contractStatus', null) == null || d.contractStatus in ['pending_signature', 'signed']) &&
+        (d.get('signedAt', null) == null || (d.signedAt is number && d.signedAt >= 0 && d.signedAt <= 9999999999999)) &&
+        (d.get('signedByUserId', null) == null || (d.signedByUserId is string && d.signedByUserId.size() <= 128)) &&
+        (d.get('signedByName', null) == null || (d.signedByName is string && d.signedByName.size() <= 120)) &&
+        (d.get('signatureDataUrl', null) == null || (d.signatureDataUrl is string && d.signatureDataUrl.size() <= 180000)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt == request.time;
+    }
+
+    function isValidReadReceiptAppend(d, e) {
+      return d.readByUserIds is list &&
+        d.readByUserIds.size() <= 500 &&
+        d.readByUserIds.hasAll(e.readByUserIds) &&
+        d.readByUserIds.size() <= e.readByUserIds.size() + 1 &&
+        request.auth.uid in d.readByUserIds;
+    }
+
+    function isValidDirectMessageMemberUpdate() {
+      let d = request.resource.data;
+      let e = resource.data;
+      let ch = d.diff(e).affectedKeys();
+      return d.updatedAt == request.time && (
+        (
+          (e.targetUserId == request.auth.uid || e.targetUserId == 'all') &&
+          ch.hasOnly(['readByUserIds', 'updatedAt']) &&
+          isValidReadReceiptAppend(d, e)
+        ) ||
+        (
+          // Targeted member signs a pending personal electronic contract ONCE (broadcasts excluded)
+          e.targetUserId == request.auth.uid &&
+          e.get('requiresSignature', false) == true &&
+          e.get('contractStatus', 'pending_signature') == 'pending_signature' &&
+          ch.hasOnly([
+            'contractStatus',
+            'signedAt',
+            'signedByUserId',
+            'signedByName',
+            'signatureDataUrl',
+            'readByUserIds',
+            'updatedAt'
+          ]) &&
+          d.contractStatus == 'signed' &&
+          d.signedByUserId == request.auth.uid &&
+          d.signedByName is string && d.signedByName.size() >= 1 && d.signedByName.size() <= 120 &&
+          d.signedAt is number && d.signedAt >= 0 && d.signedAt <= 9999999999999 &&
+          d.signatureDataUrl is string && d.signatureDataUrl.size() >= 20 && d.signatureDataUrl.size() <= 180000 &&
+          (!ch.hasAny(['readByUserIds']) || isValidReadReceiptAppend(d, e))
+        )
+      );
+    }
+
+    function isValidDirectMessageAdminUpdate(messageId) {
+      let d = request.resource.data;
+      let e = resource.data;
+      return isValidDirectMessage(d, messageId) &&
+        d.id == e.id &&
+        d.kind == e.kind &&
+        d.targetUserId == e.targetUserId &&
+        d.createdAt == e.createdAt &&
+        (!('requiresSignature' in e) || ('requiresSignature' in d && d.requiresSignature == e.requiresSignature)) &&
+        (!('contractCode' in e) || ('contractCode' in d && d.contractCode == e.contractCode));
     }
 
     // ==================== COLLECTION RULES ====================
@@ -800,207 +1093,20 @@ service cloud.firestore {
     // 2. Private Member Profiles (PII Isolated to Owner & Admin)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if isAuthenticatedMember() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming(), userId) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
-          (
-            isOwner(userId) &&
-            incoming().points == 0 &&
-            (!('availableBalance' in incoming()) || incoming().availableBalance == 0) &&
-            (!('lockedProjectBalance' in incoming()) || incoming().lockedProjectBalance == 0) &&
-            (!('totalProfitAccumulated' in incoming()) || incoming().totalProfitAccumulated == 0) &&
-            (!('tier' in incoming()) || incoming().tier == 'member') &&
-            (!('tierLockedByAdmin' in incoming()) || incoming().tierLockedByAdmin == false) &&
-            (!('accountLocked' in incoming()) || incoming().accountLocked == false) &&
-            (!('accountLockReason' in incoming()) || incoming().accountLockReason == null) &&
-            (!('withdrawLocked' in incoming()) || incoming().withdrawLocked == false) &&
-            (!('withdrawLockReason' in incoming()) || incoming().withdrawLockReason == null) &&
-            (!('lastInterestDate' in incoming()) || incoming().lastInterestDate == null) &&
-            (!('dailyInterestEnabled' in incoming()) || incoming().dailyInterestEnabled == false) &&
-            (!('lastSettledInvestmentId' in incoming()) || incoming().lastSettledInvestmentId == null) &&
-            incoming().kycStatus == 'unverified' &&
-            (!('kycApprovedAt' in incoming()) || incoming().kycApprovedAt == null)
-          )
+          (isOwner(userId) && isValidOwnerUserCreate(request.resource.data, userId)) ||
+          (isAdmin() && isValidAdminUserCreate(request.resource.data, userId))
         );
 
       allow update: if isAuthenticatedMember() &&
         isValidId(userId) &&
-        isValidUserProfile(incoming(), userId) &&
-        incoming().uid == existing().uid &&
-        incoming().memberCode == existing().memberCode &&
-        incoming().registeredAt == existing().registeredAt &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin full update of non-immutable fields (including KYC approval/rejection, VNĐ balance, locks, assigned tier, & batch daily interest)
-          isAdmin() ||
-          // Tier 2 Action A: Owner updates personal profile, cards, withdraw PIN hash, contracts, submits KYC pending, or resets non-verified KYC
-          (
-            isOwner(userId) &&
-            existing().get('accountLocked', false) != true &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName',
-              'phone',
-              'avatarUrl',
-              'info',
-              'infoLocked',
-              'hasWithdrawPin',
-              'withdrawPinHash',
-              'kycStatus',
-              'kycFrontImage',
-              'kycBackImage',
-              'kycSubmittedAt',
-              'kycRejectReason',
-              'cards',
-              'signedContractIds',
-              'updatedAt'
-            ]) &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny([
-                'kycStatus',
-                'kycFrontImage',
-                'kycBackImage',
-                'kycSubmittedAt',
-                'kycRejectReason'
-              ]) ||
-              existing().kycStatus != 'verified'
-            ) &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny([
-                'kycStatus',
-                'kycFrontImage',
-                'kycBackImage',
-                'kycSubmittedAt'
-              ]) ||
-              (
-                incoming().kycStatus == 'pending' &&
-                'kycFrontImage' in incoming() &&
-                incoming().kycFrontImage is string &&
-                incoming().kycFrontImage.size() >= 20 &&
-                'kycBackImage' in incoming() &&
-                incoming().kycBackImage is string &&
-                incoming().kycBackImage.size() >= 20 &&
-                'kycSubmittedAt' in incoming() &&
-                incoming().kycSubmittedAt is number
-              ) ||
-              (
-                incoming().kycStatus == 'unverified' &&
-                (!('kycFrontImage' in incoming()) || incoming().kycFrontImage == null) &&
-                (!('kycBackImage' in incoming()) || incoming().kycBackImage == null) &&
-                (!('kycSubmittedAt' in incoming()) || incoming().kycSubmittedAt == null) &&
-                (!('kycRejectReason' in incoming()) || incoming().kycRejectReason == null)
-              )
-            ) &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny(['kycRejectReason']) ||
-              !('kycRejectReason' in incoming()) ||
-              incoming().kycRejectReason == null ||
-              incoming().kycRejectReason == ''
-            ) &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny(['hasWithdrawPin', 'withdrawPinHash']) ||
-              (
-                incoming().hasWithdrawPin == true &&
-                'withdrawPinHash' in incoming() &&
-                incoming().withdrawPinHash is string &&
-                incoming().withdrawPinHash.size() == 64
-              )
-            )
-          ) ||
-          // Tier 2 Action B: Owner spends VNĐ balance (redeem/withdraw/invest) or receives bounded wheel reward (<= 500,000 đ)
-          (
-            isOwner(userId) &&
-            existing().get('accountLocked', false) != true &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'points',
-              'availableBalance',
-              'lockedProjectBalance',
-              'tier',
-              'vouchers',
-              'signedContractIds',
-              'updatedAt'
-            ]) &&
-            (
-              existing().get('tierLockedByAdmin', false) != true ||
-              incoming().get('tier', 'member') == existing().get('tier', 'member')
-            ) &&
-            incoming().points <= existing().points + 500000 &&
-            (!('availableBalance' in incoming()) || incoming().availableBalance == incoming().points)
-          ) ||
-          // Tier 2 Action C: Owner atomic daily interest settlement (strictly bound via Pillar 7 existsAfter + idempotent {uid}_{YYYY-MM-DD} log + admin-enabled switch)
-          (
-            isOwner(userId) &&
-            existing().get('accountLocked', false) != true &&
-            'dailyInterestEnabled' in existing() &&
-            existing().dailyInterestEnabled == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'points',
-              'availableBalance',
-              'tier',
-              'totalProfitAccumulated',
-              'lastInterestDate',
-              'updatedAt'
-            ]) &&
-            (
-              existing().get('tierLockedByAdmin', false) != true ||
-              incoming().get('tier', 'member') == existing().get('tier', 'member')
-            ) &&
-            'lastInterestDate' in incoming() &&
-            isValidIsoDate(incoming().lastInterestDate) &&
-            isTodayVn(incoming().lastInterestDate) &&
-            isAfterVnInterestCutoff() &&
-            (!('lastInterestDate' in existing()) || existing().lastInterestDate != incoming().lastInterestDate) &&
-            !exists(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)) &&
-            existsAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)) &&
-            'availableBalance' in incoming() &&
-            incoming().availableBalance == incoming().points &&
-            incoming().points == existing().points + getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)).data.amount &&
-            'totalProfitAccumulated' in incoming() &&
-            (
-              (!('totalProfitAccumulated' in existing()) && incoming().totalProfitAccumulated == getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)).data.amount) ||
-              ('totalProfitAccumulated' in existing() && incoming().totalProfitAccumulated == existing().totalProfitAccumulated + getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().lastInterestDate)).data.amount)
-            )
-          ) ||
-          // Tier 2 Action D: Owner atomic matured investment contract payout (strictly bound via Pillar 7 getAfter/existsAfter + server VN maturity date + idempotent inv_settle_{id} tx)
-          (
-            isOwner(userId) &&
-            existing().get('accountLocked', false) != true &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'points',
-              'availableBalance',
-              'lockedProjectBalance',
-              'tier',
-              'totalProfitAccumulated',
-              'lastSettledInvestmentId',
-              'updatedAt'
-            ]) &&
-            (
-              existing().get('tierLockedByAdmin', false) != true ||
-              incoming().get('tier', 'member') == existing().get('tier', 'member')
-            ) &&
-            'lastSettledInvestmentId' in incoming() &&
-            isValidId(incoming().lastSettledInvestmentId) &&
-            exists(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)) &&
-            get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.status == 'active' &&
-            isMaturedVn(get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.maturityDate) &&
-            getAfter(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.status == 'completed' &&
-            !exists(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + incoming().lastSettledInvestmentId)) &&
-            existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + incoming().lastSettledInvestmentId)) &&
-            'availableBalance' in incoming() &&
-            incoming().availableBalance == incoming().points &&
-            incoming().points == existing().points + get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.amount + get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.expectedProfit &&
-            'totalProfitAccumulated' in incoming() &&
-            (
-              (!('totalProfitAccumulated' in existing()) && incoming().totalProfitAccumulated == get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.expectedProfit) ||
-              ('totalProfitAccumulated' in existing() && incoming().totalProfitAccumulated == existing().totalProfitAccumulated + get(/databases/$(database)/documents/users/$(userId)/investments/$(incoming().lastSettledInvestmentId)).data.expectedProfit)
-            )
-          )
+          (isAdmin() && isValidAdminUserUpdate(userId)) ||
+          (isOwner(userId) && isValidOwnerUserUpdate(userId))
         );
 
       allow delete: if isAdmin() && isValidId(userId);
@@ -1013,61 +1119,27 @@ service cloud.firestore {
         allow create: if isAuthenticatedMember() &&
           isValidId(userId) &&
           isValidId(txId) &&
-          isValidPointTransaction(incoming(), userId, txId) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time &&
+          isValidPointTransaction(request.resource.data, userId, txId) &&
           exists(/databases/$(database)/documents/users/$(userId)) &&
           (
             isAdmin() ||
-            (
-              isOwner(userId) &&
-              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
-              (
-                incoming().kind != 'withdraw' ||
-                get(/databases/$(database)/documents/users/$(userId)).data.get('withdrawLocked', false) != true
-              ) &&
-              (
-                (incoming().kind in ['deposit', 'withdraw'] && incoming().status == 'pending') ||
-                (incoming().kind == 'other' && incoming().status == 'completed' && incoming().points <= 500000) ||
-                (
-                  incoming().kind == 'other' &&
-                  incoming().status == 'completed' &&
-                  isValidIsoDate(incoming().date) &&
-                  txId == 'int_' + incoming().date &&
-                  existsAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().date)) &&
-                  incoming().points == getAfter(/databases/$(database)/documents/users/$(userId)/interest_logs/$(userId + '_' + incoming().date)).data.amount
-                ) ||
-                (
-                  incoming().kind == 'other' &&
-                  incoming().status == 'completed' &&
-                  txId.matches('^inv_settle_[a-zA-Z0-9_\\-]+$') &&
-                  exists(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))) &&
-                  get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.status == 'active' &&
-                  isMaturedVn(get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.maturityDate) &&
-                  getAfter(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.status == 'completed' &&
-                  incoming().points == get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.amount + get(/databases/$(database)/documents/users/$(userId)/investments/$(txId.replace('^inv_settle_', ''))).data.expectedProfit &&
-                  'vndAmount' in incoming() &&
-                  incoming().vndAmount == incoming().points
-                )
-              )
-            )
+            (isOwner(userId) && isValidOwnerTxCreate(userId, txId, request.resource.data))
           );
 
         allow update: if isAuthenticatedMember() &&
+          isAdmin() &&
           isValidId(userId) &&
           isValidId(txId) &&
-          isValidPointTransaction(incoming(), userId, txId) &&
-          incoming().id == existing().id &&
-          incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          isAdmin() &&
-          (
-            // Action: Admin approves or rejects pending request (terminal state lock enforced)
-            existing().status == 'pending' &&
-            incoming().status in ['completed', 'failed'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt'])
-          );
+          resource.data.status == 'pending' &&
+          request.resource.data.status in ['completed', 'failed'] &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']) &&
+          isValidPointTransaction(request.resource.data, userId, txId);
 
         allow delete: if false;
       }
@@ -1080,68 +1152,20 @@ service cloud.firestore {
         allow create: if isAuthenticatedMember() &&
           isValidId(userId) &&
           isValidId(investmentId) &&
-          isValidInvestmentContract(incoming(), userId, investmentId) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
+          isValidInvestmentContract(request.resource.data, userId, investmentId) &&
           exists(/databases/$(database)/documents/users/$(userId)) &&
           (
             isAdmin() ||
-            (
-              isOwner(userId) &&
-              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
-              incoming().status == 'active' &&
-              (!('settledAt' in incoming()) || incoming().settledAt == null) &&
-              isValidIsoDate(incoming().startDate) &&
-              isTodayVn(incoming().startDate) &&
-              isValidIsoDate(incoming().maturityDate) &&
-              incoming().maturityDate > incoming().startDate &&
-              (
-                !exists(/databases/$(database)/documents/projects/$(incoming().projectId)) ||
-                (
-                  incoming().amount >= get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.minInvestmentRaw &&
-                  incoming().amount <= get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.maxInvestmentRaw &&
-                  incoming().expectedProfit >= int((incoming().amount * get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.profitRateNum) / 100) &&
-                  incoming().expectedProfit <= int((incoming().amount * get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.profitRateNum) / 100) + 1 &&
-                  incoming().maturityDate == vnDateStr(request.time + duration.value(7, 'h') + duration.value(int(get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.durationDays), 'd'))
-                )
-              )
-            )
+            (isOwner(userId) && isValidOwnerInvestmentCreate(userId, request.resource.data))
           );
 
         allow update: if isAuthenticatedMember() &&
           isValidId(userId) &&
           isValidId(investmentId) &&
-          isValidInvestmentContract(incoming(), userId, investmentId) &&
-          incoming().id == existing().id &&
-          incoming().userId == existing().userId &&
-          incoming().contractCode == existing().contractCode &&
-          incoming().projectId == existing().projectId &&
-          incoming().amount == existing().amount &&
-          incoming().expectedProfit == existing().expectedProfit &&
-          incoming().startDate == existing().startDate &&
-          incoming().maturityDate == existing().maturityDate &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          existing().status != 'completed' &&
-          incoming().status == 'completed' &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'status',
-            'reconciliationStatus',
-            'settledAt',
-            'updatedAt'
-          ]) &&
+          isValidInvestmentUpdate(userId, investmentId) &&
           (
             isAdmin() ||
-            (
-              isOwner(userId) &&
-              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
-              existing().status == 'active' &&
-              incoming().reconciliationStatus == 'reconciled' &&
-              isMaturedVn(existing().maturityDate) &&
-              !exists(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + investmentId)) &&
-              existsAfter(/databases/$(database)/documents/users/$(userId)/transactions/$('inv_settle_' + investmentId)) &&
-              getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastSettledInvestmentId', '') == investmentId
-            )
+            (isOwner(userId) && isValidOwnerInvestmentSettlement(userId, investmentId))
           );
 
         allow delete: if false;
@@ -1155,30 +1179,11 @@ service cloud.firestore {
         allow create: if isAuthenticatedMember() &&
           isValidId(userId) &&
           isValidId(logId) &&
-          isValidInterestLog(incoming(), userId, logId) &&
-          incoming().createdAt == request.time &&
+          isValidInterestLog(request.resource.data, userId, logId) &&
           exists(/databases/$(database)/documents/users/$(userId)) &&
           (
             isAdmin() ||
-            (
-              isOwner(userId) &&
-              get(/databases/$(database)/documents/users/$(userId)).data.get('accountLocked', false) != true &&
-              'dailyInterestEnabled' in get(/databases/$(database)/documents/users/$(userId)).data &&
-              get(/databases/$(database)/documents/users/$(userId)).data.dailyInterestEnabled == true &&
-              isTodayVn(incoming().date) &&
-              isAfterVnInterestCutoff() &&
-              incoming().baseBalance == get(/databases/$(database)/documents/users/$(userId)).data.points &&
-              (!('availableBalance' in get(/databases/$(database)/documents/users/$(userId)).data) || incoming().baseBalance == get(/databases/$(database)/documents/users/$(userId)).data.availableBalance) &&
-              isValidDailyInterestCalc(
-                incoming().baseBalance,
-                incoming().tier,
-                incoming().rate,
-                incoming().amount,
-                get(/databases/$(database)/documents/users/$(userId)).data.get('tierLockedByAdmin', false),
-                get(/databases/$(database)/documents/users/$(userId)).data.get('tier', 'member')
-              ) &&
-              getAfter(/databases/$(database)/documents/users/$(userId)).data.get('lastInterestDate', '') == incoming().date
-            )
+            (isOwner(userId) && isValidOwnerInterestLogCreate(userId, request.resource.data))
           );
 
         allow update, delete: if false;
@@ -1192,12 +1197,11 @@ service cloud.firestore {
         allow create: if isAuthenticatedMember() &&
           isValidId(userId) &&
           isValidId(messageId) &&
-          isValidCskhMessage(incoming(), userId, messageId) &&
-          incoming().createdAt == request.time &&
+          isValidCskhMessage(request.resource.data, userId, messageId) &&
           exists(/databases/$(database)/documents/users/$(userId)) &&
           (
-            (isAdmin() && incoming().from == 'admin') ||
-            (isOwner(userId) && incoming().from == 'user')
+            (isAdmin() && request.resource.data.from == 'admin') ||
+            (isOwner(userId) && request.resource.data.from == 'user')
           );
 
         allow update, delete: if false;
@@ -1210,18 +1214,16 @@ service cloud.firestore {
       allow list: if isSignedIn();
 
       allow create: if isAuthenticatedMember() &&
+        isAdmin() &&
         isValidId(projectId) &&
-        isValidProjectStatus(incoming(), projectId) &&
-        incoming().updatedAt == request.time &&
-        isAdmin();
+        isValidProjectStatus(request.resource.data, projectId);
 
       allow update: if isAuthenticatedMember() &&
+        isAdmin() &&
         isValidId(projectId) &&
-        isValidProjectStatus(incoming(), projectId) &&
-        incoming().projectId == existing().projectId &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['isOpen', 'updatedAt']) &&
-        isAdmin();
+        request.resource.data.projectId == resource.data.projectId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isOpen', 'updatedAt']) &&
+        isValidProjectStatus(request.resource.data, projectId);
 
       allow delete: if isAdmin() && isValidId(projectId);
     }
@@ -1232,52 +1234,19 @@ service cloud.firestore {
       allow list: if isSignedIn();
 
       allow create: if isAuthenticatedMember() &&
+        isAdmin() &&
         isValidId(projectId) &&
-        isValidInvestmentProject(incoming(), projectId) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isAdmin();
+        request.resource.data.createdAt == request.time &&
+        isValidInvestmentProject(request.resource.data, projectId);
 
       allow update: if isAuthenticatedMember() &&
-        isValidId(projectId) &&
-        isValidInvestmentProject(incoming(), projectId) &&
-        incoming().id == existing().id &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
         isAdmin() &&
-        (
-          // Action A: Admin full project package update
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'brand',
-            'name',
-            'location',
-            'scaleText',
-            'image',
-            'panoramaImage',
-            'badge',
-            'profitRate',
-            'profitRateNum',
-            'durationText',
-            'durationDays',
-            'minInvestmentText',
-            'minInvestmentRaw',
-            'maxInvestmentRaw',
-            'projectValuation',
-            'paymentTerms',
-            'description',
-            'progressPercent',
-            'isOpen',
-            'sortOrder',
-            'scheduledOpenAt',
-            'openedAt',
-            'autoCloseAt',
-            'autoNotifyOnToggle',
-            'lastAutoEventKey',
-            'updatedAt'
-          ])
-        );
+        isValidId(projectId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidInvestmentProject(request.resource.data, projectId);
 
-      allow delete: if isAuthenticatedMember() && isValidId(projectId) && isAdmin();
+      allow delete: if isAuthenticatedMember() && isAdmin() && isValidId(projectId);
     }
 
     // 3c. System Initialization Metadata Sentinels (e.g. projectsSeed)
@@ -1286,18 +1255,16 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isAuthenticatedMember() &&
+        isAdmin() &&
         isValidId(metaId) &&
-        isValidAppMetaSeed(incoming(), metaId) &&
-        incoming().updatedAt == request.time &&
-        isAdmin();
+        isValidAppMetaSeed(request.resource.data, metaId);
 
       allow update: if isAuthenticatedMember() &&
+        isAdmin() &&
         isValidId(metaId) &&
-        isValidAppMetaSeed(incoming(), metaId) &&
-        incoming().id == existing().id &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['initialized', 'updatedAt']) &&
-        isAdmin();
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['initialized', 'updatedAt']) &&
+        isValidAppMetaSeed(request.resource.data, metaId);
 
       allow delete: if false;
     }
@@ -1314,24 +1281,16 @@ service cloud.firestore {
       allow create: if isAuthenticatedMember() &&
         isAdmin() &&
         isValidId(configId) &&
-        isValidAppConfig(incoming(), configId) &&
-        incoming().updatedAt == request.time;
+        isValidAppConfig(request.resource.data, configId);
 
       allow update: if isAuthenticatedMember() &&
         isAdmin() &&
         isValidId(configId) &&
-        isValidAppConfig(incoming(), configId) &&
-        incoming().id == existing().id &&
-        incoming().updatedAt == request.time &&
+        request.resource.data.id == resource.data.id &&
+        isValidAppConfig(request.resource.data, configId) &&
         (
-          (
-            configId == 'cskhQuickReplies' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['customerReplies', 'adminReplies', 'updatedAt'])
-          ) ||
-          (
-            configId == 'referralConfig' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['codes', 'required', 'updatedAt'])
-          )
+          (configId == 'cskhQuickReplies' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerReplies', 'adminReplies', 'updatedAt'])) ||
+          (configId == 'referralConfig' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['codes', 'required', 'updatedAt']))
         );
 
       allow delete: if false;
@@ -1345,8 +1304,7 @@ service cloud.firestore {
       allow create: if isAuthenticatedMember() &&
         isAdmin() &&
         isValidId(logId) &&
-        isValidAdminAuditLog(incoming(), logId) &&
-        incoming().createdAt == request.time;
+        isValidAdminAuditLog(request.resource.data, logId);
 
       allow update, delete: if false;
     }
@@ -1355,77 +1313,28 @@ service cloud.firestore {
     match /directMessages/{messageId} {
       allow get: if isSignedIn() && isValidId(messageId) && (
         isAdmin() ||
-        existing().targetUserId == request.auth.uid ||
-        existing().targetUserId == 'all'
+        resource.data.targetUserId == request.auth.uid ||
+        resource.data.targetUserId == 'all'
       );
 
       allow list: if isAdmin() || (
         isSignedIn() && (
-          existing().targetUserId == request.auth.uid ||
-          existing().targetUserId == 'all'
+          resource.data.targetUserId == request.auth.uid ||
+          resource.data.targetUserId == 'all'
         )
       );
 
       allow create: if isAuthenticatedMember() &&
+        isAdmin() &&
         isValidId(messageId) &&
-        isValidDirectMessage(incoming(), messageId) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isAdmin();
+        request.resource.data.createdAt == request.time &&
+        isValidDirectMessage(request.resource.data, messageId);
 
       allow update: if isAuthenticatedMember() &&
         isValidId(messageId) &&
-        isValidDirectMessage(incoming(), messageId) &&
-        incoming().id == existing().id &&
-        incoming().kind == existing().kind &&
-        incoming().targetUserId == existing().targetUserId &&
-        incoming().createdAt == existing().createdAt &&
-        (!('requiresSignature' in existing()) || ('requiresSignature' in incoming() && incoming().requiresSignature == existing().requiresSignature)) &&
-        (!('contractCode' in existing()) || ('contractCode' in incoming() && incoming().contractCode == existing().contractCode)) &&
-        incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
-          (
-            (existing().targetUserId == request.auth.uid || existing().targetUserId == 'all') &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['readByUserIds', 'updatedAt']) &&
-            isValidBoundedList(incoming().readByUserIds, 500) &&
-            incoming().readByUserIds.hasAll(existing().readByUserIds) &&
-            incoming().readByUserIds.size() <= existing().readByUserIds.size() + 1 &&
-            request.auth.uid in incoming().readByUserIds
-          ) ||
-          (
-            // Targeted member signs a pending personal electronic contract ONCE (broadcasts excluded)
-            existing().targetUserId == request.auth.uid &&
-            existing().get('requiresSignature', false) == true &&
-            existing().get('contractStatus', 'pending_signature') == 'pending_signature' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'contractStatus',
-              'signedAt',
-              'signedByUserId',
-              'signedByName',
-              'signatureDataUrl',
-              'readByUserIds',
-              'updatedAt'
-            ]) &&
-            incoming().contractStatus == 'signed' &&
-            incoming().signedByUserId == request.auth.uid &&
-            incoming().signedByName is string &&
-            incoming().signedByName.size() >= 1 &&
-            incoming().signedByName.size() <= 120 &&
-            incoming().signedAt is number &&
-            incoming().signatureDataUrl is string &&
-            incoming().signatureDataUrl.size() >= 20 &&
-            incoming().signatureDataUrl.size() <= 180000 &&
-            (
-              !incoming().diff(existing()).affectedKeys().hasAny(['readByUserIds']) ||
-              (
-                isValidBoundedList(incoming().readByUserIds, 500) &&
-                incoming().readByUserIds.hasAll(existing().readByUserIds) &&
-                incoming().readByUserIds.size() <= existing().readByUserIds.size() + 1 &&
-                request.auth.uid in incoming().readByUserIds
-              )
-            )
-          )
+          (isAdmin() && isValidDirectMessageAdminUpdate(messageId)) ||
+          isValidDirectMessageMemberUpdate()
         );
 
       allow delete: if isAdmin() && isValidId(messageId);

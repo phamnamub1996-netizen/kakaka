@@ -164,14 +164,11 @@ export function firestoreDocToAdminUser(
 
   const points =
     typeof data.points === 'number' && Number.isFinite(data.points)
-      ? Math.max(0, data.points)
+      ? Math.max(0, Math.floor(data.points))
       : typeof data.availableBalance === 'number' && Number.isFinite(data.availableBalance)
-        ? Math.max(0, data.availableBalance)
+        ? Math.max(0, Math.floor(data.availableBalance))
         : 0;
-  const availableBalance =
-    typeof data.availableBalance === 'number' && Number.isFinite(data.availableBalance)
-      ? Math.max(0, data.availableBalance)
-      : points;
+  const availableBalance = points;
   const lockedProjectBalance =
     typeof data.lockedProjectBalance === 'number' && Number.isFinite(data.lockedProjectBalance)
       ? Math.max(0, data.lockedProjectBalance)

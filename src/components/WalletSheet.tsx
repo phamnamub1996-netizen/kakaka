@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatVnd } from '../lib/format';
 import type { SingleUserDailyInterestResult } from '../services/dailyInterestService';
 import {
   buildProfitHistorySummary,
@@ -19,7 +20,7 @@ import { VinClubCard3DInteractive } from './VinClubCard3DSheet';
 interface WalletSheetProps {
   open: boolean;
   onClose: () => void;
-  member: Pick<Member, 'name' | 'tier' | 'memberCode'>;
+  member: Pick<Member, 'name' | 'tier' | 'memberCode' | 'balance'>;
   activeUserId?: string;
   availableBalance?: number;
   lockedProjectBalance?: number;
@@ -37,12 +38,14 @@ interface WalletSheetProps {
   onInspectCard?: () => void;
 }
 
-/** Ngăn kéo Thẻ của tôi trên trang chủ: Thẻ VinClub 3D & Bảng lịch sử lợi nhuận. */
+/** Ngăn kéo Thẻ của tôi trên trang chủ: Thẻ VinClub 3D, Số dư khả dụng đồng bộ & Bảng lịch sử lợi nhuận. */
 export default function WalletSheet({
   open,
   onClose,
   member,
   activeUserId,
+  availableBalance = 0,
+  lockedProjectBalance = 0,
   totalProfitAccumulated = 0,
   interestLogs = [],
   isFirebaseSyncedUser = false,
@@ -128,6 +131,22 @@ export default function WalletSheet({
           profitJumpLabel="Lịch sử lợi nhuận"
           onOpenFullModal={onInspectCard}
         />
+
+        {/* Số dư khả dụng & Vốn dự án đồng bộ tức thời với thẻ trang chủ */}
+        <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-brand/12 bg-white p-3.5 shadow-xs tabular-nums">
+          <div className="min-w-0">
+            <p className="text-[11.5px] font-medium text-muted">Số dư khả dụng</p>
+            <p className="mt-0.5 truncate text-[16px] font-bold text-brand-deep">
+              {formatVnd(availableBalance)}
+            </p>
+          </div>
+          <div className="min-w-0 border-l border-brand/10 pl-3">
+            <p className="text-[11.5px] font-medium text-muted">Vốn gói dự án</p>
+            <p className="mt-0.5 truncate text-[16px] font-bold text-emerald-700">
+              {formatVnd(lockedProjectBalance)}
+            </p>
+          </div>
+        </div>
 
         {/* Dải 3 KPI & Bảng lịch sử lợi nhuận ngay dưới thẻ 3D */}
         <ProfitHistorySection

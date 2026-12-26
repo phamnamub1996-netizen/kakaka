@@ -3302,13 +3302,13 @@ export function useAccount() {
         if (box.current && isFirebaseAdmin && !userId.startsWith('u-')) {
           const op = box.current;
           runFirestoreAsync(async () => {
-            await updatePointTransactionStatusDoc(userId, entryId, 'completed', op.note);
             if (op.nextPoints !== undefined) {
               await syncUserWalletFields(userId, {
                 points: op.nextPoints,
                 preserveTier: op.preserveTier,
               });
             }
+            await updatePointTransactionStatusDoc(userId, entryId, 'completed', op.note);
             await createDirectMessageDoc(op.notice);
           });
         }
@@ -3407,13 +3407,13 @@ export function useAccount() {
         if (box.current && isFirebaseAdmin && !userId.startsWith('u-')) {
           const op = box.current;
           runFirestoreAsync(async () => {
-            await updatePointTransactionStatusDoc(userId, entryId, 'failed', op.note);
             if (op.nextPoints !== undefined) {
               await syncUserWalletFields(userId, {
                 points: op.nextPoints,
                 preserveTier: op.preserveTier,
               });
             }
+            await updatePointTransactionStatusDoc(userId, entryId, 'failed', op.note);
             await createDirectMessageDoc(op.notice);
           });
         }
@@ -3536,12 +3536,6 @@ export function useAccount() {
 
         const op = box.current;
         const targetUser = sharedRef.current.users.find((u) => u.id === userId);
-        recordAdminAudit({
-          action: 'adjust_balance',
-          targetUserId: userId,
-          targetLabel: targetUser?.fullName ?? userId,
-          summary: `${op.entry.title} (Số dư mới: ${formatVnd(op.nextPoints)}) — ${op.entry.note ?? ''}`,
-        });
 
         if (isFirebaseAdmin && !userId.startsWith('u-')) {
           try {
@@ -3553,12 +3547,33 @@ export function useAccount() {
               createPointTransactionDoc(userId, op.entry),
               createDirectMessageDoc(op.notice),
             ]);
+            recordAdminAudit({
+              action: 'adjust_balance',
+              targetUserId: userId,
+              targetLabel: targetUser?.fullName ?? userId,
+              summary: `${op.entry.title} (Số dư mới: ${formatVnd(op.nextPoints)}) — ${op.entry.note ?? ''}`,
+            });
             return { ok: true, synced: true, nextPoints: op.nextPoints, txCode: op.entry.txCode };
           } catch (error) {
+            // Hoàn tác trạng thái cục bộ nếu Firestore từ chối để giao diện không lệch với dữ liệu thật
+            commitShared((prev) => ({
+              ...prev,
+              users: prev.users.map((u) =>
+                u.id === userId
+                  ? {
+                      ...u,
+                      points: op.prevBalance,
+                      availableBalance: op.prevBalance,
+                      history: u.history.filter((h) => h.id !== op.entry.id),
+                    }
+                  : u,
+              ),
+              directMessages: prev.directMessages.filter((m) => m.id !== op.notice.id),
+            }));
             return {
               ok: false,
               synced: false,
-              nextPoints: op.nextPoints,
+              nextPoints: op.prevBalance,
               error:
                 error instanceof Error
                   ? error.message
@@ -3567,6 +3582,12 @@ export function useAccount() {
           }
         }
 
+        recordAdminAudit({
+          action: 'adjust_balance',
+          targetUserId: userId,
+          targetLabel: targetUser?.fullName ?? userId,
+          summary: `${op.entry.title} (Số dư mới: ${formatVnd(op.nextPoints)}) — ${op.entry.note ?? ''}`,
+        });
         return { ok: true, synced: false, nextPoints: op.nextPoints, txCode: op.entry.txCode };
       },
 
