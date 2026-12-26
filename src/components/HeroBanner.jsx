@@ -41,7 +41,7 @@ export default function HeroBanner({
       ))}
       <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/45 via-black/10 via-40% to-transparent" />
 
-      <div className="absolute inset-x-0 top-[max(1.25rem,env(safe-area-inset-top))] px-3.5 sm:px-6">
+      <div className="absolute inset-x-0 top-[max(1rem,env(safe-area-inset-top))] pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:px-6">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 text-white">
           <div className="flex min-w-0 items-center">
             <img

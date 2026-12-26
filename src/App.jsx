@@ -429,7 +429,7 @@ export default function App() {
         ) : (
         <div inert={chatOpen || walletOpen || card3dOpen || adminOpen || crystalHeartOpen} className="absolute inset-0">
           {tab === 'home' ? (
-            <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-24">
+            <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
               <HeroBanner
                 slides={heroSlides}
                 unread={account.unreadNotificationCount > 0 ? String(account.unreadNotificationCount) : '0'}
@@ -511,7 +511,10 @@ export default function App() {
               active={tab}
               onSelect={selectTab}
               onWallet={openWallet}
+              onOpenChat={() => openChat()}
               walletOpen={walletOpen}
+              chatOpen={chatOpen}
+              cskhUnread={memberCskhUnread}
               cardTier={member.tier}
             />
           )}
@@ -701,7 +704,9 @@ export default function App() {
             />
           )}
           {tab === 'home' && homeView === null && (
-            <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
+            <div className="hidden md:block">
+              <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
+            </div>
           )}
         </div>
         )}
@@ -908,6 +913,7 @@ export default function App() {
             setProfileView('contracts');
           }}
           onInspectCard={() => setCard3dOpen(true)}
+          onNotify={notify}
         />
 
         <VinClubCard3DSheet
@@ -921,6 +927,7 @@ export default function App() {
             setWalletOpen(true);
             setWalletProfitScrollToken((n) => n + 1);
           }}
+          onNotify={notify}
           onClose={() => setCard3dOpen(false)}
         />
 

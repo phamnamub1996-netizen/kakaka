@@ -139,7 +139,7 @@ export default function MemberCard({ member, defaultHidden = false, onAction, on
             key={label}
             type="button"
             onClick={() => onAction(label)}
-            className="flex h-11 min-w-0 items-center justify-center gap-1.5 px-2 text-[clamp(0.8125rem,3.5vw,0.875rem)] font-medium transition-colors hover:bg-white/10 active:bg-white/20 focus-visible:-outline-offset-4 focus-visible:outline-white sm:gap-2"
+            className="flex min-h-[44px] h-11 min-w-0 items-center justify-center gap-1.5 px-2 text-[clamp(0.8125rem,3.5vw,0.875rem)] font-medium transition-colors hover:bg-white/10 active:bg-white/20 focus-visible:-outline-offset-4 focus-visible:outline-white sm:gap-2"
           >
             <Icon size={17} strokeWidth={1.75} className="shrink-0" />
             <span className="truncate">{label}</span>

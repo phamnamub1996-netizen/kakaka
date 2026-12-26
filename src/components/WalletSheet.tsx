@@ -36,6 +36,7 @@ interface WalletSheetProps {
   onSelectBrand?: (brand: InvestmentBrand) => void;
   onOpenContracts?: () => void;
   onInspectCard?: () => void;
+  onNotify?: (text: string) => void;
 }
 
 /** Ngăn kéo Thẻ của tôi trên trang chủ: Thẻ VinClub 3D, Số dư khả dụng đồng bộ & Bảng lịch sử lợi nhuận. */
@@ -54,6 +55,7 @@ export default function WalletSheet({
   onSelectBrand,
   onOpenContracts,
   onInspectCard,
+  onNotify,
 }: WalletSheetProps) {
   const [walletSnap, setWalletSnap] = useState<UidScopedWalletSnapshot | null>(null);
   const [profitHighlighted, setProfitHighlighted] = useState(false);
@@ -130,6 +132,7 @@ export default function WalletSheet({
           onJumpToProfitHistory={scrollToProfitHistory}
           profitJumpLabel="Lịch sử lợi nhuận"
           onOpenFullModal={onInspectCard}
+          onNotify={onNotify}
         />
 
         {/* Số dư khả dụng & Vốn dự án đồng bộ tức thời với thẻ trang chủ */}

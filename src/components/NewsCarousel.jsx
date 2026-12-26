@@ -114,11 +114,11 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
         </button>
       </div>
 
-      {/* Bộ lọc chuyên mục */}
+      {/* Bộ lọc chuyên mục cuộn ngang 1 dòng */}
       <div
         role="tablist"
         aria-label="Chuyên mục tin tức Vingroup"
-        className="no-scrollbar mt-3 flex gap-2 overflow-x-auto px-4 pb-1 sm:px-6"
+        className="no-scrollbar mt-3 flex flex-nowrap gap-2 overflow-x-auto overscroll-x-contain px-4 pb-1 sm:px-6"
       >
         {newsCategories.map((cat) => {
           const isActive = activeCategory === cat.id;
@@ -129,7 +129,7 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveCategory(cat.id)}
-              className={`h-8 shrink-0 rounded-full px-3 text-[clamp(0.72rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap transition active:scale-95 sm:px-3.5 ${
+              className={`h-8.5 shrink-0 rounded-full px-3 text-[clamp(0.72rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap transition active:scale-95 sm:px-3.5 ${
                 isActive
                   ? 'bg-brand text-white shadow-sm'
                   : 'bg-white text-muted ring-1 ring-brand/12 hover:bg-mint/40 hover:text-ink'
@@ -141,7 +141,7 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
         })}
       </div>
 
-      {/* Tin Tiêu Điểm (Featured Editorial Card) */}
+      {/* Tin Tiêu Điểm (Featured Editorial Card — tỷ lệ ảnh 16:9) */}
       {featuredArticle && (
         <div className="mt-3 px-4 sm:px-6">
           <button
@@ -149,7 +149,7 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
             onClick={() => handleOpenItem(featuredArticle)}
             className="group relative block w-full overflow-hidden rounded-2xl bg-brand-deep text-left shadow-md ring-1 ring-brand/10 transition active:scale-[0.99]"
           >
-            <div className="relative aspect-[16/10] w-full overflow-hidden sm:aspect-[21/9]">
+            <div className="relative aspect-video w-full overflow-hidden">
               <img
                 src={featuredArticle.image}
                 alt={featuredArticle.title}
@@ -202,20 +202,20 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
         </div>
       )}
 
-      {/* Danh sách tin tức tiếp theo (Thẻ ảnh dọc cuộn ngang trên mobile, lưới 3 cột trên desktop) */}
+      {/* Danh sách tin tức tiếp theo (Thẻ ảnh 16:9 cuộn ngang trên mobile, lưới 3 cột trên desktop) */}
       {secondaryArticles.length > 0 && (
-        <ul className="no-scrollbar mt-3 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 sm:px-6 md:grid md:grid-cols-3 md:gap-3.5 md:overflow-visible">
+        <ul className="no-scrollbar mt-3 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain px-4 pb-2 sm:px-6 md:grid md:grid-cols-3 md:gap-3.5 md:overflow-visible">
           {secondaryArticles.map((item) => {
             const catCls =
               CATEGORY_BADGE_STYLES[item.category] ?? 'bg-mint text-brand-deep ring-brand/15';
             return (
-              <li key={item.id} className="w-[min(238px,72vw)] shrink-0 snap-start md:w-full">
+              <li key={item.id} className="w-[min(238px,74vw)] shrink-0 snap-start md:w-full">
                 <button
                   type="button"
                   onClick={() => handleOpenItem(item)}
                   className="group flex h-full w-full flex-col overflow-hidden rounded-2xl bg-white text-left shadow-sm ring-1 ring-brand/8 transition hover:shadow-md active:scale-[0.98]"
                 >
-                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
+                  <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
                     <img
                       src={item.image}
                       alt={item.title}

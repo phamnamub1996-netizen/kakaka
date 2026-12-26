@@ -11,6 +11,7 @@ import {
   ArrowDownRight,
   Check,
   Layers,
+  Lock,
   Move3d,
   RotateCw,
   X,
@@ -19,12 +20,17 @@ import { TIER_THRESHOLDS } from '../data/account';
 import {
   CARD_3D_CONFIG,
   CARD_3D_TIER_ORDER,
-  formatSampleCardNumber,
   getCard3DTheme,
   type Card3DTierTheme,
 } from '../data/card3dConfig';
 import { formatVnd } from '../lib/format';
 import type { CardTier, Member } from '../types';
+import Card3DControlsBar, {
+  getSimulatedCardCredentials,
+  loadCardSecurityState,
+  saveCardSecurityState,
+  type SimulatedCardSecurityState,
+} from './Card3DControlsBar';
 
 export interface VinClubCard3DInteractiveProps {
   member: Pick<Member, 'name' | 'tier' | 'memberCode'> & { balance?: string };
@@ -42,6 +48,8 @@ export interface VinClubCard3DInteractiveProps {
   compactControls?: boolean;
   /** Cho phép mở modal xem thẻ 3D đầy đủ (khi nhúng trong WalletSheet). */
   onOpenFullModal?: () => void;
+  /** Gửi thông báo toast khi người dùng sao chép số thẻ, khóa thẻ hoặc đổi PIN/hạn mức. */
+  onNotify?: (text: string) => void;
 }
 
 interface VinClubCard3DSheetProps {
@@ -52,6 +60,7 @@ interface VinClubCard3DSheetProps {
   cumulativeProfit?: number;
   isProfitSimulated?: boolean;
   onJumpToProfitHistory?: () => void;
+  onNotify?: (text: string) => void;
   onClose: () => void;
 }
 
@@ -61,6 +70,8 @@ interface CardFaceProps {
   memberCode: string;
   balance?: string;
   isCurrentTier: boolean;
+  revealed?: boolean;
+  locked?: boolean;
   glareX: number;
   glareY: number;
   enableSpecular: boolean;
@@ -70,6 +81,8 @@ interface CardBackFaceProps {
   theme: Card3DTierTheme;
   memberCode: string;
   balance?: string;
+  revealed?: boolean;
+  locked?: boolean;
   cumulativeProfit?: number;
   isProfitSimulated?: boolean;
   onJumpToProfitHistory?: () => void;
@@ -135,11 +148,14 @@ function CardFrontFace({
   memberCode,
   balance,
   isCurrentTier,
+  revealed = false,
+  locked = false,
   glareX,
   glareY,
   enableSpecular,
 }: CardFaceProps) {
   const isDark = theme.id === 'diamond';
+  const creds = getSimulatedCardCredentials(memberCode);
 
   return (
     <div
@@ -155,7 +171,9 @@ function CardFrontFace({
         src={theme.fullArt}
         alt={`Thẻ VinClub hạng ${theme.label}`}
         draggable={false}
-        className="pointer-events-none absolute inset-0 size-full object-cover"
+        className={`pointer-events-none absolute inset-0 size-full object-cover transition duration-300 ${
+          locked ? 'grayscale-[45%] brightness-75' : ''
+        }`}
       />
 
       {/* Lớp phủ chân thẻ cùng tông màu gốc giúp chữ tên chủ thẻ luôn sắc nét */}
@@ -167,6 +185,14 @@ function CardFrontFace({
           boxShadow: `inset 0 0 0 1px ${theme.rimColor}`,
         }}
       />
+
+      {/* Lớp phủ mờ nhẹ khi thẻ đang ở trạng thái tạm khóa */}
+      {locked && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[22px] bg-slate-950/28 backdrop-blur-[0.5px]"
+        />
+      )}
 
       {/* Ánh phản xạ động theo thao tác nghiêng/con trỏ */}
       {enableSpecular && (
@@ -190,7 +216,13 @@ function CardFrontFace({
       )}
 
       {/* Góc phải trên giữ thoáng để không đè logo VINCLUB gốc góc trái trên */}
-      <div className="relative flex items-start justify-end">
+      <div className="relative flex items-start justify-end gap-1.5">
+        {locked && (
+          <span className="inline-flex items-center gap-1 rounded-md bg-rose-600/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+            <Lock size={10.5} strokeWidth={2.4} aria-hidden="true" />
+            <span>Tạm khóa</span>
+          </span>
+        )}
         {isCurrentTier && (
           <span
             className="rounded-md px-2 py-0.5 text-[10.5px] font-bold backdrop-blur-xs"
@@ -205,7 +237,7 @@ function CardFrontFace({
         )}
       </div>
 
-      {/* Hàng cuối: Số dư khả dụng đồng bộ + Số thẻ + tên chủ thẻ + mã hội viên */}
+      {/* Hàng cuối: Số dư khả dụng đồng bộ + Số thẻ (ẩn/hiện) + tên chủ thẻ + mã hội viên */}
       <div className="relative space-y-1">
         {balance && (
           <div
@@ -223,9 +255,17 @@ function CardFrontFace({
             </span>
           </div>
         )}
-        <p className="font-mono text-[12.5px] font-semibold tracking-[0.12em] tabular-nums sm:text-[13.5px]">
-          {formatSampleCardNumber(memberCode)}
-        </p>
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="min-w-0 truncate font-mono text-[clamp(0.74rem,3.3vw,0.85rem)] font-semibold tracking-[0.11em] tabular-nums">
+            {revealed ? creds.fullNumber : creds.maskedNumber}
+          </p>
+          <span
+            className="shrink-0 font-mono text-[10px] font-semibold tabular-nums"
+            style={{ color: theme.mutedTextColor }}
+          >
+            EXP {creds.expiry}
+          </span>
+        </div>
         <div className="flex items-end justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[10px] font-normal" style={{ color: theme.mutedTextColor }}>
@@ -247,11 +287,13 @@ function CardFrontFace({
   );
 }
 
-/** Mặt sau thẻ VinClub: dải từ + số dư khả dụng & lợi nhuận lũy kế + nút cuộn/mở nhanh tới Lịch sử lợi nhuận + tóm tắt quyền lợi. */
+/** Mặt sau thẻ VinClub: dải từ + dải CVV/EXP + số dư khả dụng & lợi nhuận lũy kế + tóm tắt quyền lợi. */
 function CardBackFace({
   theme,
   memberCode,
   balance,
+  revealed = false,
+  locked = false,
   cumulativeProfit,
   isProfitSimulated,
   onJumpToProfitHistory,
@@ -259,6 +301,7 @@ function CardBackFace({
 }: CardBackFaceProps) {
   const hasProfitSummary = typeof cumulativeProfit === 'number';
   const showFinancialBar = Boolean(balance) || hasProfitSummary;
+  const creds = getSimulatedCardCredentials(memberCode);
 
   return (
     <div
@@ -268,32 +311,37 @@ function CardBackFace({
         boxShadow: `inset 0 0 0 1px ${theme.rimColor}, 0 22px 44px -16px ${theme.shadowColor}`,
       }}
     >
-      {/* Dải từ trên mặt sau */}
-      <div className="mt-3 flex h-7 w-full shrink-0 items-center justify-between bg-black/55 px-4 sm:mt-3.5 sm:px-5">
-        <span className="text-[11px] font-semibold text-white/85">
+      {/* Dải từ trên mặt sau + CVV & EXP chuẩn tabular-nums */}
+      <div className="mt-2.5 flex h-7 w-full shrink-0 items-center justify-between gap-2 bg-black/60 px-3.5 sm:mt-3 sm:px-5">
+        <span className="truncate text-[10.5px] font-semibold text-white/85">
           VinClub · {theme.label}
         </span>
-        <span className="font-mono text-[10.5px] text-white/80 tabular-nums">{memberCode}</span>
+        <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums">
+          <span className="text-white/75">EXP {creds.expiry}</span>
+          <span className="rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-slate-900">
+            CVV {revealed ? creds.cvv : '•••'}
+          </span>
+        </div>
       </div>
 
       {/* Số dư khả dụng đồng bộ + lợi nhuận lũy kế + nút mở nhanh Lịch sử lợi nhuận */}
       {showFinancialBar && (
-        <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/8 px-3 py-1.5 sm:mx-5">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="mx-3.5 mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1.5 sm:mx-5 sm:px-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {balance && (
               <div className="min-w-0">
-                <p className="truncate text-[10px] text-white/75">Số dư khả dụng</p>
-                <p className="truncate text-[12px] font-bold text-white tabular-nums">
+                <p className="truncate text-[9.5px] text-white/75">Số dư khả dụng</p>
+                <p className="truncate text-[11.5px] font-bold text-white tabular-nums">
                   {balance}
                 </p>
               </div>
             )}
             {hasProfitSummary && (
-              <div className={`min-w-0 ${balance ? 'border-l border-white/15 pl-3' : ''}`}>
-                <p className="truncate text-[10px] text-white/75">
-                  Lợi nhuận lũy kế{isProfitSimulated ? ' (mô phỏng)' : ''}
+              <div className={`min-w-0 ${balance ? 'border-l border-white/15 pl-2.5' : ''}`}>
+                <p className="truncate text-[9.5px] text-white/75">
+                  Lợi nhuận{isProfitSimulated ? ' (mô phỏng)' : ''}
                 </p>
-                <p className="truncate text-[12px] font-bold text-[#7df0c4] tabular-nums">
+                <p className="truncate text-[11.5px] font-bold text-[#7df0c4] tabular-nums">
                   +{formatVnd(cumulativeProfit)}
                 </p>
               </div>
@@ -308,25 +356,25 @@ function CardBackFace({
                 event.stopPropagation();
                 onJumpToProfitHistory();
               }}
-              className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-white/16 px-2 text-[10.5px] font-semibold whitespace-nowrap text-white transition hover:bg-white/25 active:scale-95"
+              className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-white/16 px-2 text-[10px] font-semibold whitespace-nowrap text-white transition hover:bg-white/25 active:scale-95"
             >
               <span>{profitJumpLabel}</span>
-              <ArrowDownRight size={12} strokeWidth={2.2} aria-hidden="true" />
+              <ArrowDownRight size={11.5} strokeWidth={2.2} aria-hidden="true" />
             </button>
           )}
         </div>
       )}
 
       {/* Tóm tắt quyền lợi */}
-      <div className="min-h-0 flex-1 overflow-hidden px-4 py-2 sm:px-5">
-        <p className="text-[11px] font-bold" style={{ color: theme.accentColor }}>
+      <div className="min-h-0 flex-1 overflow-hidden px-3.5 py-1.5 sm:px-5">
+        <p className="text-[10.5px] font-bold" style={{ color: theme.accentColor }}>
           Quyền lợi hạng {theme.label}
         </p>
-        <ul className="mt-1 space-y-1">
+        <ul className="mt-0.5 space-y-0.5">
           {theme.backBenefits.slice(0, hasProfitSummary ? 3 : 4).map((benefit) => (
-            <li key={benefit} className="flex items-start gap-1.5 text-[11px] leading-snug font-normal text-white/90 sm:text-[11.5px]">
+            <li key={benefit} className="flex items-start gap-1.5 text-[10.5px] leading-snug font-normal text-white/90 sm:text-[11px]">
               <Check
-                size={12}
+                size={11.5}
                 strokeWidth={2.4}
                 className="mt-0.5 shrink-0"
                 style={{ color: theme.accentColor }}
@@ -339,9 +387,13 @@ function CardBackFace({
       </div>
 
       {/* Dòng chân thẻ */}
-      <div className="flex shrink-0 items-center justify-between border-t border-white/12 px-4 py-1.5 text-[10.5px] text-white/65 sm:px-5">
-        <span className="font-light">VinClub Privilege Card</span>
-        <span className="font-bold text-white/90">{theme.label}</span>
+      <div className="flex shrink-0 items-center justify-between border-t border-white/12 px-3.5 py-1.5 text-[10px] text-white/65 sm:px-5">
+        <span className="truncate font-mono tabular-nums">
+          {revealed ? creds.fullNumber : creds.maskedNumber}
+        </span>
+        <span className="ml-2 shrink-0 font-bold text-white/90">
+          {locked ? 'Đang khóa' : theme.label}
+        </span>
       </div>
     </div>
   );
@@ -354,6 +406,8 @@ function Card2DFallback({
   memberCode,
   balance,
   isCurrentTier,
+  revealed,
+  locked,
   flipped,
   cumulativeProfit,
   isProfitSimulated,
@@ -365,6 +419,8 @@ function Card2DFallback({
   memberCode: string;
   balance?: string;
   isCurrentTier: boolean;
+  revealed?: boolean;
+  locked?: boolean;
   flipped: boolean;
   cumulativeProfit?: number;
   isProfitSimulated?: boolean;
@@ -378,6 +434,8 @@ function Card2DFallback({
           theme={theme}
           memberCode={memberCode}
           balance={balance}
+          revealed={revealed}
+          locked={locked}
           cumulativeProfit={cumulativeProfit}
           isProfitSimulated={isProfitSimulated}
           onJumpToProfitHistory={onJumpToProfitHistory}
@@ -390,6 +448,8 @@ function Card2DFallback({
           memberCode={memberCode}
           balance={balance}
           isCurrentTier={isCurrentTier}
+          revealed={revealed}
+          locked={locked}
           glareX={32}
           glareY={28}
           enableSpecular={false}
@@ -406,6 +466,8 @@ function InteractiveCard3DStage({
   memberCode,
   balance,
   isCurrentTier,
+  revealed,
+  locked,
   flipped,
   onToggleFlip,
   cumulativeProfit,
@@ -418,6 +480,8 @@ function InteractiveCard3DStage({
   memberCode: string;
   balance?: string;
   isCurrentTier: boolean;
+  revealed?: boolean;
+  locked?: boolean;
   flipped: boolean;
   onToggleFlip: () => void;
   cumulativeProfit?: number;
@@ -541,6 +605,8 @@ function InteractiveCard3DStage({
             memberCode={memberCode}
             balance={balance}
             isCurrentTier={isCurrentTier}
+            revealed={revealed}
+            locked={locked}
             glareX={tilt.gx}
             glareY={tilt.gy}
             enableSpecular
@@ -560,6 +626,8 @@ function InteractiveCard3DStage({
             theme={theme}
             memberCode={memberCode}
             balance={balance}
+            revealed={revealed}
+            locked={locked}
             cumulativeProfit={cumulativeProfit}
             isProfitSimulated={isProfitSimulated}
             onJumpToProfitHistory={onJumpToProfitHistory}
@@ -584,10 +652,24 @@ export function VinClubCard3DInteractive({
   profitJumpLabel = 'Xem lịch sử',
   compactControls = true,
   onOpenFullModal,
+  onNotify,
 }: VinClubCard3DInteractiveProps) {
   const [flipped, setFlipped] = useState(false);
   const [prefer2D, setPrefer2D] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [security, setSecurity] = useState<SimulatedCardSecurityState>(() =>
+    loadCardSecurityState(member.memberCode),
+  );
   const { systemReducedMotion, supports3D } = useCard3DCapability();
+
+  useEffect(() => {
+    setSecurity(loadCardSecurityState(member.memberCode));
+  }, [member.memberCode]);
+
+  const handleSecurityChange = (next: SimulatedCardSecurityState) => {
+    setSecurity(next);
+    saveCardSecurityState(member.memberCode, next);
+  };
 
   const resolvedTier = displayTier ?? member.tier;
   const theme = getCard3DTheme(resolvedTier);
@@ -601,6 +683,8 @@ export function VinClubCard3DInteractive({
       memberCode={member.memberCode}
       balance={member.balance}
       isCurrentTier={isCurrentTier}
+      revealed={revealed}
+      locked={security.locked}
       flipped={flipped}
       cumulativeProfit={cumulativeProfit}
       isProfitSimulated={isProfitSimulated}
@@ -621,6 +705,8 @@ export function VinClubCard3DInteractive({
             memberCode={member.memberCode}
             balance={member.balance}
             isCurrentTier={isCurrentTier}
+            revealed={revealed}
+            locked={security.locked}
             flipped={flipped}
             onToggleFlip={() => setFlipped((prev) => !prev)}
             cumulativeProfit={cumulativeProfit}
@@ -632,48 +718,59 @@ export function VinClubCard3DInteractive({
       )}
 
       {compactControls && (
-        <div className="mx-auto flex max-w-[380px] flex-wrap items-center justify-between gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => setFlipped((prev) => !prev)}
-            className="inline-flex min-h-[38px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 text-center text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold text-brand-deep shadow-xs ring-1 ring-brand/15 transition hover:bg-mint/35 active:scale-[0.98] sm:px-3"
-          >
-            <RotateCw size={13.5} strokeWidth={2} className="shrink-0" aria-hidden="true" />
-            <span className="truncate">{flipped ? 'Mặt trước thẻ' : 'Lật mặt sau xem lợi nhuận'}</span>
-          </button>
-
-          {!systemReducedMotion && supports3D && (
+        <>
+          <div className="mx-auto flex max-w-[380px] flex-wrap items-center justify-between gap-1.5 sm:gap-2">
             <button
               type="button"
-              aria-pressed={prefer2D}
-              onClick={() => setPrefer2D((prev) => !prev)}
-              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-2.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap text-muted shadow-xs ring-1 ring-brand/12 transition hover:text-brand-deep active:scale-[0.98] sm:px-3"
+              onClick={() => setFlipped((prev) => !prev)}
+              className="inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 text-center text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold text-brand-deep shadow-xs ring-1 ring-brand/15 transition hover:bg-mint/35 active:scale-[0.98] sm:px-3"
             >
-              {prefer2D ? (
-                <>
-                  <Move3d size={13.5} className="shrink-0" aria-hidden="true" />
-                  <span>Bật 3D</span>
-                </>
-              ) : (
-                <>
-                  <Layers size={13.5} className="shrink-0" aria-hidden="true" />
-                  <span>2D</span>
-                </>
-              )}
+              <RotateCw size={13.5} strokeWidth={2} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{flipped ? 'Mặt trước thẻ' : 'Lật mặt sau thẻ'}</span>
             </button>
-          )}
 
-          {onOpenFullModal && (
-            <button
-              type="button"
-              onClick={onOpenFullModal}
-              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-brand-deep px-2.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98] sm:px-3"
-            >
-              <Move3d size={13.5} className="shrink-0" aria-hidden="true" />
-              <span>4 hạng thẻ</span>
-            </button>
-          )}
-        </div>
+            {!systemReducedMotion && supports3D && (
+              <button
+                type="button"
+                aria-pressed={prefer2D}
+                onClick={() => setPrefer2D((prev) => !prev)}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white px-2.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap text-muted shadow-xs ring-1 ring-brand/12 transition hover:text-brand-deep active:scale-[0.98] sm:px-3"
+              >
+                {prefer2D ? (
+                  <>
+                    <Move3d size={13.5} className="shrink-0" aria-hidden="true" />
+                    <span>Bật 3D</span>
+                  </>
+                ) : (
+                  <>
+                    <Layers size={13.5} className="shrink-0" aria-hidden="true" />
+                    <span>2D</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {onOpenFullModal && (
+              <button
+                type="button"
+                onClick={onOpenFullModal}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl bg-brand-deep px-2.5 text-[clamp(0.7rem,3.1vw,0.78rem)] font-semibold whitespace-nowrap text-white transition hover:bg-brand active:scale-[0.98] sm:px-3"
+              >
+                <Move3d size={13.5} className="shrink-0" aria-hidden="true" />
+                <span>4 hạng thẻ</span>
+              </button>
+            )}
+          </div>
+
+          <Card3DControlsBar
+            memberCode={member.memberCode}
+            revealed={revealed}
+            onToggleReveal={() => setRevealed((prev) => !prev)}
+            security={security}
+            onSecurityChange={handleSecurityChange}
+            onNotify={onNotify}
+          />
+        </>
       )}
     </div>
   );
@@ -686,11 +783,16 @@ export default function VinClubCard3DSheet({
   cumulativeProfit,
   isProfitSimulated,
   onJumpToProfitHistory,
+  onNotify,
   onClose,
 }: VinClubCard3DSheetProps) {
   const [selectedTier, setSelectedTier] = useState<CardTier>(member.tier);
   const [flipped, setFlipped] = useState(false);
   const [prefer2D, setPrefer2D] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [security, setSecurity] = useState<SimulatedCardSecurityState>(() =>
+    loadCardSecurityState(member.memberCode),
+  );
   const { systemReducedMotion, supports3D } = useCard3DCapability();
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
@@ -698,7 +800,13 @@ export default function VinClubCard3DSheet({
     if (!open) return;
     setSelectedTier(member.tier);
     setFlipped(false);
-  }, [open, member.tier]);
+    setSecurity(loadCardSecurityState(member.memberCode));
+  }, [open, member.tier, member.memberCode]);
+
+  const handleSecurityChange = (next: SimulatedCardSecurityState) => {
+    setSecurity(next);
+    saveCardSecurityState(member.memberCode, next);
+  };
 
   useEffect(() => {
     if (!open) return undefined;
@@ -749,6 +857,8 @@ export default function VinClubCard3DSheet({
       memberCode={member.memberCode}
       balance={liveBalanceLabel}
       isCurrentTier={isCurrentTier}
+      revealed={revealed}
+      locked={security.locked}
       flipped={flipped}
       cumulativeProfit={cumulativeProfit}
       isProfitSimulated={isProfitSimulated}
@@ -769,7 +879,7 @@ export default function VinClubCard3DSheet({
         aria-label="Xem thẻ VinClub 3D"
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
-        className="no-scrollbar max-h-[90dvh] w-full animate-rise overflow-y-auto rounded-t-3xl bg-[#f7fafb] px-4 pt-3.5 pb-6 text-ink shadow-2xl outline-none sm:max-w-lg sm:rounded-3xl sm:px-6 sm:py-5"
+        className="no-scrollbar max-h-[92dvh] w-full animate-rise overflow-y-auto rounded-t-3xl bg-[#f7fafb] px-4 pt-3.5 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-ink shadow-2xl outline-none sm:max-w-lg sm:rounded-3xl sm:px-6 sm:py-5"
       >
         {/* Đầu modal */}
         <div className="flex items-center justify-between gap-2">
@@ -831,6 +941,8 @@ export default function VinClubCard3DSheet({
                 memberCode={member.memberCode}
                 balance={liveBalanceLabel}
                 isCurrentTier={isCurrentTier}
+                revealed={revealed}
+                locked={security.locked}
                 flipped={flipped}
                 onToggleFlip={() => setFlipped((prev) => !prev)}
                 cumulativeProfit={cumulativeProfit}
@@ -843,7 +955,7 @@ export default function VinClubCard3DSheet({
         </div>
 
         {/* Thanh điều khiển: lật mặt thẻ + chế độ 3D/2D */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="mx-auto mt-3.5 flex max-w-[380px] flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setFlipped((prev) => !prev)}
@@ -851,7 +963,7 @@ export default function VinClubCard3DSheet({
           >
             <RotateCw size={15} strokeWidth={2} className="shrink-0" aria-hidden="true" />
             <span className="min-w-0 truncate">
-              {flipped ? 'Quay lại mặt trước' : 'Lật mặt sau xem lợi nhuận'}
+              {flipped ? 'Quay lại mặt trước' : 'Lật mặt sau xem CVV & lợi nhuận'}
             </span>
           </button>
 
@@ -875,6 +987,18 @@ export default function VinClubCard3DSheet({
               )}
             </button>
           )}
+        </div>
+
+        {/* Tiện ích bảo mật thẻ 3D: Ẩn/hiện số & CVV, Copy số thẻ, Khóa thẻ, Đổi PIN/Hạn mức */}
+        <div className="mt-2.5">
+          <Card3DControlsBar
+            memberCode={member.memberCode}
+            revealed={revealed}
+            onToggleReveal={() => setRevealed((prev) => !prev)}
+            security={security}
+            onSecurityChange={handleSecurityChange}
+            onNotify={onNotify}
+          />
         </div>
 
         <p className="mt-2.5 text-center text-[12px] text-muted">

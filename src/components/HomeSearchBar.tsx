@@ -172,9 +172,9 @@ export default function HomeSearchBar({
     >
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-2 rounded-2xl bg-white px-3 py-1.5 shadow-sm ring-1 ring-brand/12 transition focus-within:ring-2 focus-within:ring-brand/45"
+        className="flex min-h-[44px] flex-nowrap items-center gap-1.5 rounded-2xl bg-white px-2.5 py-1 shadow-sm ring-1 ring-brand/12 transition focus-within:ring-2 focus-within:ring-brand/45 sm:gap-2 sm:px-3"
       >
-        <Search size={18} strokeWidth={2} className="shrink-0 text-brand" aria-hidden="true" />
+        <Search size={17} strokeWidth={2} className="shrink-0 text-brand" aria-hidden="true" />
         <input
           type="search"
           value={query}
@@ -183,10 +183,10 @@ export default function HomeSearchBar({
             window.setTimeout(() => setFocused(false), 160);
           }}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Tìm kiếm dự án, tiện ích, ưu đãi..."
+          placeholder="Tìm dự án, tiện ích, ưu đãi..."
           aria-label="Thanh tìm kiếm trang chủ"
           autoComplete="off"
-          className="h-9 min-w-0 flex-1 bg-transparent text-[13.5px] text-ink placeholder:text-muted focus:outline-none"
+          className="h-9 min-w-0 flex-1 bg-transparent text-[clamp(0.8rem,3.4vw,0.875rem)] text-ink placeholder:text-muted focus:outline-none"
         />
         {query.length > 0 && (
           <button
@@ -201,7 +201,7 @@ export default function HomeSearchBar({
         )}
         <button
           type="submit"
-          className="h-8 shrink-0 rounded-xl bg-brand px-3 text-[12px] font-semibold text-white transition hover:bg-brand-deep active:scale-95"
+          className="h-8.5 shrink-0 rounded-xl bg-brand px-3 text-[12px] font-semibold whitespace-nowrap text-white transition hover:bg-brand-deep active:scale-95"
         >
           Tìm
         </button>
