@@ -26,10 +26,14 @@ export interface LinkedCard {
   bank: string;
   bankId?: string;
   bankCode?: string;
+  bankFullName?: string;
+  bankBin?: string;
   bankLogo?: string;
   holderName?: string;
   type: string;
+  accountNumber?: string;
   last4: string;
+  linkedAt?: string;
   isDefault: boolean;
 }
 

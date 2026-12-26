@@ -114,8 +114,11 @@ interface LinkCardPageProps {
     bank: string;
     bankId: string;
     bankCode?: string;
+    bankFullName?: string;
+    bankBin?: string;
     bankLogo?: string;
     type: string;
+    accountNumber: string;
     last4: string;
     holderName: string;
     setAsDefault: boolean;
@@ -196,8 +199,11 @@ export default function LinkCardPage({
       bank: effectiveSelected.shortName,
       bankId: effectiveSelected.id,
       bankCode: effectiveSelected.code,
+      bankFullName: effectiveSelected.fullName,
+      bankBin: effectiveSelected.bin,
       bankLogo: effectiveSelected.roundLogoUrl || effectiveSelected.logoUrl,
       type: cardType,
+      accountNumber: digits,
       last4: digits.slice(-4),
       holderName: holderName.trim().toUpperCase(),
       setAsDefault,
@@ -338,7 +344,7 @@ export default function LinkCardPage({
               className="h-11 rounded-xl bg-canvas px-3.5 text-[15px] font-medium tracking-wider text-ink tabular-nums placeholder:font-normal placeholder:tracking-normal placeholder:text-muted"
             />
             <span className="text-[11.5px] text-muted">
-              Hệ thống chỉ lưu và hiển thị 4 số cuối sau khi liên kết.
+              Màn hình hội viên chỉ hiển thị 4 số cuối; thông tin đầy đủ được bảo mật để đối chiếu rút tiền.
             </span>
           </label>
 
@@ -437,7 +443,7 @@ export default function LinkCardPage({
 
         <p className="flex gap-2 px-1 text-[12px] leading-5 text-muted">
           <ShieldCheck size={17} strokeWidth={1.75} className="mt-0.5 shrink-0 text-brand" />
-          VinClub chỉ lưu 4 số cuối của thẻ và mã hóa SHA-256 một chiều đối với mật khẩu rút tiền 6 số.
+          Thông tin thẻ/tài khoản ngân hàng được bảo mật để xác minh chuyển khoản rút tiền; mật khẩu rút tiền 6 số được mã hóa SHA-256 một chiều.
         </p>
       </form>
     </SubPage>

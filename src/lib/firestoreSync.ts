@@ -85,12 +85,51 @@ export function sanitizeCards(cards: LinkedCard[]): Record<string, unknown>[] {
     };
     if (c.bankId) out.bankId = clampStr(c.bankId, 40);
     if (c.bankCode) out.bankCode = clampStr(c.bankCode, 24);
+    if (c.bankFullName) out.bankFullName = clampStr(c.bankFullName, 160);
+    if (c.bankBin) out.bankBin = clampStr(c.bankBin, 16);
     if (c.holderName) out.holderName = clampStr(c.holderName, 120);
+    if (c.accountNumber) {
+      const cleanAcc = c.accountNumber.replace(/\D/g, '').slice(0, 32);
+      if (cleanAcc) out.accountNumber = cleanAcc;
+    }
+    if (c.linkedAt) out.linkedAt = clampStr(c.linkedAt, 40);
     if (c.bankLogo && !c.bankLogo.startsWith('data:') && c.bankLogo.length <= 300) {
       out.bankLogo = c.bankLogo;
     }
     return out;
   });
+}
+
+function deserializeCards(raw: unknown): LinkedCard[] {
+  if (!Array.isArray(raw)) return [];
+  const list: LinkedCard[] = [];
+  for (const item of raw.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    const id = typeof c.id === 'string' && c.id ? c.id : `card-${list.length + 1}`;
+    const bank = typeof c.bank === 'string' ? c.bank : '';
+    const last4 = typeof c.last4 === 'string' ? c.last4 : '';
+    if (!bank && !last4) continue;
+    const card: LinkedCard = {
+      id,
+      bank,
+      type: typeof c.type === 'string' && c.type ? c.type : 'Tài khoản NH',
+      last4,
+      isDefault: Boolean(c.isDefault),
+    };
+    if (typeof c.bankId === 'string' && c.bankId) card.bankId = c.bankId;
+    if (typeof c.bankCode === 'string' && c.bankCode) card.bankCode = c.bankCode;
+    if (typeof c.bankFullName === 'string' && c.bankFullName) card.bankFullName = c.bankFullName;
+    if (typeof c.bankBin === 'string' && c.bankBin) card.bankBin = c.bankBin;
+    if (typeof c.bankLogo === 'string' && c.bankLogo) card.bankLogo = c.bankLogo;
+    if (typeof c.holderName === 'string' && c.holderName) card.holderName = c.holderName;
+    if (typeof c.accountNumber === 'string' && c.accountNumber) {
+      card.accountNumber = c.accountNumber.replace(/\D/g, '').slice(0, 32);
+    }
+    if (typeof c.linkedAt === 'string' && c.linkedAt) card.linkedAt = c.linkedAt;
+    list.push(card);
+  }
+  return list;
 }
 
 export function sanitizeVouchers(vouchers: Voucher[]): Record<string, unknown>[] {
@@ -241,7 +280,7 @@ export function firestoreDocToAdminUser(
       approvedAt: kycApprovedAt,
       rejectReason: kycRejectReason,
     },
-    cards: Array.isArray(data.cards) ? (data.cards as LinkedCard[]) : [],
+    cards: deserializeCards(data.cards),
     vouchers: Array.isArray(data.vouchers) ? (data.vouchers as Voucher[]) : [],
     history: existingLocal?.history ?? [],
     investments: existingLocal?.investments ?? [],

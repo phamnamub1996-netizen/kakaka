@@ -15,6 +15,8 @@ import {
   Clock,
   Cloud,
   Coins,
+  Copy,
+  CreditCard,
   Crown,
   Eye,
   EyeOff,
@@ -45,6 +47,7 @@ import {
 } from 'lucide-react';
 import { getTierForPoints } from '../data/account';
 import type { Account } from '../hooks/useAccount';
+import { copyText } from '../lib/copyText.js';
 import { formatDate, formatVnd } from '../lib/format';
 import { compressProjectImage } from '../lib/imageCompress';
 import {
@@ -75,6 +78,7 @@ import type {
   InvestmentProject,
   InvestmentProjectInput,
   InvestmentRecord,
+  LinkedCard,
   PointEntry,
   ProjectNotificationEventType,
 } from '../types';
@@ -89,6 +93,31 @@ import {
   ProjectNotifyModal,
   ProjectScheduleModal,
 } from './admin/ProjectScheduleAndNotifyModals';
+
+function formatBankAccountNumber(accountNumber?: string): string {
+  const digits = (accountNumber ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+}
+
+function findWithdrawCard(cards: LinkedCard[], channel?: string): LinkedCard | null {
+  if (!cards || cards.length === 0) return null;
+  const rawChannel = (channel ?? '').toLowerCase();
+  const last4Match = rawChannel.match(/(\d{4})\s*$/);
+  if (last4Match) {
+    const byLast4 = cards.find((c) => c.last4 === last4Match[1]);
+    if (byLast4) return byLast4;
+  }
+  if (rawChannel) {
+    const byBank = cards.find(
+      (c) =>
+        rawChannel.includes(c.bank.toLowerCase()) ||
+        (c.bankCode && rawChannel.includes(c.bankCode.toLowerCase())),
+    );
+    if (byBank) return byBank;
+  }
+  return cards.find((c) => c.isDefault) ?? cards[0] ?? null;
+}
 
 type AdminTab =
   | 'overview'
@@ -844,11 +873,21 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     }
   };
 
-  const openUserDetail = (user: AdminUserRecord) => {
+  const openUserDetail = (
+    user: AdminUserRecord,
+    initialTab: 'controls' | 'profile' | 'history' = 'controls',
+  ) => {
     setDetailUserId(user.id);
-    setDetailModalTab('controls');
+    setDetailModalTab(initialTab);
     setAccountLockReasonDraft(user.accountLockReason ?? '');
     setWithdrawLockReasonDraft(user.withdrawLockReason ?? '');
+  };
+
+  const handleCopyBankValue = async (label: string, value: string) => {
+    const clean = value.trim();
+    if (!clean) return;
+    const ok = await copyText(clean);
+    onNotify(ok ? `Đã sao chép ${label}: ${clean}` : `Không thể sao chép ${label}.`);
   };
 
   const handleChangeUserTier = async (user: AdminUserRecord, nextTier: CardTier | 'auto') => {
@@ -1767,6 +1806,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                             user.points,
                             user.tierLockedByAdmin ? user.tier : null,
                           );
+                          const defaultCard =
+                            user.cards.find((c) => c.isDefault) ?? user.cards[0] ?? null;
                           return (
                             <tr key={user.id} className="hover:bg-slate-50/70">
                               <td className="px-4 py-3">
@@ -1774,6 +1815,23 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                                 <p className="text-[11.5px] text-slate-500 tabular-nums">
                                   @{user.username} · {user.phone}
                                 </p>
+                                {defaultCard && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openUserDetail(user, 'profile')}
+                                    title="Xem đầy đủ thông tin thẻ ngân hàng"
+                                    className="mt-1 inline-flex max-w-full items-center gap-1 rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-[#083a56] ring-1 ring-cyan-200/80 transition hover:bg-cyan-100"
+                                  >
+                                    <CreditCard size={11} className="shrink-0 text-[#077d8e]" />
+                                    <span className="truncate tabular-nums">
+                                      {defaultCard.bank} ·{' '}
+                                      {defaultCard.accountNumber
+                                        ? formatBankAccountNumber(defaultCard.accountNumber)
+                                        : `•••• ${defaultCard.last4}`}
+                                      {user.cards.length > 1 ? ` (+${user.cards.length - 1})` : ''}
+                                    </span>
+                                  </button>
+                                )}
                               </td>
                               <td className="px-4 py-3">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1878,6 +1936,8 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                         user.points,
                         user.tierLockedByAdmin ? user.tier : null,
                       );
+                      const defaultCard =
+                        user.cards.find((c) => c.isDefault) ?? user.cards[0] ?? null;
                       return (
                         <li key={user.id} className="flex flex-col gap-2 p-3.5">
                           <div className="flex items-start justify-between gap-2">
@@ -1888,6 +1948,22 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                               <p className="text-[12px] text-slate-500 tabular-nums">
                                 @{user.username} · {user.phone}
                               </p>
+                              {defaultCard && (
+                                <button
+                                  type="button"
+                                  onClick={() => openUserDetail(user, 'profile')}
+                                  className="mt-1 inline-flex max-w-full items-center gap-1 rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-[#083a56] ring-1 ring-cyan-200/80"
+                                >
+                                  <CreditCard size={11} className="shrink-0 text-[#077d8e]" />
+                                  <span className="truncate tabular-nums">
+                                    {defaultCard.bank} ·{' '}
+                                    {defaultCard.accountNumber
+                                      ? formatBankAccountNumber(defaultCard.accountNumber)
+                                      : `•••• ${defaultCard.last4}`}
+                                    {user.cards.length > 1 ? ` (+${user.cards.length - 1})` : ''}
+                                  </span>
+                                </button>
+                              )}
                             </div>
                             <span className="shrink-0 text-[13.5px] font-bold text-[#077d8e] tabular-nums">
                               {formatVnd(user.points)}
@@ -2023,6 +2099,9 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                       const vnd = entry.vndAmount ?? Math.abs(entry.points);
                       const isPending = entry.status === 'pending';
                       const isDone = entry.status === 'completed';
+                      const withdrawCard = !isDeposit
+                        ? findWithdrawCard(user.cards, entry.channel)
+                        : null;
 
                       return (
                         <li
@@ -2059,6 +2138,68 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                               {entry.channel ? `${entry.channel} · ` : ''}
                               {entry.note || entry.title}
                             </p>
+
+                            {!isDeposit && withdrawCard && (
+                              <div className="mt-1.5 rounded-xl border border-cyan-200/80 bg-cyan-50/70 px-3 py-2 text-[12px] text-slate-800">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="font-bold text-[#083a56]">
+                                      {withdrawCard.bank}
+                                      {withdrawCard.bankCode ? ` (${withdrawCard.bankCode})` : ''}
+                                      <span className="ml-1.5 font-normal text-slate-600">
+                                        · {withdrawCard.type}
+                                      </span>
+                                    </p>
+                                    {withdrawCard.bankFullName && (
+                                      <p className="truncate text-[11px] text-slate-500">
+                                        {withdrawCard.bankFullName}
+                                        {withdrawCard.bankBin ? ` · BIN ${withdrawCard.bankBin}` : ''}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => openUserDetail(user, 'profile')}
+                                    className="text-[11px] font-semibold text-[#077d8e] hover:underline"
+                                  >
+                                    Xem tất cả thẻ ({user.cards.length})
+                                  </button>
+                                </div>
+                                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className="text-slate-500">STK / Số thẻ:</span>
+                                    <strong className="font-mono text-[12.5px] tracking-wide text-slate-900 tabular-nums">
+                                      {withdrawCard.accountNumber
+                                        ? formatBankAccountNumber(withdrawCard.accountNumber)
+                                        : `•••• ${withdrawCard.last4}`}
+                                    </strong>
+                                    {withdrawCard.accountNumber && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleCopyBankValue(
+                                            'số tài khoản',
+                                            withdrawCard.accountNumber!,
+                                          )
+                                        }
+                                        className="inline-flex h-6 items-center gap-1 rounded-md bg-white px-2 text-[11px] font-semibold text-[#077d8e] ring-1 ring-cyan-200 hover:bg-cyan-100"
+                                      >
+                                        <Copy size={11} />
+                                        <span>Sao chép</span>
+                                      </button>
+                                    )}
+                                  </span>
+                                  {withdrawCard.holderName && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <span className="text-slate-500">Chủ TK:</span>
+                                      <strong className="uppercase text-slate-900">
+                                        {withdrawCard.holderName}
+                                      </strong>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
 
                             {isDeposit && (
                               <div className="pt-1">
@@ -3703,7 +3844,13 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                 {(
                   [
                     { id: 'controls', label: 'Điều khiển & KYC' },
-                    { id: 'profile', label: 'Hồ sơ & Ngân hàng' },
+                    {
+                      id: 'profile',
+                      label:
+                        detailUser.cards.length > 0
+                          ? `Hồ sơ & Ngân hàng (${detailUser.cards.length})`
+                          : 'Hồ sơ & Ngân hàng',
+                    },
                     { id: 'history', label: `Lịch sử (${detailUser.history.length})` },
                   ] as const
                 ).map((item) => (
@@ -4123,20 +4270,139 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                       ))}
                     </dl>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200 p-3.5">
-                        <h4 className="text-[12.5px] font-bold text-slate-700">
-                          Thẻ ngân hàng liên kết ({detailUser.cards.length})
-                        </h4>
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
+                            <CreditCard size={15} className="text-[#077d8e]" />
+                            <span>Thẻ / Tài khoản ngân hàng liên kết ({detailUser.cards.length})</span>
+                          </h4>
+                          {detailUser.hasWithdrawPin && (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                              Đã có PIN rút tiền
+                            </span>
+                          )}
+                        </div>
                         {detailUser.cards.length > 0 ? (
-                          <ul className="mt-2 space-y-1.5">
-                            {detailUser.cards.map((c) => (
-                              <li key={c.id} className="text-[12.5px]">
-                                <span className="font-semibold text-slate-900">{c.bank}</span> · ••••{' '}
-                                <span className="tabular-nums">{c.last4}</span>
-                                {c.isDefault ? ' (Mặc định)' : ''}
-                              </li>
-                            ))}
+                          <ul className="mt-3 space-y-2.5">
+                            {detailUser.cards.map((c) => {
+                              const fullNum = c.accountNumber?.replace(/\D/g, '') ?? '';
+                              const displayFullNum = fullNum
+                                ? formatBankAccountNumber(fullNum)
+                                : '';
+                              return (
+                                <li
+                                  key={c.id}
+                                  className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs"
+                                >
+                                  <div className="flex items-start justify-between gap-2.5">
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      {c.bankLogo ? (
+                                        <img
+                                          src={c.bankLogo}
+                                          alt={c.bank}
+                                          className="size-9 shrink-0 rounded-full border border-slate-200 bg-white object-contain p-0.5"
+                                        />
+                                      ) : (
+                                        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-cyan-50 text-[#077d8e]">
+                                          <CreditCard size={17} />
+                                        </span>
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="text-[13.5px] font-bold text-slate-900">
+                                            {c.bank}
+                                          </span>
+                                          {c.bankCode && (
+                                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700">
+                                              {c.bankCode}
+                                            </span>
+                                          )}
+                                          {c.bankBin && (
+                                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600 tabular-nums">
+                                              BIN {c.bankBin}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {c.bankFullName && (
+                                          <p className="mt-0.5 text-[11.5px] leading-snug text-slate-500">
+                                            {c.bankFullName}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex shrink-0 flex-col items-end gap-1">
+                                      {c.isDefault && (
+                                        <span className="rounded-full bg-[#d7f3f6] px-2 py-0.5 text-[10.5px] font-bold text-[#083a56]">
+                                          Mặc định
+                                        </span>
+                                      )}
+                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">
+                                        {c.type}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <dl className="mt-2.5 divide-y divide-slate-100 rounded-lg border border-slate-100 bg-slate-50/70 px-3 text-[12px]">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                      <dt className="text-slate-500">Số tài khoản / Số thẻ</dt>
+                                      <dd className="flex items-center gap-1.5 font-mono text-[13px] font-bold tracking-wide text-slate-900 tabular-nums">
+                                        {displayFullNum ? (
+                                          <>
+                                            <span>{displayFullNum}</span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void handleCopyBankValue('số tài khoản', fullNum)
+                                              }
+                                              className="inline-flex h-6 items-center gap-1 rounded-md bg-white px-2 font-sans text-[11px] font-semibold text-[#077d8e] ring-1 ring-slate-200 transition hover:bg-cyan-50"
+                                            >
+                                              <Copy size={11} />
+                                              <span>Sao chép</span>
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <span className="font-sans text-[12px] font-semibold text-slate-600">
+                                            •••• {c.last4}{' '}
+                                            <span className="font-normal text-slate-400">
+                                              (liên kết trước bản cập nhật)
+                                            </span>
+                                          </span>
+                                        )}
+                                      </dd>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                      <dt className="text-slate-500">Tên chủ tài khoản</dt>
+                                      <dd className="flex items-center gap-1.5 font-semibold uppercase text-slate-900">
+                                        <span>{c.holderName || 'Chưa cập nhật'}</span>
+                                        {c.holderName && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleCopyBankValue(
+                                                'tên chủ tài khoản',
+                                                c.holderName!,
+                                              )
+                                            }
+                                            className="inline-flex h-6 items-center gap-1 rounded-md bg-white px-2 text-[11px] font-semibold normal-case text-[#077d8e] ring-1 ring-slate-200 transition hover:bg-cyan-50"
+                                          >
+                                            <Copy size={11} />
+                                            <span>Sao chép</span>
+                                          </button>
+                                        )}
+                                      </dd>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11.5px]">
+                                      <dt className="text-slate-500">4 số cuối / Thời gian liên kết</dt>
+                                      <dd className="font-medium text-slate-700 tabular-nums">
+                                        •••• {c.last4}
+                                        {c.linkedAt ? ` · ${c.linkedAt}` : ''}
+                                      </dd>
+                                    </div>
+                                  </dl>
+                                </li>
+                              );
+                            })}
                           </ul>
                         ) : (
                           <p className="mt-2 text-[12px] text-slate-500">Chưa liên kết thẻ.</p>

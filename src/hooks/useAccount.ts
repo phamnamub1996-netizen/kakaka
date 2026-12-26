@@ -2789,8 +2789,11 @@ export function useAccount() {
       bank: string;
       bankId: string;
       bankCode?: string;
+      bankFullName?: string;
+      bankBin?: string;
       bankLogo?: string;
       type: string;
+      accountNumber?: string;
       last4: string;
       holderName: string;
       setAsDefault: boolean;
@@ -2798,6 +2801,8 @@ export function useAccount() {
     }) => {
       const uid = sharedRef.current.activeUserId;
       const id = `the-${Date.now()}`;
+      const cleanAccountNumber = payload.accountNumber?.replace(/\D/g, '').slice(0, 32) || undefined;
+      const linkedAt = nowDateTimeStr();
       const box: { current: AdminUserRecord['cards'] | null } = { current: null };
       updateActiveUser((u) => {
         const shouldDefault = payload.setAsDefault || u.cards.length === 0;
@@ -2808,10 +2813,14 @@ export function useAccount() {
             bank: payload.bank,
             bankId: payload.bankId,
             bankCode: payload.bankCode,
+            bankFullName: payload.bankFullName,
+            bankBin: payload.bankBin,
             bankLogo: payload.bankLogo,
             holderName: payload.holderName,
             type: payload.type,
+            accountNumber: cleanAccountNumber,
             last4: payload.last4,
+            linkedAt,
             isDefault: shouldDefault,
           },
           ...base,
