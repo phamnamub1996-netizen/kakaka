@@ -30,7 +30,7 @@ export default function PrivilegesPage({ member, onBack }: { member: Member; onB
     <SubPage title={`Ưu đãi đặc quyền ${getTier(member.tier).label}`} onBack={onBack}>
       <Segmented label="Chọn hạng thẻ" options={options} value={selected} onChange={setSelected} />
       <div className="shrink-0">
-        <TierCardArt member={{ name: member.name, tier: selected }} />
+        <TierCardArt member={{ name: member.name, tier: selected, balance: member.balance }} />
       </div>
       <div className="text-center" aria-live="polite">
         <p className="text-sm font-medium text-brand">{status}</p>

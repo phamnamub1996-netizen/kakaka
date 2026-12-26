@@ -77,11 +77,11 @@ export default function ExclusiveOffersPage({
             aria-label="Hạng thẻ và tiến độ"
             className="rounded-2xl bg-white p-3.5 shadow-sm"
           >
-            <TierCardArt member={{ name: member.name, tier: member.tier }} />
+            <TierCardArt member={{ name: member.name, tier: member.tier, balance: member.balance }} />
 
             <div className="mt-3 grid grid-cols-2 divide-x divide-brand/10 border-t border-brand/10 pt-3 text-center">
               <div>
-                <p className="text-[11.5px] text-muted">Số dư VNĐ</p>
+                <p className="text-[11.5px] text-muted">Số dư khả dụng</p>
                 <p className="mt-0.5 text-[15.5px] font-semibold text-brand-deep tabular-nums">
                   {formatVnd(points)}
                 </p>

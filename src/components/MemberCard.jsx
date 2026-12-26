@@ -16,7 +16,7 @@ const actions = [
 const iconButton =
   'grid size-9 place-items-center rounded-full text-white/80 transition hover:text-white active:scale-90 focus-visible:outline-white';
 
-export default function MemberCard({ member, defaultHidden = true, onAction, onNotify, onInspectCard }) {
+export default function MemberCard({ member, defaultHidden = false, onAction, onNotify, onInspectCard }) {
   const [visible, setVisible] = useState(!defaultHidden);
   const [copied, setCopied] = useState(false);
   const [justUpdated, setJustUpdated] = useState(false);
@@ -92,7 +92,7 @@ export default function MemberCard({ member, defaultHidden = true, onAction, onN
         </div>
 
         <div className="mt-1.5 flex items-center text-sm">
-          <span className="text-white/85">Số dư:</span>
+          <span className="text-white/85">Số dư khả dụng:</span>
           <span
             className={`ml-1.5 min-w-[76px] rounded-md font-semibold tabular-nums transition-all duration-300 ${
               justUpdated ? 'bg-emerald-400/25 px-1.5 py-0.5 text-emerald-100 ring-1 ring-emerald-300/60' : ''

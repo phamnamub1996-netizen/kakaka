@@ -135,6 +135,20 @@ type AdminTab =
 interface AdminPortalProps {
   open: boolean;
   account: Account;
+  serverCronStatus?: {
+    timezone: string;
+    cutoffHour: number;
+    lastRunDate: string | null;
+    lastRunAt: number | null;
+    lastSummary: {
+      dateKey: string;
+      creditedCount: number;
+      alreadyProcessedCount: number;
+      skippedCount: number;
+      failedCount: number;
+      totalInterestPaid: number;
+    } | null;
+  } | null;
   onClose: () => void;
   onLogout?: () => void;
   onNotify: (text: string) => void;
@@ -210,7 +224,14 @@ function getKycLabel(status: AdminUserRecord['kyc']['status']) {
   return { text: 'Chưa định danh', cls: 'text-slate-500' };
 }
 
-export default function AdminPortal({ open, account, onClose, onLogout, onNotify }: AdminPortalProps) {
+export default function AdminPortal({
+  open,
+  account,
+  serverCronStatus,
+  onClose,
+  onLogout,
+  onNotify,
+}: AdminPortalProps) {
   const { admin } = account;
   const [tab, setTab] = useState<AdminTab>('overview');
   const [opsSubTab, setOpsSubTab] = useState<'approvals' | 'cskh'>('approvals');
@@ -1655,6 +1676,14 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
                       </span>
                       <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11.5px] font-semibold text-emerald-700 tabular-nums">
                         Đang bật: {enabledDailyInterestCount}/{admin.users.length}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[11.5px] font-semibold text-sky-800 ring-1 ring-sky-200/80">
+                        <Cloud size={12} />
+                        <span>
+                          {serverCronStatus?.lastRunDate
+                            ? `Máy chủ tự chốt 09:00 · Đã chạy ${serverCronStatus.lastRunDate}`
+                            : 'Máy chủ tự chốt 09:00 (GMT+7)'}
+                        </span>
                       </span>
                     </div>
                     <button

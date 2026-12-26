@@ -1,8 +1,12 @@
 import { getTier } from '../data/tiers.js';
 import type { Member } from '../types';
 
-/** Ảnh thẻ VinClub đầy đủ theo hạng, kèm tên chủ thẻ. */
-export default function TierCardArt({ member }: { member: Pick<Member, 'name' | 'tier'> }) {
+/** Ảnh thẻ VinClub đầy đủ theo hạng, kèm tên chủ thẻ và số dư khả dụng đồng bộ. */
+export default function TierCardArt({
+  member,
+}: {
+  member: Pick<Member, 'name' | 'tier'> & { balance?: string };
+}) {
   const tier = getTier(member.tier);
   return (
     <div
@@ -13,11 +17,19 @@ export default function TierCardArt({ member }: { member: Pick<Member, 'name' | 
       <div
         className="absolute inset-0 rounded-2xl"
         style={{
-          background: `linear-gradient(8deg, ${tier.scrim}e6, transparent 38%)`,
+          background: `linear-gradient(8deg, ${tier.scrim}f0 0%, ${tier.scrim}88 30%, transparent 52%)`,
           boxShadow: `inset 0 0 0 1px ${tier.rim}`,
         }}
       />
-      <span className="absolute bottom-3 left-4 text-sm font-semibold">{member.name}</span>
+      <div className="absolute inset-x-4 bottom-3 flex items-end justify-between gap-2">
+        <span className="min-w-0 truncate text-sm font-semibold">{member.name}</span>
+        {member.balance && (
+          <div className="shrink-0 text-right tabular-nums">
+            <span className="block text-[9.5px] opacity-80">Số dư khả dụng</span>
+            <span className="block text-[13px] leading-tight font-bold">{member.balance}</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

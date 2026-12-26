@@ -8,6 +8,7 @@ import {
   Landmark,
   Lock,
   LogOut,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import HeroBanner from './components/HeroBanner.jsx';
@@ -35,8 +36,11 @@ import AdminPortal from './components/AdminPortal';
 import AuthPortal from './components/AuthPortal';
 import HomeSearchBar from './components/HomeSearchBar';
 import CrystalHeartModal from './components/CrystalHeartModal';
+import PwaInstallPushBar from './components/PwaInstallPushBar';
 import { useAccount } from './hooks/useAccount';
+import { useLiveAppSync } from './hooks/useLiveAppSync';
 import { formatVnd } from './lib/format';
+import { sendSystemPushNotification } from './lib/pwaPush';
 import { playSoftNotificationChime } from './lib/soundAlert';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
@@ -47,6 +51,7 @@ function isBalanceFluctuationNotice(msg) {
     msg.id.startsWith('dm-adj-') ||
     msg.id.startsWith('dm-approve-') ||
     msg.id.startsWith('dm-reject-') ||
+    msg.id.startsWith('dm-int-') ||
     msg.title.startsWith('Biến động số dư') ||
     (msg.sender && msg.sender.includes('Biến động số dư'))
   );
@@ -55,6 +60,7 @@ function isBalanceFluctuationNotice(msg) {
 export default function App() {
   const [toast, setToast] = useState(null);
   const [bankAlert, setBankAlert] = useState(null);
+  const liveSync = useLiveAppSync();
   const account = useAccount();
   const { member } = account;
   const [tab, setTab] = useState('home');
@@ -84,6 +90,23 @@ export default function App() {
   const lastBalanceAlertAtRef = useRef(0);
   const policyShownForUidRef = useRef(null);
 
+  // Điều hướng trực tiếp khi người dùng chạm vào thông báo đẩy hệ thống (PWA Notification)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+    const onSwMessage = (event) => {
+      const payload = event.data;
+      if (!payload || payload.type !== 'NOTIFICATION_CLICK') return;
+      if (payload.action === 'cskh') {
+        setChatOpen(true);
+      } else if (payload.action === 'notifications') {
+        setTab('home');
+        setHomeView('notifications');
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
+
   useEffect(() => {
     if (cskhInitUidRef.current !== account.activeUserId) {
       cskhInitUidRef.current = account.activeUserId;
@@ -99,18 +122,31 @@ export default function App() {
     if (newlyArrived.length === 0) return;
 
     newlyArrived.forEach((m) => seenAdminMsgIdsRef.current.add(m.id));
-    if (chatOpen || adminOpen || !account.isAuthenticated) return;
+    if (adminOpen || !account.isAuthenticated) return;
+
+    const latest = newlyArrived[newlyArrived.length - 1];
+    const preview = latest?.text
+      ? latest.text.slice(0, 80) + (latest.text.length > 80 ? '…' : '')
+      : 'Đã gửi hình ảnh mới';
+    const isHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
+
+    if (!chatOpen || isHidden) {
+      void sendSystemPushNotification({
+        title: 'CSKH VinClub · Tin nhắn mới',
+        body: preview,
+        tag: 'vinclub-cskh-msg',
+        action: 'cskh',
+      });
+    }
+
+    if (chatOpen) return;
 
     setMemberCskhUnread((prev) => prev + newlyArrived.length);
     playSoftNotificationChime();
-    const latest = newlyArrived[newlyArrived.length - 1];
-    const preview = latest?.text
-      ? latest.text.slice(0, 60) + (latest.text.length > 60 ? '…' : '')
-      : 'Đã gửi hình ảnh mới';
     setToast({ id: Date.now(), text: `CSKH VinClub: ${preview}` });
   }, [account.cskhMessages, account.activeUserId, account.isAuthenticated, chatOpen, adminOpen]);
 
-  // Theo dõi thông báo biến động số dư kiểu ngân hàng theo thời gian thực
+  // Theo dõi thông báo biến động số dư kiểu ngân hàng theo thời gian thực + đẩy PWA Notification
   useEffect(() => {
     if (balanceInitUidRef.current !== account.activeUserId) {
       balanceInitUidRef.current = account.activeUserId;
@@ -135,17 +171,25 @@ export default function App() {
       const lines = latest.body.split('\n').map((s) => s.trim()).filter(Boolean);
       const balanceLine = lines.find((l) => l.startsWith('Số dư hiện tại:'));
       const contentLine = lines.find((l) => l.startsWith('Nội dung:'));
+      const balanceText = balanceLine
+        ? balanceLine.replace('Số dư hiện tại:', '').trim()
+        : formatVnd(account.availableBalance);
+      const detail = contentLine ? contentLine.replace('Nội dung:', '').trim() : latest.body;
       lastBalanceAlertAtRef.current = Date.now();
       playSoftNotificationChime();
       setBankAlert({
         id: latest.id,
         isDebit,
         title: latest.title,
-        balanceText: balanceLine
-          ? balanceLine.replace('Số dư hiện tại:', '').trim()
-          : formatVnd(account.availableBalance),
-        detail: contentLine ? contentLine.replace('Nội dung:', '').trim() : latest.body,
+        balanceText,
+        detail,
         time: `${latest.time} · ${latest.date}`,
+      });
+      void sendSystemPushNotification({
+        title: `VinClub Banking · ${latest.title}`,
+        body: `Số dư hiện tại: ${balanceText}. ${detail}`,
+        tag: `vinclub-bal-${latest.id}`,
+        action: 'notifications',
       });
       return;
     }
@@ -160,17 +204,26 @@ export default function App() {
       const diff = nextVal - prevVal;
       const isDebit = diff < 0;
       const sign = isDebit ? '-' : '+';
+      const title = `Biến động số dư: ${sign}${formatVnd(Math.abs(diff))}`;
+      const balanceText = formatVnd(nextVal);
+      const detail = isDebit
+        ? 'Số dư tài khoản VinClub vừa được cập nhật khấu trừ.'
+        : 'Số dư tài khoản VinClub vừa được cộng thêm.';
       lastBalanceAlertAtRef.current = Date.now();
       playSoftNotificationChime();
       setBankAlert({
         id: `bal-${Date.now()}`,
         isDebit,
-        title: `Biến động số dư: ${sign}${formatVnd(Math.abs(diff))}`,
-        balanceText: formatVnd(nextVal),
-        detail: isDebit
-          ? 'Số dư tài khoản VinClub vừa được cập nhật khấu trừ.'
-          : 'Số dư tài khoản VinClub vừa được cộng thêm.',
+        title,
+        balanceText,
+        detail,
         time: 'Vừa xong',
+      });
+      void sendSystemPushNotification({
+        title: `VinClub Banking · ${title}`,
+        body: `Số dư hiện tại: ${balanceText}. ${detail}`,
+        tag: `vinclub-bal-${Date.now()}`,
+        action: 'notifications',
       });
     }
   }, [
@@ -332,6 +385,29 @@ export default function App() {
             Mất kết nối mạng — mọi thay đổi sẽ tự động đồng bộ thời gian thực ngay khi kết nối lại.
           </div>
         )}
+        {(liveSync.updatingVersion || liveSync.deferredUpdateReady) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="sticky top-0 z-[96] flex items-center justify-center gap-2 border-b border-emerald-200 bg-emerald-600 px-4 py-2 text-center text-xs font-semibold text-white shadow-sm"
+          >
+            <RefreshCw size={13} className="animate-spin" />
+            <span>
+              {liveSync.updatingVersion
+                ? 'Đang tự động cập nhật phiên bản VinClub mới nhất...'
+                : 'Đã có bản cập nhật mới — tự động áp dụng ngay khi bạn nhập xong.'}
+            </span>
+            {liveSync.deferredUpdateReady && !liveSync.updatingVersion && (
+              <button
+                type="button"
+                onClick={liveSync.applyUpdateNow}
+                className="rounded-lg bg-white/20 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-white/30"
+              >
+                Cập nhật ngay
+              </button>
+            )}
+          </div>
+        )}
         <div className="relative h-full w-full overflow-hidden">
         {!account.isAuthenticated && !adminOpen ? (
           <AuthPortal
@@ -394,6 +470,7 @@ export default function App() {
                 }}
                 onOpenCrystalHeart={() => setCrystalHeartOpen(true)}
               />
+              <PwaInstallPushBar onNotify={notify} />
               <FeatureGrid
                 features={features}
                 onAction={(label) => {
@@ -837,6 +914,7 @@ export default function App() {
         <VinClubCard3DSheet
           open={card3dOpen}
           member={member}
+          availableBalance={account.availableBalance}
           cumulativeProfit={cardProfitSummary.totalCumulativeProfit}
           isProfitSimulated={cardProfitSummary.isSimulated}
           onJumpToProfitHistory={() => {
@@ -850,6 +928,7 @@ export default function App() {
         <AdminPortal
           open={adminOpen}
           account={account}
+          serverCronStatus={liveSync.serverCronStatus}
           onClose={() => setAdminOpen(false)}
           onLogout={handleLogout}
           onNotify={notify}

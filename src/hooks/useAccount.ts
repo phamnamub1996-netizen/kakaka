@@ -467,7 +467,7 @@ export function useAccount() {
   const [settings, setSettings] = useState({
     notifyOffers: true,
     notifyTransactions: true,
-    hideBalanceByDefault: true,
+    hideBalanceByDefault: false,
   });
   const [wheelState, setWheelState] = useState<LuckyWheelDailyState>(() => createFreshWheelState());
 

@@ -15,6 +15,7 @@ import {
   RotateCw,
   X,
 } from 'lucide-react';
+import { TIER_THRESHOLDS } from '../data/account';
 import {
   CARD_3D_CONFIG,
   CARD_3D_TIER_ORDER,
@@ -26,7 +27,7 @@ import { formatVnd } from '../lib/format';
 import type { CardTier, Member } from '../types';
 
 export interface VinClubCard3DInteractiveProps {
-  member: Pick<Member, 'name' | 'tier' | 'memberCode'>;
+  member: Pick<Member, 'name' | 'tier' | 'memberCode'> & { balance?: string };
   /** Hạng thẻ đang hiển thị (mặc định là member.tier). */
   displayTier?: CardTier;
   /** Lợi nhuận lũy kế hiển thị gọn 1 dòng ở mặt sau thẻ. */
@@ -45,7 +46,9 @@ export interface VinClubCard3DInteractiveProps {
 
 interface VinClubCard3DSheetProps {
   open: boolean;
-  member: Pick<Member, 'name' | 'tier' | 'memberCode'>;
+  member: Pick<Member, 'name' | 'tier' | 'memberCode'> & { balance?: string };
+  /** Số dư khả dụng thực tế (VNĐ) đồng bộ trực tiếp với tài khoản hội viên. */
+  availableBalance?: number;
   cumulativeProfit?: number;
   isProfitSimulated?: boolean;
   onJumpToProfitHistory?: () => void;
@@ -56,6 +59,7 @@ interface CardFaceProps {
   theme: Card3DTierTheme;
   memberName: string;
   memberCode: string;
+  balance?: string;
   isCurrentTier: boolean;
   glareX: number;
   glareY: number;
@@ -65,6 +69,7 @@ interface CardFaceProps {
 interface CardBackFaceProps {
   theme: Card3DTierTheme;
   memberCode: string;
+  balance?: string;
   cumulativeProfit?: number;
   isProfitSimulated?: boolean;
   onJumpToProfitHistory?: () => void;
@@ -128,6 +133,7 @@ function CardFrontFace({
   theme,
   memberName,
   memberCode,
+  balance,
   isCurrentTier,
   glareX,
   glareY,
@@ -157,7 +163,7 @@ function CardFrontFace({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 rounded-[22px]"
         style={{
-          background: `linear-gradient(10deg, ${theme.scrim}ea 0%, ${theme.scrim}99 28%, transparent 56%)`,
+          background: `linear-gradient(10deg, ${theme.scrim}f2 0%, ${theme.scrim}b3 34%, transparent 62%)`,
           boxShadow: `inset 0 0 0 1px ${theme.rimColor}`,
         }}
       />
@@ -199,9 +205,25 @@ function CardFrontFace({
         )}
       </div>
 
-      {/* Hàng cuối: Số thẻ + tên chủ thẻ + mã hội viên */}
-      <div className="relative space-y-1.5">
-        <p className="font-mono text-[13px] font-semibold tracking-[0.12em] tabular-nums sm:text-[14.5px]">
+      {/* Hàng cuối: Số dư khả dụng đồng bộ + Số thẻ + tên chủ thẻ + mã hội viên */}
+      <div className="relative space-y-1">
+        {balance && (
+          <div
+            className="flex items-baseline justify-between gap-2 rounded-xl px-2.5 py-1 backdrop-blur-xs"
+            style={{
+              backgroundColor: isDark ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.56)',
+              boxShadow: `inset 0 0 0 1px ${theme.rimColor}`,
+            }}
+          >
+            <span className="text-[10px] font-semibold" style={{ color: theme.mutedTextColor }}>
+              Số dư khả dụng
+            </span>
+            <span className="truncate text-[13.5px] font-extrabold tracking-tight tabular-nums sm:text-[14.5px]">
+              {balance}
+            </span>
+          </div>
+        )}
+        <p className="font-mono text-[12.5px] font-semibold tracking-[0.12em] tabular-nums sm:text-[13.5px]">
           {formatSampleCardNumber(memberCode)}
         </p>
         <div className="flex items-end justify-between gap-3">
@@ -209,7 +231,7 @@ function CardFrontFace({
             <p className="text-[10px] font-normal" style={{ color: theme.mutedTextColor }}>
               Chủ thẻ · {theme.label}
             </p>
-            <p className="truncate text-[14px] font-extrabold tracking-tight sm:text-[15px]">
+            <p className="truncate text-[13.5px] font-extrabold tracking-tight sm:text-[14.5px]">
               {memberName}
             </p>
           </div>
@@ -217,7 +239,7 @@ function CardFrontFace({
             <p className="text-[10px] font-normal" style={{ color: theme.mutedTextColor }}>
               Mã hội viên
             </p>
-            <p className="text-[12px] font-bold tabular-nums">{memberCode}</p>
+            <p className="text-[11.5px] font-bold tabular-nums">{memberCode}</p>
           </div>
         </div>
       </div>
@@ -225,16 +247,18 @@ function CardFrontFace({
   );
 }
 
-/** Mặt sau thẻ VinClub: dải từ + lợi nhuận lũy kế + nút cuộn/mở nhanh tới Lịch sử lợi nhuận + tóm tắt quyền lợi. */
+/** Mặt sau thẻ VinClub: dải từ + số dư khả dụng & lợi nhuận lũy kế + nút cuộn/mở nhanh tới Lịch sử lợi nhuận + tóm tắt quyền lợi. */
 function CardBackFace({
   theme,
   memberCode,
+  balance,
   cumulativeProfit,
   isProfitSimulated,
   onJumpToProfitHistory,
   profitJumpLabel = 'Lịch sử lợi nhuận',
 }: CardBackFaceProps) {
   const hasProfitSummary = typeof cumulativeProfit === 'number';
+  const showFinancialBar = Boolean(balance) || hasProfitSummary;
 
   return (
     <div
@@ -252,16 +276,28 @@ function CardBackFace({
         <span className="font-mono text-[10.5px] text-white/80 tabular-nums">{memberCode}</span>
       </div>
 
-      {/* 1 dòng lợi nhuận lũy kế ngắn gọn + nút cuộn/mở nhanh tới mục Lịch sử lợi nhuận */}
-      {hasProfitSummary && (
+      {/* Số dư khả dụng đồng bộ + lợi nhuận lũy kế + nút mở nhanh Lịch sử lợi nhuận */}
+      {showFinancialBar && (
         <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-white/8 px-3 py-1.5 sm:mx-5">
-          <div className="min-w-0">
-            <p className="truncate text-[10.5px] text-white/75">
-              Lợi nhuận lũy kế{isProfitSimulated ? ' (mô phỏng)' : ''}
-            </p>
-            <p className="truncate text-[12.5px] font-bold text-[#7df0c4] tabular-nums">
-              +{formatVnd(cumulativeProfit)}
-            </p>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            {balance && (
+              <div className="min-w-0">
+                <p className="truncate text-[10px] text-white/75">Số dư khả dụng</p>
+                <p className="truncate text-[12px] font-bold text-white tabular-nums">
+                  {balance}
+                </p>
+              </div>
+            )}
+            {hasProfitSummary && (
+              <div className={`min-w-0 ${balance ? 'border-l border-white/15 pl-3' : ''}`}>
+                <p className="truncate text-[10px] text-white/75">
+                  Lợi nhuận lũy kế{isProfitSimulated ? ' (mô phỏng)' : ''}
+                </p>
+                <p className="truncate text-[12px] font-bold text-[#7df0c4] tabular-nums">
+                  +{formatVnd(cumulativeProfit)}
+                </p>
+              </div>
+            )}
           </div>
           {onJumpToProfitHistory && (
             <button
@@ -272,10 +308,10 @@ function CardBackFace({
                 event.stopPropagation();
                 onJumpToProfitHistory();
               }}
-              className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-white/16 px-2.5 text-[11px] font-semibold whitespace-nowrap text-white transition hover:bg-white/25 active:scale-95"
+              className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-white/16 px-2 text-[10.5px] font-semibold whitespace-nowrap text-white transition hover:bg-white/25 active:scale-95"
             >
               <span>{profitJumpLabel}</span>
-              <ArrowDownRight size={13} strokeWidth={2.2} aria-hidden="true" />
+              <ArrowDownRight size={12} strokeWidth={2.2} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -316,6 +352,7 @@ function Card2DFallback({
   theme,
   memberName,
   memberCode,
+  balance,
   isCurrentTier,
   flipped,
   cumulativeProfit,
@@ -326,6 +363,7 @@ function Card2DFallback({
   theme: Card3DTierTheme;
   memberName: string;
   memberCode: string;
+  balance?: string;
   isCurrentTier: boolean;
   flipped: boolean;
   cumulativeProfit?: number;
@@ -339,6 +377,7 @@ function Card2DFallback({
         <CardBackFace
           theme={theme}
           memberCode={memberCode}
+          balance={balance}
           cumulativeProfit={cumulativeProfit}
           isProfitSimulated={isProfitSimulated}
           onJumpToProfitHistory={onJumpToProfitHistory}
@@ -349,6 +388,7 @@ function Card2DFallback({
           theme={theme}
           memberName={memberName}
           memberCode={memberCode}
+          balance={balance}
           isCurrentTier={isCurrentTier}
           glareX={32}
           glareY={28}
@@ -364,6 +404,7 @@ function InteractiveCard3DStage({
   theme,
   memberName,
   memberCode,
+  balance,
   isCurrentTier,
   flipped,
   onToggleFlip,
@@ -375,6 +416,7 @@ function InteractiveCard3DStage({
   theme: Card3DTierTheme;
   memberName: string;
   memberCode: string;
+  balance?: string;
   isCurrentTier: boolean;
   flipped: boolean;
   onToggleFlip: () => void;
@@ -497,6 +539,7 @@ function InteractiveCard3DStage({
             theme={theme}
             memberName={memberName}
             memberCode={memberCode}
+            balance={balance}
             isCurrentTier={isCurrentTier}
             glareX={tilt.gx}
             glareY={tilt.gy}
@@ -516,6 +559,7 @@ function InteractiveCard3DStage({
           <CardBackFace
             theme={theme}
             memberCode={memberCode}
+            balance={balance}
             cumulativeProfit={cumulativeProfit}
             isProfitSimulated={isProfitSimulated}
             onJumpToProfitHistory={onJumpToProfitHistory}
@@ -555,6 +599,7 @@ export function VinClubCard3DInteractive({
       theme={theme}
       memberName={member.name}
       memberCode={member.memberCode}
+      balance={member.balance}
       isCurrentTier={isCurrentTier}
       flipped={flipped}
       cumulativeProfit={cumulativeProfit}
@@ -574,6 +619,7 @@ export function VinClubCard3DInteractive({
             theme={theme}
             memberName={member.name}
             memberCode={member.memberCode}
+            balance={member.balance}
             isCurrentTier={isCurrentTier}
             flipped={flipped}
             onToggleFlip={() => setFlipped((prev) => !prev)}
@@ -636,6 +682,7 @@ export function VinClubCard3DInteractive({
 export default function VinClubCard3DSheet({
   open,
   member,
+  availableBalance,
   cumulativeProfit,
   isProfitSimulated,
   onJumpToProfitHistory,
@@ -676,11 +723,31 @@ export default function VinClubCard3DSheet({
   const isCurrentTier = selectedTier === member.tier;
   const use2DFallback = systemReducedMotion || !supports3D || prefer2D;
 
+  const liveBalance =
+    typeof availableBalance === 'number' && Number.isFinite(availableBalance)
+      ? Math.max(0, Math.floor(availableBalance))
+      : Number((member.balance ?? '0').replace(/\D/g, '')) || 0;
+  const liveBalanceLabel = member.balance || formatVnd(liveBalance);
+  const tierRange = TIER_THRESHOLDS[selectedTier];
+  const targetAmount = tierRange.max ?? tierRange.min;
+  const liveProgressPercent =
+    targetAmount > 0 ? Math.min(100, Math.round((liveBalance / targetAmount) * 100)) : 100;
+  const remainingAmount = Math.max(0, targetAmount - liveBalance);
+  const liveProgressNote =
+    tierRange.max === null
+      ? liveBalance >= tierRange.min
+        ? 'Số dư khả dụng đã đạt mốc hạng cao nhất Diamond (từ 8.000.000.000 đ).'
+        : `Còn ${formatVnd(remainingAmount)} số dư khả dụng để đạt mốc hạng Diamond.`
+      : remainingAmount === 0
+        ? `Số dư khả dụng đã vượt mốc hạng ${theme.sampleNextTierName ?? theme.label}.`
+        : `Còn ${formatVnd(remainingAmount)} số dư khả dụng để đạt mốc hạng ${theme.sampleNextTierName ?? theme.label}.`;
+
   const fallbackNode = (
     <Card2DFallback
       theme={theme}
       memberName={member.name}
       memberCode={member.memberCode}
+      balance={liveBalanceLabel}
       isCurrentTier={isCurrentTier}
       flipped={flipped}
       cumulativeProfit={cumulativeProfit}
@@ -762,6 +829,7 @@ export default function VinClubCard3DSheet({
                 theme={theme}
                 memberName={member.name}
                 memberCode={member.memberCode}
+                balance={liveBalanceLabel}
                 isCurrentTier={isCurrentTier}
                 flipped={flipped}
                 onToggleFlip={() => setFlipped((prev) => !prev)}
@@ -817,33 +885,33 @@ export default function VinClubCard3DSheet({
             : 'Vuốt hoặc rê con trỏ trên thẻ để nghiêng ánh phản xạ 3D · Chạm thẻ để lật mặt sau.'}
         </p>
 
-        {/* Thông tin điểm & tiến độ mẫu tách rời khỏi số dư/Firestore */}
+        {/* Số dư khả dụng & tiến độ hạng thẻ đồng bộ thời gian thực với tài khoản */}
         <section className="mt-4 rounded-2xl border border-brand/12 bg-white p-4">
           <div className="flex items-baseline justify-between gap-2">
             <div>
               <p className="text-[12px] font-semibold text-brand-deep">
-                Tiến độ mẫu · {theme.label}
+                Số dư khả dụng &amp; tiến độ · {theme.label}
               </p>
               <p className="mt-0.5 text-[13px] font-normal text-muted">{theme.tagline}</p>
             </div>
             <span className="shrink-0 text-[15px] font-bold text-brand-deep tabular-nums">
-              {theme.sampleProgressPercent}%
+              {liveProgressPercent}%
             </span>
           </div>
 
           <div
             role="progressbar"
-            aria-valuenow={theme.sampleProgressPercent}
+            aria-valuenow={liveProgressPercent}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-label={`Tiến độ mẫu hạng ${theme.label}`}
+            aria-label={`Tiến độ số dư khả dụng hạng ${theme.label}`}
             className="mt-3 h-2 w-full overflow-hidden rounded-full"
             style={{ background: theme.progressTrack }}
           >
             <div
               className="h-full rounded-full transition-[width] duration-300"
               style={{
-                width: `${theme.sampleProgressPercent}%`,
+                width: `${liveProgressPercent}%`,
                 background: theme.progressFill,
               }}
             />
@@ -851,14 +919,13 @@ export default function VinClubCard3DSheet({
 
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] tabular-nums">
             <span className="font-semibold text-ink">
-              {theme.samplePoints.toLocaleString('vi-VN')} /{' '}
-              {theme.sampleTargetPoints.toLocaleString('vi-VN')} đ (mẫu)
+              {liveBalanceLabel} / {formatVnd(targetAmount)}
             </span>
             <span className="text-muted">
               {theme.sampleNextTierName ? `Mốc tiếp: ${theme.sampleNextTierName}` : 'Bậc tối cao'}
             </span>
           </div>
-          <p className="mt-1 text-[12px] text-muted">{theme.sampleProgressNote}</p>
+          <p className="mt-1 text-[12px] text-muted">{liveProgressNote}</p>
         </section>
       </div>
     </div>

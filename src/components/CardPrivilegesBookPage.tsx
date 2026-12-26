@@ -388,7 +388,13 @@ export default function CardPrivilegesBookPage({
                 {/* Live current tier & progress dashboard */}
                 <div className="grid gap-6 md:grid-cols-[260px_1fr] md:items-center">
                   <div className="shrink-0">
-                    <TierCardArt member={{ name: account.member.name, tier: currentTier }} />
+                    <TierCardArt
+                      member={{
+                        name: account.member.name,
+                        tier: currentTier,
+                        balance: account.member.balance,
+                      }}
+                    />
                   </div>
 
                   <div className="space-y-4">
