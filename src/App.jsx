@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { ArrowRight, Headset, Lock, LogOut, X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Headset,
+  Landmark,
+  Lock,
+  LogOut,
+  X,
+} from 'lucide-react';
 import HeroBanner from './components/HeroBanner.jsx';
 import MemberCard from './components/MemberCard.jsx';
 import FeatureGrid from './components/FeatureGrid.jsx';
@@ -25,13 +34,26 @@ import VinhomesProjectsPage from './components/VinhomesProjectsPage';
 import AdminPortal from './components/AdminPortal';
 import AuthPortal from './components/AuthPortal';
 import { useAccount } from './hooks/useAccount';
+import { formatVnd } from './lib/format';
 import { PROJECT_EVENT_META } from './lib/projectSchedule';
 import { playSoftNotificationChime } from './lib/soundAlert';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
 
+function isBalanceFluctuationNotice(msg) {
+  if (!msg || msg.kind !== 'notification') return false;
+  return (
+    msg.id.startsWith('dm-adj-') ||
+    msg.id.startsWith('dm-approve-') ||
+    msg.id.startsWith('dm-reject-') ||
+    msg.title.startsWith('Biến động số dư') ||
+    (msg.sender && msg.sender.includes('Biến động số dư'))
+  );
+}
+
 export default function App() {
   const [toast, setToast] = useState(null);
+  const [bankAlert, setBankAlert] = useState(null);
   const account = useAccount();
   const { member } = account;
   const [tab, setTab] = useState('home');
@@ -54,6 +76,10 @@ export default function App() {
   const prevKycStatusRef = useRef(account.kyc.status);
   const seenAdminMsgIdsRef = useRef(new Set());
   const cskhInitUidRef = useRef(null);
+  const seenBalanceMsgIdsRef = useRef(new Set());
+  const balanceInitUidRef = useRef(null);
+  const prevBalanceValRef = useRef(account.availableBalance);
+  const lastBalanceAlertAtRef = useRef(0);
 
   useEffect(() => {
     if (cskhInitUidRef.current !== account.activeUserId) {
@@ -80,6 +106,83 @@ export default function App() {
       : 'Đã gửi hình ảnh mới';
     setToast({ id: Date.now(), text: `CSKH VinClub: ${preview}` });
   }, [account.cskhMessages, account.activeUserId, account.isAuthenticated, chatOpen, adminOpen]);
+
+  // Theo dõi thông báo biến động số dư kiểu ngân hàng theo thời gian thực
+  useEffect(() => {
+    if (balanceInitUidRef.current !== account.activeUserId) {
+      balanceInitUidRef.current = account.activeUserId;
+      prevBalanceValRef.current = account.availableBalance;
+      seenBalanceMsgIdsRef.current = new Set(
+        account.directMessages.filter(isBalanceFluctuationNotice).map((m) => m.id),
+      );
+      return;
+    }
+
+    const balanceNotices = account.directMessages.filter(isBalanceFluctuationNotice);
+    const freshNotices = balanceNotices.filter((m) => !seenBalanceMsgIdsRef.current.has(m.id));
+    if (freshNotices.length > 0) {
+      freshNotices.forEach((m) => seenBalanceMsgIdsRef.current.add(m.id));
+      prevBalanceValRef.current = account.availableBalance;
+      if (adminOpen || !account.isAuthenticated) return;
+      const latest = freshNotices[0];
+      const isDebit =
+        latest.title.includes('-') ||
+        latest.body.includes('Biến động: -') ||
+        latest.title.includes('khấu trừ');
+      const lines = latest.body.split('\n').map((s) => s.trim()).filter(Boolean);
+      const balanceLine = lines.find((l) => l.startsWith('Số dư hiện tại:'));
+      const contentLine = lines.find((l) => l.startsWith('Nội dung:'));
+      lastBalanceAlertAtRef.current = Date.now();
+      playSoftNotificationChime();
+      setBankAlert({
+        id: latest.id,
+        isDebit,
+        title: latest.title,
+        balanceText: balanceLine
+          ? balanceLine.replace('Số dư hiện tại:', '').trim()
+          : formatVnd(account.availableBalance),
+        detail: contentLine ? contentLine.replace('Nội dung:', '').trim() : latest.body,
+        time: `${latest.time} · ${latest.date}`,
+      });
+      return;
+    }
+
+    // Dự phòng: nếu số dư khả dụng đổi trực tiếp từ Firestore trước khi tin nhắn về kịp
+    const prevVal = prevBalanceValRef.current;
+    const nextVal = account.availableBalance;
+    if (prevVal !== nextVal) {
+      prevBalanceValRef.current = nextVal;
+      if (adminOpen || !account.isAuthenticated) return;
+      if (Date.now() - lastBalanceAlertAtRef.current < 1500) return;
+      const diff = nextVal - prevVal;
+      const isDebit = diff < 0;
+      const sign = isDebit ? '-' : '+';
+      lastBalanceAlertAtRef.current = Date.now();
+      playSoftNotificationChime();
+      setBankAlert({
+        id: `bal-${Date.now()}`,
+        isDebit,
+        title: `Biến động số dư: ${sign}${formatVnd(Math.abs(diff))}`,
+        balanceText: formatVnd(nextVal),
+        detail: isDebit
+          ? 'Số dư tài khoản VinClub vừa được cập nhật khấu trừ.'
+          : 'Số dư tài khoản VinClub vừa được cộng thêm.',
+        time: 'Vừa xong',
+      });
+    }
+  }, [
+    account.directMessages,
+    account.availableBalance,
+    account.activeUserId,
+    account.isAuthenticated,
+    adminOpen,
+  ]);
+
+  useEffect(() => {
+    if (!bankAlert) return undefined;
+    const timer = setTimeout(() => setBankAlert(null), 8000);
+    return () => clearTimeout(timer);
+  }, [bankAlert]);
 
   useEffect(() => {
     if (chatOpen) {
@@ -538,20 +641,24 @@ export default function App() {
               setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
             }}
           >
-            <div
-              className="w-full max-w-sm animate-rise overflow-hidden rounded-3xl bg-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {activeProjectPopup.image && (
-                <div className="relative aspect-video w-full bg-[#083a56]">
-                  <img
-                    src={activeProjectPopup.image}
-                    alt={activeProjectPopup.title}
-                    className="h-full w-full object-cover"
-                  />
-                  {activeProjectPopup.eventType && (
+            {activeProjectPopup.image ? (
+              <div
+                className="relative flex min-h-[250px] w-full max-w-sm animate-rise flex-col justify-between overflow-hidden rounded-3xl bg-[#083a56] shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <img
+                  src={activeProjectPopup.image}
+                  alt={activeProjectPopup.title}
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+                {/* Lớp phủ chuyển sắc tối để chữ nội dung nổi rõ đè lên trước ảnh */}
+                <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-slate-950/95 via-slate-950/65 to-slate-950/25" />
+
+                <div className="relative z-10 flex items-center justify-between gap-2 p-3.5">
+                  {activeProjectPopup.eventType ? (
                     <span
-                      className={`absolute top-3 left-3 rounded-md border px-2.5 py-0.5 text-[11px] font-bold shadow-sm ${
+                      className={`rounded-md border px-2.5 py-0.5 text-[11px] font-bold shadow-sm ${
                         PROJECT_EVENT_META[activeProjectPopup.eventType].badgeBg
                       } ${PROJECT_EVENT_META[activeProjectPopup.eventType].badgeText} ${
                         PROJECT_EVENT_META[activeProjectPopup.eventType].borderColor
@@ -559,6 +666,8 @@ export default function App() {
                     >
                       {PROJECT_EVENT_META[activeProjectPopup.eventType].shortLabel}
                     </span>
+                  ) : (
+                    <span />
                   )}
                   <button
                     type="button"
@@ -567,31 +676,76 @@ export default function App() {
                       account.markDirectMessageRead(activeProjectPopup.id);
                       setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
                     }}
-                    className="absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-black/45 text-white hover:bg-black/65"
+                    className="grid size-8 place-items-center rounded-full bg-black/45 text-white backdrop-blur-xs hover:bg-black/65"
                   >
                     <X size={16} />
                   </button>
                 </div>
-              )}
 
-              <div className="p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-[12px] font-semibold text-brand">
+                <div className="relative z-10 mt-10 px-4 pb-4 text-white">
+                  <p className="text-[11.5px] font-semibold text-cyan-200">
                     {activeProjectPopup.projectName || 'Thông báo dự án VinClub'}
                   </p>
-                  {!activeProjectPopup.image && (
+                  <h2 className="mt-0.5 text-[16px] leading-snug font-bold text-white drop-shadow-xs">
+                    {activeProjectPopup.title}
+                  </h2>
+                  <p className="mt-1 line-clamp-3 text-[12.5px] leading-relaxed text-white/90">
+                    {activeProjectPopup.body}
+                  </p>
+
+                  <div className="mt-3.5 flex gap-2">
+                    {activeProjectPopup.projectId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pid = activeProjectPopup.projectId;
+                          account.markDirectMessageRead(activeProjectPopup.id);
+                          setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+                          navigateToProjectById(pid);
+                        }}
+                        className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-ocean-cta text-[13px] font-semibold text-white shadow-md transition active:scale-[0.98]"
+                      >
+                        <span>Xem dự án ngay</span>
+                        <ArrowRight size={15} />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      aria-label="Đóng thông báo"
                       onClick={() => {
                         account.markDirectMessageRead(activeProjectPopup.id);
                         setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
                       }}
-                      className="grid size-7 place-items-center rounded-full text-muted hover:bg-canvas"
+                      className={`h-10 rounded-xl text-[13px] font-semibold transition active:scale-[0.98] ${
+                        activeProjectPopup.projectId
+                          ? 'border border-white/30 bg-white/15 px-4 text-white backdrop-blur-xs hover:bg-white/25'
+                          : 'w-full bg-white text-slate-900'
+                      }`}
                     >
-                      <X size={15} />
+                      Đóng
                     </button>
-                  )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="w-full max-w-sm animate-rise overflow-hidden rounded-3xl bg-white p-4 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[12px] font-semibold text-brand">
+                    {activeProjectPopup.projectName || 'Thông báo dự án VinClub'}
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Đóng thông báo"
+                    onClick={() => {
+                      account.markDirectMessageRead(activeProjectPopup.id);
+                      setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
+                    }}
+                    className="grid size-7 place-items-center rounded-full text-muted hover:bg-canvas"
+                  >
+                    <X size={15} />
+                  </button>
                 </div>
                 <h2 className="mt-1 text-[16px] leading-snug font-bold text-ink">
                   {activeProjectPopup.title}
@@ -599,7 +753,6 @@ export default function App() {
                 <p className="mt-1.5 max-h-32 overflow-y-auto text-[13px] leading-relaxed text-muted">
                   {activeProjectPopup.body}
                 </p>
-
                 <div className="mt-4 flex gap-2">
                   {activeProjectPopup.projectId && (
                     <button
@@ -610,7 +763,7 @@ export default function App() {
                         setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
                         navigateToProjectById(pid);
                       }}
-                      className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-ocean-cta text-[13.5px] font-semibold text-white transition active:scale-[0.98]"
+                      className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-ocean-cta text-[13px] font-semibold text-white transition active:scale-[0.98]"
                     >
                       <span>Xem dự án ngay</span>
                       <ArrowRight size={15} />
@@ -622,7 +775,7 @@ export default function App() {
                       account.markDirectMessageRead(activeProjectPopup.id);
                       setDismissedPopupIds((prev) => [...prev, activeProjectPopup.id]);
                     }}
-                    className={`h-11 rounded-xl text-[13.5px] font-semibold transition active:scale-[0.98] ${
+                    className={`h-10 rounded-xl text-[13px] font-semibold transition active:scale-[0.98] ${
                       activeProjectPopup.projectId
                         ? 'border border-brand/20 bg-white px-4 text-brand-deep'
                         : 'w-full bg-brand text-white'
@@ -632,6 +785,72 @@ export default function App() {
                   </button>
                 </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Banner thông báo biến động số dư kiểu Ngân hàng (trượt từ đỉnh màn hình) */}
+        {bankAlert && !adminOpen && account.isAuthenticated && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="pointer-events-none fixed inset-x-3 top-3 z-[92] flex justify-center sm:inset-x-6"
+          >
+            <div
+              onClick={() => {
+                if (!bankAlert.id.startsWith('bal-')) {
+                  account.markDirectMessageRead(bankAlert.id);
+                }
+                setBankAlert(null);
+                setTab('home');
+                setHomeView('notifications');
+              }}
+              className={`pointer-events-auto flex w-full max-w-md cursor-pointer items-start gap-3 overflow-hidden rounded-2xl border bg-white/97 p-3.5 shadow-2xl backdrop-blur-md transition active:scale-[0.99] ${
+                bankAlert.isDebit ? 'border-rose-200' : 'border-emerald-200'
+              }`}
+            >
+              <span
+                className={`grid size-10 shrink-0 place-items-center rounded-xl ${
+                  bankAlert.isDebit
+                    ? 'bg-rose-50 text-rose-600 ring-1 ring-rose-200'
+                    : 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200'
+                }`}
+              >
+                {bankAlert.isDebit ? <ArrowUpRight size={20} /> : <ArrowDownLeft size={20} />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="inline-flex items-center gap-1 font-bold text-[#083a56]">
+                    <Landmark size={12} className="text-[#077d8e]" />
+                    <span>VinClub Banking</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums">{bankAlert.time}</span>
+                </div>
+                <p
+                  className={`mt-0.5 text-[14.5px] leading-snug font-extrabold tabular-nums ${
+                    bankAlert.isDebit ? 'text-rose-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {bankAlert.title}
+                </p>
+                <p className="mt-0.5 text-[12px] font-semibold text-slate-800 tabular-nums">
+                  Số dư hiện tại: <span className="text-[#077d8e]">{bankAlert.balanceText}</span>
+                </p>
+                <p className="mt-0.5 line-clamp-1 text-[11.5px] text-slate-500">
+                  {bankAlert.detail}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng thông báo biến động số dư"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setBankAlert(null);
+                }}
+                className="grid size-7 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={14} />
+              </button>
             </div>
           </div>
         )}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, HandCoins, Repeat2 } from 'lucide-react';
 import { getCard3DTheme } from '../data/card3dConfig';
 import { copyText } from '../lib/copyText.js';
@@ -19,11 +19,31 @@ const iconButton =
 export default function MemberCard({ member, defaultHidden = true, onAction, onNotify, onInspectCard }) {
   const [visible, setVisible] = useState(!defaultHidden);
   const [copied, setCopied] = useState(false);
+  const [justUpdated, setJustUpdated] = useState(false);
+  const prevBalanceRef = useRef(member.balance);
+  const prevCodeRef = useRef(member.memberCode);
   const cardTheme = getCard3DTheme(member.tier);
 
   useEffect(() => {
     setVisible(!defaultHidden);
   }, [defaultHidden]);
+
+  useEffect(() => {
+    if (prevCodeRef.current !== member.memberCode) {
+      prevCodeRef.current = member.memberCode;
+      prevBalanceRef.current = member.balance;
+      setJustUpdated(false);
+      return undefined;
+    }
+    if (prevBalanceRef.current !== member.balance) {
+      prevBalanceRef.current = member.balance;
+      setVisible(true);
+      setJustUpdated(true);
+      const timer = setTimeout(() => setJustUpdated(false), 4000);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [member.balance, member.memberCode]);
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -73,9 +93,19 @@ export default function MemberCard({ member, defaultHidden = true, onAction, onN
 
         <div className="mt-1.5 flex items-center text-sm">
           <span className="text-white/85">Số dư:</span>
-          <span className="ml-1.5 min-w-[76px] font-semibold tabular-nums" aria-live="polite">
+          <span
+            className={`ml-1.5 min-w-[76px] rounded-md font-semibold tabular-nums transition-all duration-300 ${
+              justUpdated ? 'bg-emerald-400/25 px-1.5 py-0.5 text-emerald-100 ring-1 ring-emerald-300/60' : ''
+            }`}
+            aria-live="polite"
+          >
             {visible ? member.balance : <span aria-label="Đang ẩn">*********</span>}
           </span>
+          {justUpdated && (
+            <span className="ml-1.5 rounded-full bg-emerald-400/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-100">
+              Mới cập nhật
+            </span>
+          )}
           <button
             type="button"
             aria-label={visible ? 'Ẩn số dư' : 'Hiện số dư'}

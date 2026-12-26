@@ -205,6 +205,7 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
   const [adjustOp, setAdjustOp] = useState<'add' | 'sub'>('add');
   const [adjustRawAmount, setAdjustRawAmount] = useState('500000');
   const [adjustReason, setAdjustReason] = useState('');
+  const [adjustBusy, setAdjustBusy] = useState(false);
   const [kycRejectTarget, setKycRejectTarget] = useState<AdminUserRecord | null>(null);
   const [kycRejectReason, setKycRejectReason] = useState('');
   const [kycBusy, setKycBusy] = useState(false);
@@ -748,9 +749,9 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
     setAdjustReason('');
   };
 
-  const handleConfirmAdjust = (e: FormEvent) => {
+  const handleConfirmAdjust = async (e: FormEvent) => {
     e.preventDefault();
-    if (!adjustUser) return;
+    if (!adjustUser || adjustBusy) return;
     const amount = Number(adjustRawAmount.replace(/\D/g, '')) || 0;
     if (amount <= 0) {
       onNotify('Vui lòng nhập số tiền VNĐ lớn hơn 0');
@@ -761,11 +762,22 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
       return;
     }
     const delta = adjustOp === 'add' ? amount : -amount;
-    admin.adjustUserPoints(adjustUser.id, delta, adjustReason);
-    onNotify(
-      `Đã ${adjustOp === 'add' ? 'cộng' : 'trừ'} ${formatVnd(amount)} cho ${adjustUser.fullName}`,
-    );
-    setAdjustTargetId(null);
+    setAdjustBusy(true);
+    try {
+      const res = await admin.adjustUserPoints(adjustUser.id, delta, adjustReason);
+      if (!res.ok) {
+        onNotify(`Lỗi đồng bộ số dư: ${res.error || 'Không thể lưu lên Firestore'}`);
+        return;
+      }
+      onNotify(
+        `Đã ${adjustOp === 'add' ? 'cộng' : 'trừ'} ${formatVnd(amount)} cho ${adjustUser.fullName}${
+          res.synced ? ' (đã cập nhật tức thời & gửi biến động số dư)' : ''
+        }`,
+      );
+      setAdjustTargetId(null);
+    } finally {
+      setAdjustBusy(false);
+    }
   };
 
   const handleApproveRequest = (user: AdminUserRecord, entry: PointEntry) => {
@@ -4243,7 +4255,7 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
           onClick={() => setAdjustTargetId(null)}
         >
           <form
-            onSubmit={handleConfirmAdjust}
+            onSubmit={(e) => void handleConfirmAdjust(e)}
             onClick={(e) => e.stopPropagation()}
             className="w-full animate-rise rounded-2xl bg-white p-5 shadow-2xl sm:max-w-md"
           >
@@ -4349,11 +4361,14 @@ export default function AdminPortal({ open, account, onClose, onLogout, onNotify
               </button>
               <button
                 type="submit"
-                className={`h-10 flex-1 rounded-lg text-[13px] font-semibold text-white ${
+                disabled={adjustBusy}
+                className={`h-10 flex-1 rounded-lg text-[13px] font-semibold text-white disabled:opacity-55 ${
                   adjustOp === 'add' ? 'bg-emerald-600' : 'bg-red-600'
                 }`}
               >
-                Xác nhận {adjustOp === 'add' ? 'cộng' : 'trừ'}
+                {adjustBusy
+                  ? 'Đang cập nhật...'
+                  : `Xác nhận ${adjustOp === 'add' ? 'cộng' : 'trừ'}`}
               </button>
             </div>
           </form>

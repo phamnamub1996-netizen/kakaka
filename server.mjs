@@ -8,7 +8,7 @@ const DIST_DIR = path.join(__dirname, 'dist');
 const INDEX_FILE = path.join(DIST_DIR, 'index.html');
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
-const CANONICAL_ORIGIN = 'https://vinclub-mobile-ui-vjckkgm4xq-ue.a.run.app';
+const CANONICAL_ORIGIN = 'https://coronaphuquocresort.com';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

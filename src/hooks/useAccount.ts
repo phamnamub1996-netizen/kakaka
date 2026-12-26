@@ -108,7 +108,7 @@ import {
   AUTO_CLOSE_DURATION_MS,
   buildAutoProjectNotification,
 } from '../lib/projectSchedule';
-import { formatVnd, todayIso } from '../lib/format';
+import { formatDate, formatVnd, todayIso } from '../lib/format';
 import {
   calculateDailyInterestForAllUsers,
   calculateDailyInterestForUser,
@@ -278,7 +278,20 @@ function normalizeState(raw: unknown): VinClubSharedState {
   if (!raw || typeof raw !== 'object') return fallback;
   const obj = raw as Partial<VinClubSharedState>;
   if (obj.currency !== 'VND') return fallback;
-  const users = Array.isArray(obj.users) && obj.users.length > 0 ? obj.users : fallback.users;
+  const rawUsers = Array.isArray(obj.users) && obj.users.length > 0 ? obj.users : fallback.users;
+  const users = rawUsers.map((u) => {
+    const safePoints =
+      typeof u.points === 'number' && Number.isFinite(u.points)
+        ? Math.max(0, Math.floor(u.points))
+        : typeof u.availableBalance === 'number' && Number.isFinite(u.availableBalance)
+          ? Math.max(0, Math.floor(u.availableBalance))
+          : 0;
+    return {
+      ...u,
+      points: safePoints,
+      availableBalance: safePoints,
+    };
+  });
   const activeExists = users.some((u) => u.id === obj.activeUserId);
 
   const projectsInitialized = Boolean(obj.projectsInitialized);
@@ -468,16 +481,35 @@ export function useAccount() {
     [markProfileSyncState],
   );
 
-  // Đồng bộ liên tab theo thời gian thực qua BroadcastChannel & storage event.
+  const firebaseUserRef = useRef<User | null>(firebaseUser);
   useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+  }, [firebaseUser]);
+
+  // Đồng bộ liên tab theo thời gian thực qua BroadcastChannel & storage event.
+  // Luôn giữ nguyên activeUserId của tab hiện tại để tab Admin không ghi đè người dùng đang mở ở tab Hội viên.
+  useEffect(() => {
+    const applyCrossTabState = (rawState: unknown) => {
+      const incoming = normalizeState(rawState);
+      const currentTabUid = firebaseUserRef.current?.uid ?? sharedRef.current.activeUserId;
+      const keepActiveId =
+        currentTabUid && incoming.users.some((u) => u.id === currentTabUid)
+          ? currentTabUid
+          : incoming.activeUserId;
+      const merged =
+        keepActiveId === incoming.activeUserId
+          ? incoming
+          : { ...incoming, activeUserId: keepActiveId };
+      sharedRef.current = merged;
+      setShared(merged);
+    };
+
     let bc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
       bc = new BroadcastChannel(CHANNEL_NAME);
       bc.onmessage = (event) => {
         if (event.data?.type === 'SYNC_STATE' && event.data.state) {
-          const next = normalizeState(event.data.state);
-          sharedRef.current = next;
-          setShared(next);
+          applyCrossTabState(event.data.state);
         }
       };
       channelRef.current = bc;
@@ -486,9 +518,7 @@ export function useAccount() {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       try {
-        const next = normalizeState(JSON.parse(event.newValue));
-        sharedRef.current = next;
-        setShared(next);
+        applyCrossTabState(JSON.parse(event.newValue));
       } catch {
         // Bỏ qua dữ liệu không hợp lệ
       }
@@ -938,11 +968,11 @@ export function useAccount() {
 
     // 6. Thông báo & Hộp thư 1 chiều từ Quản trị viên
     const dmQuery = isFirebaseAdmin
-      ? query(collection(db, 'directMessages'), limit(50))
+      ? query(collection(db, 'directMessages'), limit(200))
       : query(
           collection(db, 'directMessages'),
           where('targetUserId', 'in', [uid, 'all']),
-          limit(50),
+          limit(200),
         );
     unsubs.push(
       onSnapshot(
@@ -966,11 +996,11 @@ export function useAccount() {
       ),
     );
 
-    // 7. Admin: lắng nghe danh sách toàn bộ hội viên trên Firestore (tối đa 50 hồ sơ)
+    // 7. Admin: lắng nghe danh sách toàn bộ hội viên trên Firestore (tối đa 200 hồ sơ)
     if (isFirebaseAdmin) {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'users'), limit(50)),
+          query(collection(db, 'users'), limit(200)),
           (snap) => {
             const nextRemoteIds = new Set<string>([uid]);
             commitShared((prev) => {
@@ -3198,37 +3228,50 @@ export function useAccount() {
 
           const isDeposit = targetEntry.kind === 'deposit' || targetEntry.points > 0;
           const absAmount = Math.abs(targetEntry.vndAmount ?? targetEntry.points);
+          const prevBalance = targetUser.points;
+          const nextPoints = isDeposit ? prevBalance + absAmount : prevBalance;
+          const timeStr = nowTimeStr(now);
+          const dateStr = todayIso();
+          const txCode = targetEntry.txCode ?? targetEntry.id;
           const note = isDeposit
-            ? `Quản trị viên đã phê duyệt nạp +${formatVnd(absAmount)} (${nowTimeStr(now)} ${todayIso()})`
-            : `Quản trị viên đã phê duyệt rút -${formatVnd(absAmount)} về tài khoản liên kết (${nowTimeStr(now)})`;
-          const nextPoints = isDeposit ? targetUser.points + absAmount : targetUser.points;
+            ? `Quản trị viên đã phê duyệt nạp +${formatVnd(absAmount)} (${timeStr} ${dateStr})`
+            : `Quản trị viên đã phê duyệt rút -${formatVnd(absAmount)} về tài khoản liên kết (${timeStr})`;
 
           const updatedUsers = prev.users.map((u) => {
             if (u.id !== userId) return u;
             return {
               ...u,
               points: nextPoints,
+              availableBalance: nextPoints,
               history: u.history.map((h) =>
                 h.id === entryId ? { ...h, status: 'completed' as const, note } : h,
               ),
             };
           });
 
+          const sign = isDeposit ? '+' : '-';
           const notice: DirectInboxMessage = {
             id: `dm-approve-${now.getTime()}`,
             kind: 'notification',
             targetUserId: userId,
             targetUserName: targetUser.fullName,
-            title: isDeposit
-              ? `Đã duyệt nạp tiền +${formatVnd(absAmount)}`
-              : `Đã duyệt rút tiền -${formatVnd(absAmount)}`,
-            body: isDeposit
-              ? `Yêu cầu nạp tiền mã ${targetEntry.txCode ?? targetEntry.id} đã được Quản trị viên phê duyệt. Số dư VNĐ của bạn đã tăng thêm ${formatVnd(absAmount)}.`
-              : `Yêu cầu rút ${formatVnd(absAmount)} mã ${targetEntry.txCode ?? targetEntry.id} đã được phê duyệt và chuyển xử lý chi trả về ngân hàng liên kết.`,
-            sender: 'Phòng Đối soát VinClub',
+            title: `Biến động số dư: ${sign}${formatVnd(absAmount)}`,
+            body: [
+              `Tài khoản: ${targetUser.memberCode}`,
+              `Biến động: ${sign}${formatVnd(absAmount)}`,
+              `Số dư hiện tại: ${formatVnd(nextPoints)}`,
+              `Mã GD: ${txCode}`,
+              `Thời gian: ${timeStr} · ${formatDate(dateStr)}`,
+              `Nội dung: ${
+                isDeposit
+                  ? 'Phê duyệt nạp tiền VNĐ vào tài khoản hội viên'
+                  : 'Phê duyệt rút tiền VNĐ về tài khoản ngân hàng liên kết'
+              }`,
+            ].join('\n'),
+            sender: 'VinClub · Biến động số dư',
             createdAt: now.getTime(),
-            date: todayIso(),
-            time: nowTimeStr(now),
+            date: dateStr,
+            time: timeStr,
             readByUserIds: [],
           };
 
@@ -3256,7 +3299,7 @@ export function useAccount() {
           });
         }
 
-        if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+        if (box.current && isFirebaseAdmin && !userId.startsWith('u-')) {
           const op = box.current;
           runFirestoreAsync(async () => {
             await updatePointTransactionStatusDoc(userId, entryId, 'completed', op.note);
@@ -3290,16 +3333,21 @@ export function useAccount() {
           const isWithdraw = targetEntry.kind === 'withdraw' || targetEntry.points < 0;
           const absAmount = Math.abs(targetEntry.vndAmount ?? targetEntry.points);
           const cleanReason = reason?.trim() || 'Không đạt điều kiện đối soát giao dịch';
+          const timeStr = nowTimeStr(now);
+          const dateStr = todayIso();
+          const txCode = targetEntry.txCode ?? targetEntry.id;
           const note = isWithdraw
             ? `Từ chối rút tiền: ${cleanReason}. Đã hoàn lại +${formatVnd(absAmount)} vào tài khoản.`
             : `Từ chối nạp tiền: ${cleanReason}.`;
-          const nextPoints = isWithdraw ? targetUser.points + absAmount : targetUser.points;
+          const prevBalance = targetUser.points;
+          const nextPoints = isWithdraw ? prevBalance + absAmount : prevBalance;
 
           const updatedUsers = prev.users.map((u) => {
             if (u.id !== userId) return u;
             return {
               ...u,
               points: nextPoints,
+              availableBalance: nextPoints,
               history: u.history.map((h) =>
                 h.id === entryId ? { ...h, status: 'failed' as const, note } : h,
               ),
@@ -3312,17 +3360,23 @@ export function useAccount() {
             targetUserId: userId,
             targetUserName: targetUser.fullName,
             title: isWithdraw
-              ? `Từ chối yêu cầu rút tiền (Đã hoàn ${formatVnd(absAmount)})`
+              ? `Biến động số dư: +${formatVnd(absAmount)} (Hoàn rút tiền)`
               : `Từ chối yêu cầu nạp ${formatVnd(absAmount)}`,
-            body: `Yêu cầu mã ${targetEntry.txCode ?? targetEntry.id} bị từ chối. Lý do: ${cleanReason}.${
-              isWithdraw
-                ? ` Hệ thống đã tự động hoàn lại ${formatVnd(absAmount)} vào tài khoản của bạn.`
-                : ''
-            }`,
-            sender: 'Phòng Đối soát VinClub',
+            body: isWithdraw
+              ? [
+                  `Tài khoản: ${targetUser.memberCode}`,
+                  `Biến động: +${formatVnd(absAmount)}`,
+                  `Số dư trước: ${formatVnd(prevBalance)}`,
+                  `Số dư hiện tại: ${formatVnd(nextPoints)}`,
+                  `Mã GD: ${txCode}`,
+                  `Thời gian: ${timeStr} · ${formatDate(dateStr)}`,
+                  `Nội dung: Hoàn tiền do từ chối lệnh rút (${cleanReason})`,
+                ].join('\n')
+              : `Yêu cầu nạp mã ${txCode} bị từ chối. Lý do: ${cleanReason}.`,
+            sender: isWithdraw ? 'VinClub · Biến động số dư' : 'Phòng Đối soát VinClub',
             createdAt: now.getTime(),
-            date: todayIso(),
-            time: nowTimeStr(now),
+            date: dateStr,
+            time: timeStr,
             readByUserIds: [],
           };
 
@@ -3350,7 +3404,7 @@ export function useAccount() {
           });
         }
 
-        if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+        if (box.current && isFirebaseAdmin && !userId.startsWith('u-')) {
           const op = box.current;
           runFirestoreAsync(async () => {
             await updatePointTransactionStatusDoc(userId, entryId, 'failed', op.note);
@@ -3365,11 +3419,26 @@ export function useAccount() {
         }
       },
 
-      adjustUserPoints: (userId: string, deltaVnd: number, reason: string) => {
-        if (!Number.isFinite(deltaVnd) || deltaVnd === 0) return;
+      adjustUserPoints: async (
+        userId: string,
+        deltaVnd: number,
+        reason: string,
+      ): Promise<{
+        ok: boolean;
+        synced: boolean;
+        error?: string;
+        nextPoints?: number;
+        txCode?: string;
+      }> => {
+        if (!Number.isFinite(deltaVnd) || deltaVnd === 0) {
+          return { ok: false, synced: false, error: 'Số tiền điều chỉnh không hợp lệ.' };
+        }
         const now = new Date();
+        const timeStr = nowTimeStr(now);
+        const dateStr = todayIso();
         const box: {
           current: {
+            prevBalance: number;
             nextPoints: number;
             preserveTier: CardTier | null;
             entry: PointEntry;
@@ -3381,31 +3450,36 @@ export function useAccount() {
           const targetUser = prev.users.find((u) => u.id === userId);
           if (!targetUser) return prev;
 
+          const prevBalance = Math.max(0, Math.floor(targetUser.points));
           const actualDelta =
             deltaVnd >= 0
               ? Math.round(deltaVnd)
-              : -Math.min(targetUser.points, Math.abs(Math.round(deltaVnd)));
+              : -Math.min(prevBalance, Math.abs(Math.round(deltaVnd)));
           if (actualDelta === 0) return prev;
 
           const cleanReason =
             reason.trim() ||
             (actualDelta > 0
               ? 'Quản trị viên cộng tiền trực tiếp'
-              : 'Quản trị viên trừ tiền trực tiếp');
+              : 'Quản trị viên khấu trừ số dư');
+          const txCode = makeTxCode('ADM', now);
+          const absAmount = Math.abs(actualDelta);
+          const sign = actualDelta > 0 ? '+' : '-';
+          const nextPoints = Math.max(0, prevBalance + actualDelta);
 
           const entry: PointEntry = {
             id: `adm-${now.getTime()}`,
-            txCode: makeTxCode('ADM', now),
+            txCode,
             kind: 'other',
             status: 'completed',
             title:
               actualDelta > 0
-                ? 'Điều chỉnh cộng số dư VNĐ từ Quản trị viên'
-                : 'Điều chỉnh trừ số dư VNĐ từ Quản trị viên',
-            date: todayIso(),
-            time: nowTimeStr(now),
+                ? `Biến động số dư: +${formatVnd(absAmount)}`
+                : `Biến động số dư: -${formatVnd(absAmount)}`,
+            date: dateStr,
+            time: timeStr,
             points: actualDelta,
-            vndAmount: Math.abs(actualDelta),
+            vndAmount: absAmount,
             channel: 'Hệ thống Quản trị VinClub',
             note: cleanReason,
           };
@@ -3415,22 +3489,25 @@ export function useAccount() {
             kind: 'notification',
             targetUserId: userId,
             targetUserName: targetUser.fullName,
-            title:
-              actualDelta > 0
-                ? `Tài khoản được cộng +${formatVnd(actualDelta)}`
-                : `Tài khoản bị khấu trừ -${formatVnd(Math.abs(actualDelta))}`,
-            body: `Quản trị viên đã cập nhật số dư VNĐ của bạn (${
-              actualDelta > 0 ? '+' : '-'
-            }${formatVnd(Math.abs(actualDelta))}). Ghi chú: ${cleanReason}.`,
-            sender: 'Ban Quản trị VinClub',
+            title: `Biến động số dư: ${sign}${formatVnd(absAmount)}`,
+            body: [
+              `Tài khoản: ${targetUser.memberCode}`,
+              `Biến động: ${sign}${formatVnd(absAmount)}`,
+              `Số dư trước: ${formatVnd(prevBalance)}`,
+              `Số dư hiện tại: ${formatVnd(nextPoints)}`,
+              `Mã GD: ${txCode}`,
+              `Thời gian: ${timeStr} · ${formatDate(dateStr)}`,
+              `Nội dung: ${cleanReason}`,
+            ].join('\n'),
+            sender: 'VinClub · Biến động số dư',
             createdAt: now.getTime(),
-            date: todayIso(),
-            time: nowTimeStr(now),
+            date: dateStr,
+            time: timeStr,
             readByUserIds: [],
           };
 
-          const nextPoints = Math.max(0, targetUser.points + actualDelta);
           box.current = {
+            prevBalance,
             nextPoints,
             preserveTier: targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null,
             entry,
@@ -3444,6 +3521,7 @@ export function useAccount() {
                 ? {
                     ...u,
                     points: nextPoints,
+                    availableBalance: nextPoints,
                     history: [entry, ...u.history],
                   }
                 : u,
@@ -3452,27 +3530,44 @@ export function useAccount() {
           };
         });
 
-        if (box.current) {
-          const targetUser = sharedRef.current.users.find((u) => u.id === userId);
-          recordAdminAudit({
-            action: 'adjust_balance',
-            targetUserId: userId,
-            targetLabel: targetUser?.fullName ?? userId,
-            summary: `${box.current.entry.title} (${box.current.entry.points >= 0 ? '+' : ''}${formatVnd(box.current.entry.points)}) — ${box.current.entry.note ?? ''}`,
-          });
+        if (!box.current) {
+          return { ok: false, synced: false, error: 'Không thể cập nhật số dư cho tài khoản này.' };
         }
 
-        if (box.current && isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          const op = box.current;
-          runFirestoreAsync(async () => {
+        const op = box.current;
+        const targetUser = sharedRef.current.users.find((u) => u.id === userId);
+        recordAdminAudit({
+          action: 'adjust_balance',
+          targetUserId: userId,
+          targetLabel: targetUser?.fullName ?? userId,
+          summary: `${op.entry.title} (Số dư mới: ${formatVnd(op.nextPoints)}) — ${op.entry.note ?? ''}`,
+        });
+
+        if (isFirebaseAdmin && !userId.startsWith('u-')) {
+          try {
             await syncUserWalletFields(userId, {
               points: op.nextPoints,
               preserveTier: op.preserveTier,
             });
-            await createPointTransactionDoc(userId, op.entry);
-            await createDirectMessageDoc(op.notice);
-          });
+            await Promise.all([
+              createPointTransactionDoc(userId, op.entry),
+              createDirectMessageDoc(op.notice),
+            ]);
+            return { ok: true, synced: true, nextPoints: op.nextPoints, txCode: op.entry.txCode };
+          } catch (error) {
+            return {
+              ok: false,
+              synced: false,
+              nextPoints: op.nextPoints,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể đồng bộ số dư lên Firebase Firestore.',
+            };
+          }
         }
+
+        return { ok: true, synced: false, nextPoints: op.nextPoints, txCode: op.entry.txCode };
       },
 
       approveKyc: async (
