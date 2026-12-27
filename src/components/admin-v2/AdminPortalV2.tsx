@@ -7,6 +7,7 @@ import {
   Search,
   SlidersHorizontal,
   X,
+  QrCode,
 } from 'lucide-react';
 import type { Account } from '../../hooks/useAccount';
 import { formatVnd } from '../../lib/format';
@@ -1228,6 +1229,17 @@ export default function AdminPortalV2({
                 <Plus className="w-4 h-4" />
                 <span>{t.addProperty}</span>
               </button>
+
+              <a
+                href="/qr-studio/index.html#camera"
+                target="_blank"
+                rel="noopener"
+                aria-label={isVi ? 'Mở ứng dụng quét mã QR' : 'Open QR scanner app'}
+                className="h-12 px-4 rounded-2xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-sm font-bold inline-flex items-center gap-2 transition-colors touch-manipulation shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                <QrCode className="w-5 h-5" aria-hidden="true" />
+                <span>QR</span>
+              </a>
 
               <button
                 type="button"
