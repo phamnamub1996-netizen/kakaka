@@ -14,6 +14,7 @@ const TEXT = {
     scan: 'Quét bằng camera',
     background: 'Chọn ảnh nền',
     saved: 'Danh sách đã lưu',
+    openApp: 'Mở ứng dụng QR đầy đủ',
     close: 'Đóng',
   },
   en: {
@@ -22,6 +23,7 @@ const TEXT = {
     scan: 'Scan with camera',
     background: 'Choose background',
     saved: 'Saved list',
+    openApp: 'Open full QR app',
     close: 'Close',
   },
 } satisfies Record<AppLanguage, Record<string, string>>;
@@ -102,6 +104,14 @@ export function QrScanSection({ language }: { language: AppLanguage }) {
           <button type="button" onClick={() => setView('danh-sach')} className={secondary}>
             {t.saved}
           </button>
+          <a
+            href="/qr-studio/index.html"
+            target="_blank"
+            rel="noopener"
+            className="col-span-2 min-h-[48px] px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-sm font-semibold flex items-center justify-center transition-colors touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            {t.openApp}
+          </a>
         </div>
       </section>
 
