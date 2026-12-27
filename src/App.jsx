@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import {
   Headset,
+  Loader2,
   Lock,
   LogOut,
   RefreshCw,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import HeroBanner from './components/HeroBanner.jsx';
@@ -13,24 +15,8 @@ import FeatureGrid from './components/FeatureGrid.jsx';
 import NewsCarousel from './components/NewsCarousel.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import DraggableCskhFab from './components/DraggableCskhFab.jsx';
-import CskhPage from './components/CskhPage';
-import WalletSheet from './components/WalletSheet';
-import VinClubCard3DSheet from './components/VinClubCard3DSheet';
-import ProfilePage from './components/ProfilePage';
-import AboutPage from './components/AboutPage';
-import ExclusiveOffersPage from './components/ExclusiveOffersPage';
-import LuckyWheelPage from './components/LuckyWheelPage';
-import FundPage from './components/FundPage';
-import CardPrivilegesBookPage from './components/CardPrivilegesBookPage';
-import InboxPage from './components/InboxPage';
-import TopUpPage from './components/profile/TopUpPage';
-import WithdrawPage from './components/profile/WithdrawPage';
-import EcosystemInvestmentPage from './components/EcosystemInvestmentPage';
-import VinhomesProjectsPage from './components/VinhomesProjectsPage';
-import AdminAppPage from './pages/AdminAppPage';
 import AuthPortal from './components/AuthPortal';
 import HomeSearchBar from './components/HomeSearchBar';
-import CrystalHeartModal from './components/CrystalHeartModal';
 import {
   NotificationDropdown,
   NotificationToast,
@@ -48,15 +34,154 @@ import {
   setAdminMemberPreviewEnabled,
   subscribeAppRoute,
 } from './lib/appRoute';
+import { formatVnd } from './lib/format';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 import {
   clearAppBadge,
   initPwaInstallCapture,
   sendSystemPushNotification,
+  setAppBadge,
   syncExistingPushSubscription,
 } from './lib/pwaPush';
 import { playSoftNotificationChime } from './lib/soundAlert';
+import { syncCloudSearchProjects } from './lib/cloudSearchApi';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
+
+const ProfilePage = lazyWithRetry(() => import('./components/ProfilePage'), 'profile-page');
+const CskhPage = lazyWithRetry(() => import('./components/CskhPage'), 'cskh-page');
+const WalletSheet = lazyWithRetry(() => import('./components/WalletSheet'), 'wallet-sheet');
+const VinClubCard3DSheet = lazyWithRetry(() => import('./components/VinClubCard3DSheet'), 'card-3d');
+const AboutPage = lazyWithRetry(() => import('./components/AboutPage'), 'about-page');
+const ExclusiveOffersPage = lazyWithRetry(() => import('./components/ExclusiveOffersPage'), 'offers-page');
+const LuckyWheelPage = lazyWithRetry(() => import('./components/LuckyWheelPage'), 'wheel-page');
+const FundPage = lazyWithRetry(() => import('./components/FundPage'), 'fund-page');
+const CardPrivilegesBookPage = lazyWithRetry(() => import('./components/CardPrivilegesBookPage'), 'privileges-book');
+const InboxPage = lazyWithRetry(() => import('./components/InboxPage'), 'inbox-page');
+const TopUpPage = lazyWithRetry(() => import('./components/profile/TopUpPage'), 'topup-page');
+const WithdrawPage = lazyWithRetry(() => import('./components/profile/WithdrawPage'), 'withdraw-page');
+const EcosystemInvestmentPage = lazyWithRetry(() => import('./components/EcosystemInvestmentPage'), 'ecosystem-page');
+const VinhomesProjectsPage = lazyWithRetry(() => import('./components/VinhomesProjectsPage'), 'vinhomes-page');
+const AdminAppPage = lazyWithRetry(() => import('./pages/AdminAppPage'), 'admin-app-page');
+const CrystalHeartModal = lazyWithRetry(() => import('./components/CrystalHeartModal'), 'crystal-heart');
+
+const VINCLUB_MARK = '/assets/aistudio/IMG_1947_2786c707.png';
+
+class RouteSectionErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error) {
+    console.error('Lazy route section error:', error);
+  }
+
+  handleRetry = () => {
+    this.setState({ hasError: false });
+    window.location.reload();
+  };
+
+  render() {
+    if (this.state.hasError) {
+      const dark = Boolean(this.props.dark);
+      return (
+        <div
+          className={`fixed inset-0 z-50 flex w-full flex-col items-center justify-center gap-3 px-6 text-center font-sans ${
+            dark ? 'bg-[#191930] text-white' : 'bg-canvas text-ink'
+          }`}
+        >
+          <div
+            className={`grid size-14 place-items-center rounded-2xl ${
+              dark ? 'bg-amber-400/15 text-amber-300' : 'bg-amber-100 text-amber-700'
+            }`}
+          >
+            <ShieldAlert size={26} strokeWidth={1.85} />
+          </div>
+          <p className="text-base font-bold">Không tải được giao diện</p>
+          <p className={`max-w-xs text-xs leading-relaxed ${dark ? 'text-white/75' : 'text-muted'}`}>
+            Ứng dụng vừa có bản cập nhật mới hoặc kết nối mạng tạm gián đoạn. Vui lòng bấm Thử lại.
+          </p>
+          <div className="mt-1 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={this.handleRetry}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-semibold text-white shadow-sm transition active:scale-95"
+            >
+              <RefreshCw size={14} />
+              <span>Thử lại</span>
+            </button>
+            {typeof this.props.onRecover === 'function' && (
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false });
+                  this.props.onRecover();
+                }}
+                className={`inline-flex h-10 items-center rounded-xl border px-4 text-xs font-semibold transition active:scale-95 ${
+                  dark ? 'border-white/20 text-white hover:bg-white/10' : 'border-brand/25 text-brand hover:bg-mint'
+                }`}
+              >
+                Quay lại
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function AdminRouteLoadingFallback() {
+  return (
+    <div className="fixed inset-0 flex w-full flex-col items-center justify-center gap-3.5 bg-[#191930] px-6 text-center font-sans text-white">
+      <div className="flex size-14 items-center justify-center rounded-2xl border border-white/15 bg-white/8 shadow-lg">
+        <img src={VINCLUB_MARK} alt="VinClub" className="size-9 rounded-xl object-contain" />
+      </div>
+      <Loader2 className="size-7 animate-spin text-[#1BB97D]" aria-hidden="true" />
+      <div className="space-y-1">
+        <p className="text-sm font-semibold text-white">Đang mở cổng Quản trị VinClub...</p>
+        <p className="text-xs text-white/65">Đồng bộ dữ liệu thời gian thực</p>
+      </div>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-semibold text-white transition hover:bg-white/15 active:scale-95"
+      >
+        <RefreshCw size={13} />
+        <span>Thử lại</span>
+      </button>
+    </div>
+  );
+}
+
+function MemberRouteLoadingFallback() {
+  return (
+    <div className="fixed inset-0 z-30 flex w-full flex-col items-center justify-center gap-3 bg-canvas px-6 text-center font-sans text-ink">
+      <div className="flex size-14 items-center justify-center rounded-2xl border border-brand/15 bg-white shadow-sm">
+        <img src={VINCLUB_MARK} alt="VinClub" className="size-9 rounded-xl object-contain" />
+      </div>
+      <Loader2 className="size-6 animate-spin text-brand" aria-hidden="true" />
+      <div className="space-y-0.5">
+        <p className="text-sm font-semibold text-brand-deep">Đang tải VinClub...</p>
+        <p className="text-xs text-muted">Vui lòng chờ trong giây lát</p>
+      </div>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-xl border border-brand/20 bg-white px-4 text-xs font-semibold text-brand shadow-xs transition hover:bg-mint active:scale-95"
+      >
+        <RefreshCw size={13} />
+        <span>Thử lại</span>
+      </button>
+    </div>
+  );
+}
 
 export default function App() {
   const [toast, setToast] = useState(null);
@@ -75,10 +200,44 @@ export default function App() {
   const [crystalHeartOpen, setCrystalHeartOpen] = useState(false);
   const [policyNoticeOpen, setPolicyNoticeOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [homeSearchQuery, setHomeSearchQuery] = useState('');
   const [routeMode, setRouteMode] = useState(() => getCurrentAppRoute());
   const isAdminRoute = routeMode === 'admin';
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const syncedProjectsSignatureRef = useRef('');
   useMemberSyncBridge(account, isAdminRoute);
+
+  useEffect(() => {
+    if (!account.isAuthenticated || !account.isFirebaseSyncedUser || !Array.isArray(account.projects)) {
+      return;
+    }
+    const payload = account.projects
+      .filter((p) => p && p.id && p.name)
+      .map((p) => ({
+        id: String(p.id),
+        name: String(p.name),
+        brand: p.brand ? String(p.brand) : undefined,
+        location: p.location ? String(p.location) : undefined,
+        scaleText: p.scaleText ? String(p.scaleText) : undefined,
+        subtitle: p.description ? String(p.description).slice(0, 140) : undefined,
+        rateLabel: p.profitRate ? String(p.profitRate) : undefined,
+        profitRateNum: typeof p.profitRateNum === 'number' ? p.profitRateNum : undefined,
+        durationText: p.durationText ? String(p.durationText) : undefined,
+        durationMinutes: typeof p.durationMinutes === 'number' ? p.durationMinutes : undefined,
+        minAmountLabel: p.minInvestmentText ? `${p.minInvestmentText} đ` : undefined,
+        minInvestmentRaw: typeof p.minInvestmentRaw === 'number' ? p.minInvestmentRaw : undefined,
+        maxInvestmentRaw: typeof p.maxInvestmentRaw === 'number' ? p.maxInvestmentRaw : undefined,
+        progressPercent: typeof p.progressPercent === 'number' ? p.progressPercent : undefined,
+        isOpen: typeof p.isOpen === 'boolean' ? p.isOpen : true,
+      }));
+    if (payload.length === 0) return;
+    const signature = payload
+      .map((item) => `${item.id}:${item.name}:${item.brand || ''}:${item.rateLabel || ''}:${item.isOpen}`)
+      .join('|');
+    if (syncedProjectsSignatureRef.current === signature) return;
+    syncedProjectsSignatureRef.current = signature;
+    void syncCloudSearchProjects(payload);
+  }, [account.isAuthenticated, account.isFirebaseSyncedUser, account.projects]);
 
   const notificationsState = useVinClubNotifications({
     currentUserId: account.activeUserId,
@@ -112,7 +271,59 @@ export default function App() {
     [account.projects, notificationsState.dismissToast],
   );
 
+  const handleOpenNotificationItem = useCallback(
+    (item) => {
+      void notificationsState.markAsRead(item.id);
+      setNotifOpen(false);
+      notificationsState.dismissToast();
+      if (item.type === 'project') {
+        handleSelectNotificationProject(item);
+        return;
+      }
+      const actionUrl = String(item?.actionUrl || '').toLowerCase();
+      const combinedText = `${item?.title || ''} ${item?.content || ''}`.toLowerCase();
+      if (
+        actionUrl === 'kyc' ||
+        combinedText.includes('cccd') ||
+        combinedText.includes('kyc') ||
+        combinedText.includes('định danh')
+      ) {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('kyc');
+        return;
+      }
+      if (item.type === 'in' || item.type === 'out' || actionUrl === 'history') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('history');
+        return;
+      }
+      if (actionUrl === 'privileges' || combinedText.includes('hạng thẻ')) {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('privileges');
+        return;
+      }
+      if (actionUrl === 'inbox') {
+        setTab('home');
+        setHomeView('inbox');
+        return;
+      }
+      if (actionUrl === 'cskh') {
+        setChatOpen(true);
+        return;
+      }
+      setNotifOpen(true);
+    },
+    [notificationsState.markAsRead, notificationsState.dismissToast, handleSelectNotificationProject],
+  );
+
   const prevKycStatusRef = useRef(account.kyc.status);
+  const tierInitUidRef = useRef(null);
+  const prevTierRef = useRef(member.tier);
+  const txInitUidRef = useRef(null);
+  const prevTxStatusesRef = useRef(new Map());
   const seenAdminMsgIdsRef = useRef(new Set());
   const cskhInitUidRef = useRef(null);
   const policyShownForUidRef = useRef(null);
@@ -144,6 +355,23 @@ export default function App() {
       clearAppBadge();
       if (payload.action === 'cskh') {
         setChatOpen(true);
+      } else if (payload.action === 'wallet') {
+        setWalletOpen(true);
+      } else if (payload.action === 'history') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('history');
+      } else if (payload.action === 'kyc') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('kyc');
+      } else if (payload.action === 'privileges') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('privileges');
+      } else if (payload.action === 'inbox') {
+        setTab('home');
+        setHomeView('inbox');
       } else if (payload.action === 'notifications') {
         setNotifOpen(true);
       }
@@ -152,7 +380,7 @@ export default function App() {
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
   }, []);
 
-  // Tự động đồng bộ đăng ký Web Push nền & mở thẳng ngăn kéo thông báo khi bấm từ màn hình khóa
+  // Tự động đồng bộ đăng ký Web Push nền & hỗ trợ deep-link ?open=wallet|history|kyc|topup|withdraw|inbox|cskh|notifications
   useEffect(() => {
     if (!account.isAuthenticated || isAdminRoute) return undefined;
     if (account.isFirebaseSyncedUser) {
@@ -162,16 +390,47 @@ export default function App() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const openTarget = params.get('open');
+      let consumed = false;
       if (openTarget === 'notifications') {
         setNotifOpen(true);
         clearAppBadge();
-        params.delete('open');
-        const nextQuery = params.toString();
-        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
-        window.history.replaceState({}, '', nextUrl);
+        consumed = true;
       } else if (openTarget === 'cskh') {
         setChatOpen(true);
         clearAppBadge();
+        consumed = true;
+      } else if (openTarget === 'wallet') {
+        setWalletOpen(true);
+        consumed = true;
+      } else if (openTarget === 'topup') {
+        setTab('home');
+        setHomeView('topup');
+        consumed = true;
+      } else if (openTarget === 'withdraw') {
+        setTab('home');
+        setHomeView('withdraw');
+        consumed = true;
+      } else if (openTarget === 'history') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('history');
+        consumed = true;
+      } else if (openTarget === 'kyc') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('kyc');
+        consumed = true;
+      } else if (openTarget === 'privileges') {
+        setHomeView(null);
+        setTab('profile');
+        setProfileView('privileges');
+        consumed = true;
+      } else if (openTarget === 'inbox') {
+        setTab('home');
+        setHomeView('inbox');
+        consumed = true;
+      }
+      if (consumed) {
         params.delete('open');
         const nextQuery = params.toString();
         const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
@@ -189,10 +448,23 @@ export default function App() {
   }, [account.isAuthenticated, account.isFirebaseSyncedUser, account.activeUserId, isAdminRoute]);
 
   useEffect(() => {
+    if (!account.isAuthenticated || isAdminRoute) {
+      clearAppBadge();
+      return;
+    }
     if (notifOpen) {
       clearAppBadge();
+      return;
     }
-  }, [notifOpen]);
+    setAppBadge(notificationsState.unreadCount + memberCskhUnread + account.unreadInboxCount);
+  }, [
+    account.isAuthenticated,
+    isAdminRoute,
+    notifOpen,
+    notificationsState.unreadCount,
+    memberCskhUnread,
+    account.unreadInboxCount,
+  ]);
 
   useEffect(() => {
     if (cskhInitUidRef.current !== account.activeUserId) {
@@ -307,6 +579,59 @@ export default function App() {
     }
   };
 
+  const pendingDepositCount = useMemo(
+    () =>
+      (account.history ?? []).filter(
+        (entry) => (entry.kind === 'deposit' || entry.points > 0) && entry.status === 'pending',
+      ).length,
+    [account.history],
+  );
+
+  useEffect(() => {
+    const historyList = account.history ?? [];
+    if (!account.isAuthenticated || isAdminRoute) {
+      txInitUidRef.current = null;
+      prevTxStatusesRef.current = new Map();
+      return;
+    }
+    if (txInitUidRef.current !== account.activeUserId) {
+      txInitUidRef.current = account.activeUserId;
+      prevTxStatusesRef.current = new Map(
+        historyList.map((entry) => [entry.id, entry.status ?? 'completed']),
+      );
+      return;
+    }
+
+    const prevMap = prevTxStatusesRef.current;
+    const nextMap = new Map();
+    let changedMsg = null;
+
+    for (const entry of historyList) {
+      const nextStatus = entry.status ?? 'completed';
+      nextMap.set(entry.id, nextStatus);
+      const prevStatus = prevMap.get(entry.id);
+      if (prevStatus === 'pending' && nextStatus !== 'pending') {
+        const isDeposit = entry.kind === 'deposit' || entry.points > 0;
+        const absAmount = Math.abs(entry.vndAmount ?? entry.points);
+        if (nextStatus === 'completed') {
+          changedMsg = isDeposit
+            ? `Yêu cầu nạp +${formatVnd(absAmount)} đã được duyệt vào số dư.`
+            : `Yêu cầu rút ${formatVnd(absAmount)} đã được phê duyệt.`;
+        } else if (nextStatus === 'failed') {
+          changedMsg = isDeposit
+            ? `Yêu cầu nạp ${formatVnd(absAmount)} bị từ chối. Xem chi tiết tại Lịch sử.`
+            : `Yêu cầu rút ${formatVnd(absAmount)} không thành công và đã hoàn lại số dư.`;
+        }
+      }
+    }
+
+    prevTxStatusesRef.current = nextMap;
+    if (changedMsg) {
+      playSoftNotificationChime();
+      setToast({ id: Date.now(), text: changedMsg });
+    }
+  }, [account.history, account.activeUserId, account.isAuthenticated, isAdminRoute]);
+
   useEffect(() => {
     if (prevKycStatusRef.current === 'pending' && account.kyc.status === 'verified') {
       setToast({ id: Date.now(), text: 'Hồ sơ định danh CCCD đã được duyệt thành công' });
@@ -317,8 +642,36 @@ export default function App() {
   }, [account.kyc.status]);
 
   useEffect(() => {
+    if (!account.isAuthenticated || isAdminRoute) {
+      tierInitUidRef.current = null;
+      prevTierRef.current = member.tier;
+      return;
+    }
+    if (tierInitUidRef.current !== account.activeUserId) {
+      tierInitUidRef.current = account.activeUserId;
+      prevTierRef.current = member.tier;
+      return;
+    }
+    if (prevTierRef.current !== member.tier) {
+      prevTierRef.current = member.tier;
+      const tierLabels = {
+        member: 'Member',
+        gold: 'Gold',
+        platinum: 'Platinum',
+        diamond: 'Diamond VIP',
+      };
+      const label = tierLabels[member.tier] || member.tier;
+      playSoftNotificationChime();
+      setToast({
+        id: Date.now(),
+        text: `Hạng thẻ VinClub của bạn vừa được cập nhật lên ${label}!`,
+      });
+    }
+  }, [member.tier, account.activeUserId, account.isAuthenticated, isAdminRoute]);
+
+  useEffect(() => {
     if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(null), 2000);
+    const timer = setTimeout(() => setToast(null), 2600);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -359,17 +712,21 @@ export default function App() {
   // Tách biệt hoàn toàn Trang Quản trị viên (/admin) thành một trang độc lập, không gắn giao diện hội viên bên dưới.
   if (isAdminRoute) {
     return (
-      <AdminAppPage
-        account={account}
-        serverCronStatus={liveSync.serverCronStatus}
-        updatingVersion={liveSync.updatingVersion}
-        deferredUpdateReady={liveSync.deferredUpdateReady}
-        onApplyUpdateNow={liveSync.applyUpdateNow}
-        toast={toast}
-        onNotify={notify}
-        onSwitchToMemberApp={handleSwitchToMemberApp}
-        onLogout={handleLogout}
-      />
+      <RouteSectionErrorBoundary dark onRecover={handleSwitchToMemberApp}>
+        <Suspense fallback={<AdminRouteLoadingFallback />}>
+          <AdminAppPage
+            account={account}
+            serverCronStatus={liveSync.serverCronStatus}
+            updatingVersion={liveSync.updatingVersion}
+            deferredUpdateReady={liveSync.deferredUpdateReady}
+            onApplyUpdateNow={liveSync.applyUpdateNow}
+            toast={toast}
+            onNotify={notify}
+            onSwitchToMemberApp={handleSwitchToMemberApp}
+            onLogout={handleLogout}
+          />
+        </Suspense>
+      </RouteSectionErrorBoundary>
     );
   }
 
@@ -378,7 +735,7 @@ export default function App() {
       apiKey={import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? ''}
       language="vi"
       region="VN"
-      libraries={['places', 'marker']}
+      libraries={['places', 'marker', 'routes']}
     >
       <div className="fixed inset-0 w-full overflow-hidden bg-canvas font-sans text-ink">
         {mapsQuotaExceeded && (
@@ -466,6 +823,7 @@ export default function App() {
               <MemberCard
                 member={member}
                 defaultHidden={account.settings.hideBalanceByDefault}
+                isOnline={account.isMemberActive}
                 onAction={(label) => {
                   if (label === 'Nạp tiền') setHomeView('topup');
                   else if (label === 'Rút tiền') setHomeView('withdraw');
@@ -474,6 +832,10 @@ export default function App() {
                 onInspectCard={() => setCard3dOpen(true)}
               />
               <HomeSearchBar
+                query={homeSearchQuery}
+                onQueryChange={setHomeSearchQuery}
+                projects={account.projects}
+                isFirebaseSignedIn={account.isFirebaseSyncedUser}
                 onNavigate={(label) => {
                   if (label === 'Về chúng tôi') setHomeView('about');
                   else if (label === 'Ưu đãi đặc quyền') setHomeView('offers');
@@ -487,11 +849,14 @@ export default function App() {
                   else if (label === 'Rút tiền') setHomeView('withdraw');
                   else if (label === 'Thông báo') setNotifOpen(true);
                   else if (label === 'Hộp thư') setHomeView('inbox');
+                  else if (label === 'CSKH') openChat();
                 }}
                 onOpenCrystalHeart={() => setCrystalHeartOpen(true)}
               />
               <FeatureGrid
                 features={features}
+                filterQuery={homeSearchQuery}
+                onClearFilter={() => setHomeSearchQuery('')}
                 onAction={(label) => {
                   if (label === 'Về chúng tôi') setHomeView('about');
                   else if (label === 'Ưu đãi đặc quyền') setHomeView('offers');
@@ -515,18 +880,22 @@ export default function App() {
               />
             </main>
           ) : (
-            <ProfilePage
-              account={account}
-              view={profileView}
-              onViewChange={setProfileView}
-              onNotify={notify}
-              onOpenChat={openChat}
-              onInspectCard={() => setCard3dOpen(true)}
-              onOpenAdmin={() => navigateToAdminRoute()}
-              onLogout={handleLogout}
-              unreadNotifications={notificationsState.unreadCount}
-              onOpenNotifications={() => setNotifOpen(true)}
-            />
+            <RouteSectionErrorBoundary onRecover={() => setTab('home')}>
+              <Suspense fallback={<MemberRouteLoadingFallback />}>
+                <ProfilePage
+                  account={account}
+                  view={profileView}
+                  onViewChange={setProfileView}
+                  onNotify={notify}
+                  onOpenChat={openChat}
+                  onInspectCard={() => setCard3dOpen(true)}
+                  onOpenAdmin={() => navigateToAdminRoute()}
+                  onLogout={handleLogout}
+                  unreadNotifications={notificationsState.unreadCount}
+                  onOpenNotifications={() => setNotifOpen(true)}
+                />
+              </Suspense>
+            </RouteSectionErrorBoundary>
           )}
           {((tab === 'home' && homeView === null) || (tab === 'profile' && profileView === null)) && (
             <BottomNav
@@ -535,10 +904,14 @@ export default function App() {
               onWallet={openWallet}
               walletOpen={walletOpen}
               cardTier={member.tier}
+              profileBadgeCount={account.unreadInboxCount}
             />
           )}
           {/* Trang Cá nhân đã có mục CSKH riêng nên không cần nút nổi che danh sách. */}
-          {tab === 'home' && homeView === 'about' && (
+          {tab === 'home' && homeView !== null && (
+            <RouteSectionErrorBoundary onRecover={() => setHomeView(null)}>
+              <Suspense fallback={<MemberRouteLoadingFallback />}>
+                {homeView === 'about' && (
             <AboutPage
               member={member}
               onBack={() => setHomeView(null)}
@@ -600,6 +973,12 @@ export default function App() {
           {tab === 'home' && homeView === 'topup' && (
             <TopUpPage
               points={account.points}
+              pendingDepositCount={pendingDepositCount}
+              onOpenHistory={() => {
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('history');
+              }}
               onRequestTopUp={(message, meta) => {
                 if (meta) {
                   account.recordDepositRequest(
@@ -691,23 +1070,26 @@ export default function App() {
               }}
             />
           )}
-          {tab === 'home' && homeView === 'inbox' && (
-            <InboxPage
-              activeUserId={account.activeUserId}
-              memberName={member.name}
-              messages={account.directMessages}
-              savedSignature={account.signature}
-              onSaveSignature={account.saveSignature}
-              onSignContract={account.signInboxContract}
-              onMarkRead={account.markDirectMessageRead}
-              onMarkAllRead={() => {
-                account.markAllDirectMessagesRead('inbox');
-                notify('Đã đánh dấu đọc tất cả thư');
-              }}
-              onOpenProject={(pid) => navigateToProjectById(pid)}
-              onNotify={notify}
-              onBack={() => setHomeView(null)}
-            />
+                {tab === 'home' && homeView === 'inbox' && (
+                  <InboxPage
+                    activeUserId={account.activeUserId}
+                    memberName={member.name}
+                    messages={account.directMessages}
+                    savedSignature={account.signature}
+                    onSaveSignature={account.saveSignature}
+                    onSignContract={account.signInboxContract}
+                    onMarkRead={account.markDirectMessageRead}
+                    onMarkAllRead={() => {
+                      account.markAllDirectMessagesRead('inbox');
+                      notify('Đã đánh dấu đọc tất cả thư');
+                    }}
+                    onOpenProject={(pid) => navigateToProjectById(pid)}
+                    onNotify={notify}
+                    onBack={() => setHomeView(null)}
+                  />
+                )}
+              </Suspense>
+            </RouteSectionErrorBoundary>
           )}
           {tab === 'home' && homeView === null && (
             <DraggableCskhFab onOpen={openChat} unreadCount={memberCskhUnread} />
@@ -805,15 +1187,7 @@ export default function App() {
             notification={notificationsState.activeToast}
             projects={account.projects}
             onDismiss={notificationsState.dismissToast}
-            onOpen={(item) => {
-              void notificationsState.markAsRead(item.id);
-              notificationsState.dismissToast();
-              if (item.type === 'project') {
-                handleSelectNotificationProject(item);
-              } else {
-                setNotifOpen(true);
-              }
-            }}
+            onOpen={handleOpenNotificationItem}
           />
         )}
 
@@ -830,6 +1204,7 @@ export default function App() {
             onMarkAsRead={notificationsState.markAsRead}
             onMarkAllAsRead={notificationsState.markAllAsRead}
             onSelectProject={handleSelectNotificationProject}
+            onSelectNotification={handleOpenNotificationItem}
             onNotify={notify}
           />
         )}
@@ -841,71 +1216,106 @@ export default function App() {
             </span>
           )}
         </div>
-        <CskhPage
-          open={chatOpen}
-          onClose={() => setChatOpen(false)}
-          initialMessage={chatPreset}
-          onConsumeInitialMessage={() => setChatPreset(null)}
-          liveMessages={account.cskhMessages}
-          quickQuestions={account.cskhQuickReplies}
-          onSendLiveMessage={({ text, images }) => account.sendCskhMessage(text, images)}
-        />
-        <WalletSheet
-          open={walletOpen}
-          onClose={() => setWalletOpen(false)}
-          member={member}
-          activeUserId={account.activeUserId}
-          availableBalance={account.availableBalance}
-          lockedProjectBalance={account.lockedProjectBalance}
-          totalProfitAccumulated={account.totalProfitAccumulated}
-          lastInterestDate={account.lastInterestDate}
-          interestLogs={account.interestLogs}
-          isFirebaseSyncedUser={account.isFirebaseSyncedUser}
-          onRunMyDailyInterest={account.settleMyDailyInterest}
-          scrollToProfitToken={walletProfitScrollToken}
-          projects={account.projects}
-          investments={account.investments}
-          projectStatuses={account.projectStatuses}
-          onSelectBrand={(brand) => {
-            setWalletOpen(false);
-            setTab('home');
-            setHomeView(
-              brand === 'Vinhomes'
-                ? 'vinhomes'
-                : brand === 'VinFast'
-                  ? 'vinfast'
-                  : brand === 'Quỹ VinGroup'
-                    ? 'fund'
-                    : 'vinpearl',
-            );
-          }}
-          onOpenContracts={() => {
-            setWalletOpen(false);
-            setHomeView(null);
-            setTab('profile');
-            setProfileView('contracts');
-          }}
-          onInspectCard={() => setCard3dOpen(true)}
-          onNotify={notify}
-        />
+        {(chatOpen || walletOpen || card3dOpen || crystalHeartOpen) && (
+          <RouteSectionErrorBoundary
+            onRecover={() => {
+              setChatOpen(false);
+              setWalletOpen(false);
+              setCard3dOpen(false);
+              setCrystalHeartOpen(false);
+            }}
+          >
+            <Suspense fallback={<MemberRouteLoadingFallback />}>
+              {chatOpen && (
+            <CskhPage
+              open={chatOpen}
+              onClose={() => setChatOpen(false)}
+              initialMessage={chatPreset}
+              onConsumeInitialMessage={() => setChatPreset(null)}
+              liveMessages={account.cskhMessages}
+              quickQuestions={account.cskhQuickReplies}
+              onSendLiveMessage={({ text, images }) => account.sendCskhMessage(text, images)}
+            />
+          )}
+          {walletOpen && (
+            <WalletSheet
+              open={walletOpen}
+              onClose={() => setWalletOpen(false)}
+              member={member}
+              activeUserId={account.activeUserId}
+              availableBalance={account.availableBalance}
+              lockedProjectBalance={account.lockedProjectBalance}
+              totalProfitAccumulated={account.totalProfitAccumulated}
+              lastInterestDate={account.lastInterestDate}
+              interestLogs={account.interestLogs}
+              isFirebaseSyncedUser={account.isFirebaseSyncedUser}
+              onRunMyDailyInterest={account.settleMyDailyInterest}
+              scrollToProfitToken={walletProfitScrollToken}
+              projects={account.projects}
+              investments={account.investments}
+              projectStatuses={account.projectStatuses}
+              onSelectBrand={(brand) => {
+                setWalletOpen(false);
+                setTab('home');
+                setHomeView(
+                  brand === 'Vinhomes'
+                    ? 'vinhomes'
+                    : brand === 'VinFast'
+                      ? 'vinfast'
+                      : brand === 'Quỹ VinGroup'
+                        ? 'fund'
+                        : 'vinpearl',
+                );
+              }}
+              onOpenContracts={() => {
+                setWalletOpen(false);
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('contracts');
+              }}
+              onTopUp={() => {
+                setWalletOpen(false);
+                setTab('home');
+                setHomeView('topup');
+              }}
+              onWithdraw={() => {
+                setWalletOpen(false);
+                setTab('home');
+                setHomeView('withdraw');
+              }}
+              onOpenHistory={() => {
+                setWalletOpen(false);
+                setHomeView(null);
+                setTab('profile');
+                setProfileView('history');
+              }}
+              onInspectCard={() => setCard3dOpen(true)}
+              onNotify={notify}
+            />
+          )}
 
-        <VinClubCard3DSheet
-          open={card3dOpen}
-          member={member}
-          availableBalance={account.availableBalance}
-          cumulativeProfit={cardProfitSummary.totalCumulativeProfit}
-          isProfitSimulated={cardProfitSummary.isSimulated}
-          onJumpToProfitHistory={() => {
-            setCard3dOpen(false);
-            setWalletOpen(true);
-            setWalletProfitScrollToken((n) => n + 1);
-          }}
-          onNotify={notify}
-          onClose={() => setCard3dOpen(false)}
-        />
+          {card3dOpen && (
+            <VinClubCard3DSheet
+              open={card3dOpen}
+              member={member}
+              availableBalance={account.availableBalance}
+              cumulativeProfit={cardProfitSummary.totalCumulativeProfit}
+              isProfitSimulated={cardProfitSummary.isSimulated}
+              onJumpToProfitHistory={() => {
+                setCard3dOpen(false);
+                setWalletOpen(true);
+                setWalletProfitScrollToken((n) => n + 1);
+              }}
+              onNotify={notify}
+              onClose={() => setCard3dOpen(false)}
+            />
+          )}
 
-        {crystalHeartOpen && (
-          <CrystalHeartModal onClose={() => setCrystalHeartOpen(false)} />
+          {crystalHeartOpen && (
+            <CrystalHeartModal onClose={() => setCrystalHeartOpen(false)} />
+          )}
+            </Suspense>
+          </RouteSectionErrorBoundary>
         )}
         </div>
       </div>

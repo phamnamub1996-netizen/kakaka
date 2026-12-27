@@ -342,11 +342,30 @@ export function UserProfilePage({
               <div className="flex items-center gap-4 min-w-0">
                 <span
                   style={{ backgroundColor: conversation.avatarColor }}
-                  className="relative w-18 h-18 sm:w-20 sm:h-20 rounded-full flex items-center justify-center text-2xl font-extrabold text-white shrink-0 ring-4 ring-white/10"
+                  className={`relative w-18 h-18 sm:w-20 sm:h-20 rounded-full flex items-center justify-center text-2xl font-extrabold text-white shrink-0 transition-all duration-300 ${
+                    conversation.online
+                      ? 'ring-[3px] ring-emerald-400 shadow-[0_0_22px_rgba(16,185,129,0.78)]'
+                      : 'ring-4 ring-white/10'
+                  }`}
                 >
-                  {conversation.userInitials}
+                  {conversation.avatarUrl ? (
+                    <img
+                      src={conversation.avatarUrl}
+                      alt={conversation.userName}
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                  ) : (
+                    conversation.userInitials
+                  )}
                   {conversation.online && (
-                    <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-[#1BB97D] ring-2 ring-[#252642]" />
+                    <span
+                      className="absolute bottom-0.5 right-0.5 flex w-4 h-4"
+                      aria-label={isVi ? 'Đang hoạt động' : 'Active now'}
+                      title={isVi ? 'Đang hoạt động trên ứng dụng' : 'Active in app'}
+                    >
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                      <span className="relative inline-flex w-4 h-4 rounded-full bg-[#22c55e] ring-2 ring-[#252642] shadow-[0_0_10px_rgba(34,197,94,0.95)]" />
+                    </span>
                   )}
                 </span>
 
@@ -392,6 +411,25 @@ export function UserProfilePage({
                   </div>
 
                   <p className="text-xs text-slate-300 flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className={
+                        conversation.online
+                          ? 'inline-flex items-center gap-1 font-semibold text-emerald-400'
+                          : 'text-slate-400'
+                      }
+                    >
+                      {conversation.online && (
+                        <span className="inline-block w-2 h-2 rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.95)]" />
+                      )}
+                      {conversation.online
+                        ? isVi
+                          ? 'Đang hoạt động'
+                          : 'Active now'
+                        : isVi
+                          ? 'Ngoại tuyến'
+                          : 'Offline'}
+                    </span>
+                    <span className="text-slate-500">·</span>
                     <Crown className="w-3.5 h-3.5 text-[#FFA56B] shrink-0" />
                     <span className="font-semibold text-[#FFA56B]">
                       {tierLabel} ({tierRate}%/ngày)

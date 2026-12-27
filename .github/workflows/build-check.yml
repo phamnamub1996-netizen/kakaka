@@ -78,4 +78,8 @@ jobs:
             echo "::error::Build failed: VinClub logo asset is missing from dist/assets/aistudio/."
             exit 1
           fi
+          if ! ls dist/assets/*.js >/dev/null 2>&1; then
+            echo "::error::Build failed: JavaScript bundle chunks are missing from dist/assets/."
+            exit 1
+          fi
           ls -lh dist/index.html dist/sw.js dist/manifest.webmanifest

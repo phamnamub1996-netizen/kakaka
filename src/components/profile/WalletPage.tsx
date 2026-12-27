@@ -1,4 +1,4 @@
-import { CheckCircle2, CreditCard, Plus, ShieldCheck } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, CreditCard, History, Plus, ShieldCheck } from 'lucide-react';
 import { useBanks } from '../../hooks/useBanks';
 import type { LinkedCard, Member } from '../../types';
 import BankLogo from '../BankLogo';
@@ -14,6 +14,7 @@ interface WalletPageProps {
   onLinkCard: () => void;
   onTopUp: () => void;
   onWithdraw: () => void;
+  onOpenHistory?: () => void;
   onNotify: (text: string) => void;
   onBack: () => void;
 }
@@ -24,6 +25,9 @@ export default function WalletPage({
   hasWithdrawPin,
   onSetDefault,
   onLinkCard,
+  onTopUp,
+  onWithdraw,
+  onOpenHistory,
   onNotify,
   onBack,
 }: WalletPageProps) {
@@ -37,6 +41,35 @@ export default function WalletPage({
       <div className="flex shrink-0 items-center justify-between rounded-2xl bg-white px-4 py-3 shadow-sm">
         <span className="text-sm text-muted">Số dư khả dụng</span>
         <span className="text-lg font-semibold tabular-nums">{member.balance}</span>
+      </div>
+
+      <div className={`grid shrink-0 gap-2 ${onOpenHistory ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        <button
+          type="button"
+          onClick={onTopUp}
+          className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-brand px-3 text-[13px] font-semibold text-white shadow-sm transition active:scale-[0.98]"
+        >
+          <ArrowDownLeft size={16} strokeWidth={2} className="shrink-0" />
+          <span className="truncate">Nạp tiền</span>
+        </button>
+        <button
+          type="button"
+          onClick={onWithdraw}
+          className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-white px-3 text-[13px] font-semibold text-brand-deep ring-1 ring-brand/20 shadow-sm transition hover:bg-mint/40 active:scale-[0.98]"
+        >
+          <ArrowUpRight size={16} strokeWidth={2} className="shrink-0 text-brand" />
+          <span className="truncate">Rút tiền</span>
+        </button>
+        {onOpenHistory && (
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-white px-3 text-[13px] font-semibold text-ink ring-1 ring-brand/12 shadow-sm transition hover:bg-mint/35 active:scale-[0.98]"
+          >
+            <History size={16} strokeWidth={1.9} className="shrink-0 text-brand" />
+            <span className="truncate">Lịch sử</span>
+          </button>
+        )}
       </div>
 
       <h2 className="mt-2 font-semibold">Thẻ ngân hàng</h2>

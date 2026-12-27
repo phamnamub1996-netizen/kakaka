@@ -4,6 +4,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { handleSearchApiRoutes } from './src/server/searchRoutes.ts';
+import { handleFirestoreAdminRoutes } from './src/server/firestoreAdminRoutes.ts';
+import { isVerifiedAdminUser, verifyBearerToken } from './src/middleware/auth.ts';
+import { checkSqlHealth, getSqlConfigMode } from './src/db/index.ts';
 
 const require = createRequire(import.meta.url);
 const webpush = require('web-push');
@@ -1220,6 +1224,42 @@ const server = http.createServer((req, res) => {
   // Kích hoạt kiểm tra tự động chốt lãi 09:00 (GMT+7) không chặn luồng nếu phiên bản Cloud Run vừa khởi động lại.
   maybeTriggerScheduledDailyInterest();
 
+  if (pathname.startsWith('/api/search')) {
+    handleSearchApiRoutes(req, res, pathname, method)
+      .then((handled) => {
+        if (!handled) {
+          sendJson(res, 404, { ok: false, error: 'Not Found' });
+        }
+      })
+      .catch((err) => {
+        console.error('Unhandled /api/search error:', err);
+        sendJson(res, 500, {
+          ok: false,
+          error: 'Search service unavailable',
+        });
+      });
+    return;
+  }
+
+  if (pathname.startsWith('/api/wheel/') || pathname.startsWith('/api/admin/')) {
+    handleFirestoreAdminRoutes(req, res, pathname, method, {
+      onDispatchUserPush: (targetUid, payload) => dispatchPushToTargets(targetUid, payload),
+    })
+      .then((handled) => {
+        if (!handled) {
+          sendJson(res, 404, { ok: false, error: 'Not Found' });
+        }
+      })
+      .catch((err) => {
+        console.error('Unhandled Firestore admin route error:', err);
+        sendJson(res, 500, {
+          ok: false,
+          error: 'Firestore service unavailable',
+        });
+      });
+    return;
+  }
+
   if (pathname.startsWith('/api/push/')) {
     handlePushApiRoutes(req, res, pathname, method)
       .then((handled) => {
@@ -1264,21 +1304,104 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/api/cron/daily-interest' && method === 'POST') {
-    runServerDailyInterestBatch()
-      .then((result) => {
-        sendJson(res, 200, {
-          ok: true,
-          vietnamNow: getVietnamTimeInfo(),
-          result,
-          dailyInterestCron: getPublicCronStatus(),
-        });
-      })
-      .catch((err) => {
-        sendJson(res, 500, {
-          ok: false,
-          error: err?.message || 'Daily interest cron execution failed',
-        });
+    (async () => {
+      const configuredSecret = (process.env.CRON_SECRET || '').trim();
+      const headerSecret =
+        typeof req.headers['x-cron-secret'] === 'string'
+          ? req.headers['x-cron-secret'].trim()
+          : '';
+      const authHeader =
+        typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+      const bearerValue = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+      const matchesCronSecret = (candidate) => {
+        if (!configuredSecret || !candidate) return false;
+        const a = Buffer.from(configuredSecret, 'utf8');
+        const b = Buffer.from(candidate, 'utf8');
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+      };
+
+      const hasValidCronSecret =
+        matchesCronSecret(headerSecret) || matchesCronSecret(bearerValue);
+
+      if (!hasValidCronSecret) {
+        const caller = await verifyBearerToken(req.headers.authorization);
+        if (!caller) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+          return;
+        }
+        const isAdmin = await isVerifiedAdminUser(caller);
+        if (!isAdmin) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden: Admin access required' });
+          return;
+        }
+      }
+
+      const result = await runServerDailyInterestBatch();
+      sendJson(res, 200, {
+        ok: true,
+        vietnamNow: getVietnamTimeInfo(),
+        result,
+        dailyInterestCron: getPublicCronStatus(),
       });
+    })().catch((err) => {
+      sendJson(res, 500, {
+        ok: false,
+        error: err?.message || 'Daily interest cron execution failed',
+      });
+    });
+    return;
+  }
+
+  if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const strict = parsedUrl.searchParams.get('strict') === '1';
+    checkSqlHealth()
+      .then((dbHealth) => {
+        const overallStatus = dbHealth.ok ? 'ok' : 'degraded';
+        const statusCode = strict && !dbHealth.ok ? 503 : 200;
+        sendJson(
+          res,
+          statusCode,
+          {
+            ok: true,
+            status: overallStatus,
+            version: APP_BUILD_VERSION,
+            serverTime: Date.now(),
+            uptimeSec: Math.round(process.uptime()),
+            firebase: {
+              projectId: firebaseConfig.projectId,
+              firestoreDatabaseIdConfigured: Boolean(firebaseConfig.firestoreDatabaseId),
+            },
+            db: dbHealth,
+          },
+          method === 'HEAD',
+        );
+      })
+      .catch(() => {
+        sendJson(
+          res,
+          strict ? 503 : 200,
+          {
+            ok: true,
+            status: 'degraded',
+            version: APP_BUILD_VERSION,
+            serverTime: Date.now(),
+            db: { ok: false, status: 'degraded', errorCode: 'HEALTH_CHECK_ERROR' },
+          },
+          method === 'HEAD',
+        );
+      });
+    return;
+  }
+
+  if (pathname === '/api' || pathname.startsWith('/api/')) {
+    sendJson(
+      res,
+      404,
+      { ok: false, error: 'API endpoint not found' },
+      method === 'HEAD',
+    );
     return;
   }
 
@@ -1290,9 +1413,104 @@ const server = http.createServer((req, res) => {
 
   // Chế độ phát triển (Vite middleware trên cổng 3000)
   if (IS_DEV && viteServer) {
+    if (
+      pathname.startsWith('/src/db/') ||
+      pathname.startsWith('/src/server/') ||
+      pathname.startsWith('/src/middleware/') ||
+      pathname === '/src/lib/firebase-admin.ts'
+    ) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    if (pathname === '/@vite/client' && (method === 'GET' || method === 'HEAD')) {
+      const noWsViteClient = `const sheetsMap = new Map();
+const noop = () => {};
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    decline: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return \`\${pathname}?\${queryToInject}\${search ? \`&\${search.slice(1)}\` : ''}\${hash || ''}\`;
+}
+export class ErrorOverlay {
+  constructor(err) {
+    const el = document.createElement('div');
+    el.setAttribute(
+      'style',
+      'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);color:#f87171;padding:24px;font-family:monospace;white-space:pre-wrap;overflow:auto',
+    );
+    el.textContent = err && err.message ? String(err.message) : String(err ?? '');
+    return el;
+  }
+}
+`;
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      });
+      res.end(method === 'HEAD' ? undefined : noWsViteClient);
+      return;
+    }
     if (pathname === '/sw.js') {
       res.setHeader('Service-Worker-Allowed', '/');
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (
+      pathname === '/' ||
+      pathname === '/index.html' ||
+      (!path.extname(pathname) && !pathname.startsWith('/@'))
+    ) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+    if (
+      pathname.startsWith('/assets/') &&
+      (pathname.endsWith('.js') ||
+        pathname.endsWith('.mjs') ||
+        pathname.endsWith('.css') ||
+        pathname.endsWith('.map'))
+    ) {
+      const publicAsset = path.resolve(__dirname, 'public', pathname.replace(/^\/+/, ''));
+      if (!fs.existsSync(publicAsset)) {
+        res.writeHead(404, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(method === 'HEAD' ? undefined : 'Asset not found');
+        return;
+      }
     }
     viteServer.middlewares(req, res, () => {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -1306,6 +1524,34 @@ const server = http.createServer((req, res) => {
     res.end('Method Not Allowed');
     return;
   }
+
+const STATIC_ASSET_EXTENSIONS = new Set([
+  '.js',
+  '.mjs',
+  '.css',
+  '.map',
+  '.json',
+  '.webmanifest',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.svg',
+  '.ico',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.txt',
+]);
+
+function isStaticAssetRequest(reqPathname) {
+  if (reqPathname.startsWith('/assets/') || reqPathname.startsWith('/icons/')) {
+    return true;
+  }
+  const ext = path.posix.extname(reqPathname).toLowerCase();
+  return Boolean(ext && ext !== '.html' && STATIC_ASSET_EXTENSIONS.has(ext));
+}
 
   const normalized = path.posix.normalize(pathname).replace(/^\/+/, '');
   const candidate = path.resolve(DIST_DIR, normalized);
@@ -1337,6 +1583,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Tuyệt đối không trả index.html (text/html) cho file chunk JS/CSS hoặc asset bị lệch hash sau khi deploy mới.
+  if (isStaticAssetRequest(pathname)) {
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(method === 'HEAD' ? undefined : 'Asset not found');
+    return;
+  }
+
   sendIndexHtml(req, res, method === 'HEAD', pathname);
 });
 
@@ -1347,6 +1603,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
       },
       appType: 'spa',
     });
@@ -1354,7 +1611,7 @@ async function startServer() {
 
   server.listen(PORT, HOST, () => {
     console.log(
-      `VinClub server v${APP_BUILD_VERSION} (${IS_DEV ? 'dev' : 'prod'}) listening on http://${HOST}:${PORT}`,
+      `VinClub server v${APP_BUILD_VERSION} (${IS_DEV ? 'dev' : 'prod'}) listening on http://${HOST}:${PORT} [SQL: ${getSqlConfigMode()}]`,
     );
     maybeTriggerScheduledDailyInterest();
     const timer = setInterval(maybeTriggerScheduledDailyInterest, 60_000);

@@ -297,6 +297,10 @@ export interface AdminUserRecord {
   interestLogs?: InterestLogRecord[];
   signature: SignatureData | null;
   signedContractIds: string[];
+  /** Trạng thái hội viên đang hoạt động trực tuyến trên ứng dụng */
+  isOnline?: boolean;
+  /** Mốc thời gian hoạt động gần nhất (epoch ms) để hiển thị đèn sáng avatar theo thời gian thực */
+  lastActiveAt?: number | null;
 }
 
 export interface ReferralConfig {

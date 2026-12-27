@@ -9,6 +9,7 @@ import type {
   UserHistoryEntry,
   UserMailItem,
 } from '../components/admin-v2/types';
+import type { CardTier } from '../types';
 
 export const USER_SYNC_PROTOCOL = 'ANH_LEO_USER_SYNC_V1' as const;
 export const USER_SYNC_BROADCAST_CHANNEL = 'anh_leo_estate_user_sync_v1';
@@ -81,6 +82,8 @@ export interface AccountSyncPayload {
   email?: string;
   address?: string;
   verified?: boolean;
+  tier?: CardTier;
+  tierLockedByAdmin?: boolean;
   registeredAt?: string;
   propertyTitle?: string;
 }

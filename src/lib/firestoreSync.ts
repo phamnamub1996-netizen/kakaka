@@ -4,20 +4,28 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type Query,
+  type QueryDocumentSnapshot,
   type Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { dispatchServerWebPush } from './pwaPush';
+import { deleteUserViaServer } from './serverOpsApi';
+import { gifts as defaultGifts, vouchers as defaultVouchers } from '../data/account';
 import {
   formatMinInvestmentText,
   formatProfitRateStr,
@@ -50,6 +58,22 @@ import { isSafeDisplayImage } from './imageCompress';
 export function sanitizeId(raw: string, fallbackPrefix = 'id'): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
   return cleaned.length > 0 ? cleaned : `${fallbackPrefix}_${Date.now()}`;
+}
+
+const DEFAULT_VOUCHER_IMAGE_BY_ID = new Map<string, string>([
+  ...defaultVouchers.map((v) => [v.id, v.image] as const),
+  ...defaultGifts.map((g) => [g.id, g.image] as const),
+]);
+
+function normalizeSyncedVouchers(raw: unknown): Voucher[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Voucher[]).map((v) => {
+    if (v && typeof v === 'object' && (!v.image || v.image.trim().length === 0)) {
+      const fallback = DEFAULT_VOUCHER_IMAGE_BY_ID.get(v.id);
+      if (fallback) return { ...v, image: fallback };
+    }
+    return v;
+  });
 }
 
 export function clampStr(value: unknown, maxLen: number, fallback = ''): string {
@@ -288,7 +312,7 @@ export function firestoreDocToAdminUser(
       rejectReason: kycRejectReason,
     },
     cards: deserializeCards(data.cards),
-    vouchers: Array.isArray(data.vouchers) ? (data.vouchers as Voucher[]) : [],
+    vouchers: normalizeSyncedVouchers(data.vouchers),
     history: existingLocal?.history ?? [],
     investments: existingLocal?.investments ?? [],
     interestLogs: existingLocal?.interestLogs ?? [],
@@ -296,7 +320,38 @@ export function firestoreDocToAdminUser(
     signedContractIds: Array.isArray(data.signedContractIds)
       ? (data.signedContractIds as string[])
       : [],
+    isOnline: data.isOnline === true,
+    lastActiveAt:
+      typeof data.lastActiveAt === 'number' && Number.isFinite(data.lastActiveAt)
+        ? data.lastActiveAt
+        : existingLocal?.lastActiveAt ?? null,
   };
+}
+
+/**
+ * Xác định người dùng có đang thực sự hoạt động trên ứng dụng hay không
+ * (dựa trên cờ isOnline và nhịp tim lastActiveAt trong vòng 155 giây gần nhất,
+ * khớp với chu kỳ heartbeat 120 giây + 35 giây biên độ mạng).
+ */
+export const USER_PRESENCE_TIMEOUT_MS = 155_000;
+
+export function isUserCurrentlyOnline(
+  user:
+    | {
+        isOnline?: boolean;
+        lastActiveAt?: number | null;
+        accountLocked?: boolean;
+      }
+    | null
+    | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!user || user.accountLocked) return false;
+  if (user.isOnline !== true) return false;
+  if (typeof user.lastActiveAt !== 'number' || !Number.isFinite(user.lastActiveAt)) {
+    return false;
+  }
+  return nowMs - user.lastActiveAt <= USER_PRESENCE_TIMEOUT_MS;
 }
 
 const inFlightEnsureProfile = new Map<string, Promise<boolean>>();
@@ -529,6 +584,24 @@ export async function syncUserProfileFields(
   }
 }
 
+/** Action E: Lightweight quota-safe real-time online presence heartbeat (avoids touching other profile fields) */
+export async function syncUserPresence(
+  uid: string,
+  isOnline: boolean,
+  lastActiveAt: number = Date.now(),
+): Promise<void> {
+  if (!uid) return;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      isOnline: Boolean(isOnline),
+      lastActiveAt: Math.max(0, Math.round(lastActiveAt)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Presence updates are best-effort; never interrupt user UX or spam error boundaries
+  }
+}
+
 export async function adminUpdateKycDoc(
   uid: string,
   patch: {
@@ -614,26 +687,48 @@ export async function adminSetUserWithdrawLockDoc(
   }
 }
 
+
+/**
+ * Đọc trang tiếp theo theo thứ tự xác định (`createdAt` desc + `documentId()` tie-breaker)
+ * để tránh trùng hoặc bỏ sót bản ghi khi phân trang.
+ */
+export async function fetchNextOrderedPage<T>(
+  collectionRef: Query<DocumentData>,
+  pageSize: number,
+  cursor: QueryDocumentSnapshot<DocumentData> | null,
+  mapDoc: (id: string, data: Record<string, unknown>) => T,
+  orderField = 'createdAt',
+  direction: 'asc' | 'desc' = 'desc',
+): Promise<{
+  items: T[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}> {
+  const safeSize = Math.max(1, Math.min(100, Math.round(pageSize)));
+  const q = cursor
+    ? query(
+        collectionRef,
+        orderBy(orderField, direction),
+        orderBy(documentId(), direction),
+        startAfter(cursor),
+        limit(safeSize),
+      )
+    : query(
+        collectionRef,
+        orderBy(orderField, direction),
+        orderBy(documentId(), direction),
+        limit(safeSize),
+      );
+  const snap = await getDocs(q);
+  return {
+    items: snap.docs.map((d) => mapDoc(d.id, d.data() as Record<string, unknown>)),
+    lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : cursor,
+    hasMore: snap.docs.length === safeSize,
+  };
+}
+
 export async function adminDeleteUserDoc(uid: string): Promise<void> {
-  const path = `users/${uid}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-  // Best-effort cleanup of personal directMessages targeted exclusively at this user
-  try {
-    const dmSnap = await getDocs(
-      query(collection(db, 'directMessages'), where('targetUserId', '==', uid), limit(100)),
-    );
-    if (!dmSnap.empty) {
-      const batch = writeBatch(db);
-      dmSnap.docs.forEach((d) => batch.delete(d.ref));
-      await batch.commit();
-    }
-  } catch {
-    // Non-fatal: parent user doc is already deleted
-  }
+  await deleteUserViaServer(uid);
 }
 
 /** Action B: Owner/Admin wallet update — đồng bộ points, availableBalance, lockedProjectBalance, tier */
@@ -682,9 +777,8 @@ export async function syncUserWalletFields(
   }
 }
 
-export async function createPointTransactionDoc(uid: string, entry: PointEntry): Promise<void> {
+function buildPointTransactionPayload(uid: string, entry: PointEntry): { txId: string; payload: Record<string, unknown> } {
   const txId = sanitizeId(entry.id, 'tx');
-  const path = `users/${uid}/transactions/${txId}`;
   const payload: Record<string, unknown> = {
     id: txId,
     userId: uid,
@@ -713,11 +807,71 @@ export async function createPointTransactionDoc(uid: string, entry: PointEntry):
   ) {
     payload.receiptImage = entry.receiptImage.trim();
   }
+  return { txId, payload };
+}
+
+export async function createPointTransactionDoc(uid: string, entry: PointEntry): Promise<void> {
+  const { txId, payload } = buildPointTransactionPayload(uid, entry);
+  const path = `users/${uid}/transactions/${txId}`;
 
   try {
     await setDoc(doc(db, 'users', uid, 'transactions', txId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function redeemGiftAtomicBatch(
+  uid: string,
+  params: {
+    nextPoints: number;
+    preserveTier?: CardTier | null;
+    vouchers: Voucher[];
+    entry: PointEntry;
+  },
+): Promise<void> {
+  const cleanPoints = Math.max(0, Math.min(1_000_000_000_000, Math.round(params.nextPoints)));
+  const { txId, payload } = buildPointTransactionPayload(uid, params.entry);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', uid), {
+    points: cleanPoints,
+    availableBalance: cleanPoints,
+    tier: params.preserveTier ?? getTierForAvailableBalance(cleanPoints),
+    vouchers: sanitizeVouchers(params.vouchers),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'users', uid, 'transactions', txId), payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/transactions/${txId}`);
+  }
+}
+
+export async function withdrawPointsAtomicBatch(
+  uid: string,
+  params: {
+    nextPoints: number;
+    preserveTier?: CardTier | null;
+    entry: PointEntry;
+  },
+): Promise<void> {
+  const cleanPoints = Math.max(0, Math.min(1_000_000_000_000, Math.round(params.nextPoints)));
+  const { txId, payload } = buildPointTransactionPayload(uid, params.entry);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', uid), {
+    points: cleanPoints,
+    availableBalance: cleanPoints,
+    tier: params.preserveTier ?? getTierForAvailableBalance(cleanPoints),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'users', uid, 'transactions', txId), payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/transactions/${txId}`);
   }
 }
 
@@ -793,6 +947,119 @@ export async function createInvestmentContractDoc(uid: string, inv: InvestmentRe
     await setDoc(doc(db, 'users', uid, 'investments', invId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createInvestmentAtomicBatch(
+  uid: string,
+  params: {
+    inv: InvestmentRecord;
+    spendEntry?: PointEntry;
+    nextPoints?: number;
+    preserveTier?: CardTier | null;
+    lockedProjectBalance: number;
+    signedContractIds: string[];
+  },
+): Promise<void> {
+  const { inv, spendEntry, nextPoints, preserveTier, lockedProjectBalance, signedContractIds } =
+    params;
+  const invId = sanitizeId(inv.id, 'inv');
+  const invPath = `users/${uid}/investments/${invId}`;
+  const validBrands = new Set(['Vinhomes', 'VinFast', 'Vinpearl', 'Quỹ VinGroup']);
+  const brand = validBrands.has(inv.brand) ? inv.brand : 'Vinhomes';
+  const paymentMethod =
+    inv.paymentMethod === 'wallet' || inv.paymentMethod === 'bank' ? inv.paymentMethod : 'vpoint';
+
+  const invPayload: Record<string, unknown> = {
+    id: invId,
+    userId: uid,
+    contractCode: clampStr(inv.contractCode, 40, `HD-${invId.slice(-6)}`),
+    reconciliationCode: clampStr(inv.reconciliationCode, 40, `DS-${invId.slice(-6)}`),
+    brand,
+    projectId: sanitizeId(inv.projectId, 'proj'),
+    projectName: clampStr(inv.projectName, 200, 'Dự án VinClub'),
+    image: clampStr(inv.image, 320_000),
+    amount: Math.max(1, Math.min(100_000_000_000, Math.round(inv.amount))),
+    principal: Math.max(1, Math.min(100_000_000_000, Math.round(inv.amount))),
+    expectedProfit: Math.max(0, Math.min(100_000_000_000, Math.round(inv.expectedProfit))),
+    profit: Math.max(0, Math.min(100_000_000_000, Math.round(inv.expectedProfit))),
+    profitRateStr: clampStr(inv.profitRateStr, 20),
+    durationText: clampStr(inv.durationText, 40),
+    paymentMethod,
+    paymentTerms: clampStr(inv.paymentTerms, 300),
+    startDate: clampStr(inv.startDate, 20),
+    maturityDate: clampStr(inv.maturityDate, 20),
+    signedAt: Number.isFinite(inv.signedAt) ? inv.signedAt : Date.now(),
+    status: inv.status === 'completed' ? 'completed' : 'active',
+    reconciliationStatus: inv.reconciliationStatus === 'pending' ? 'pending' : 'reconciled',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (
+    typeof inv.durationMinutes === 'number' &&
+    Number.isFinite(inv.durationMinutes) &&
+    inv.durationMinutes >= 1
+  ) {
+    invPayload.durationMinutes = Math.max(1, Math.min(525_600, Math.round(inv.durationMinutes)));
+  }
+  if (
+    typeof inv.maturityAt === 'number' &&
+    Number.isFinite(inv.maturityAt) &&
+    inv.maturityAt > 0
+  ) {
+    invPayload.maturityAt = Math.round(inv.maturityAt);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', uid, 'investments', invId), invPayload);
+
+  if (spendEntry) {
+    const txId = sanitizeId(spendEntry.id, 'tx');
+    const txPayload: Record<string, unknown> = {
+      id: txId,
+      userId: uid,
+      title: clampStr(spendEntry.title, 160, 'Đầu tư dự án'),
+      date: clampStr(spendEntry.date, 20),
+      time: clampStr(spendEntry.time ?? '00:00', 16),
+      points: Math.max(
+        -1_000_000_000_000,
+        Math.min(1_000_000_000_000, Math.round(spendEntry.points)),
+      ),
+      kind: 'other',
+      status: 'completed',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof spendEntry.vndAmount === 'number' && Number.isFinite(spendEntry.vndAmount)) {
+      txPayload.vndAmount = Math.max(
+        0,
+        Math.min(1_000_000_000_000, Math.round(spendEntry.vndAmount)),
+      );
+    }
+    batch.set(doc(db, 'users', uid, 'transactions', txId), txPayload);
+  }
+
+  const userPatch: Record<string, unknown> = {
+    lockedProjectBalance: Math.max(
+      0,
+      Math.min(1_000_000_000_000, Math.round(lockedProjectBalance)),
+    ),
+    signedContractIds: sanitizeSignedContractIds(signedContractIds),
+    updatedAt: serverTimestamp(),
+  };
+  if (nextPoints !== undefined) {
+    const cleanPoints = Math.max(0, Math.min(1_000_000_000_000, Math.round(nextPoints)));
+    userPatch.points = cleanPoints;
+    userPatch.availableBalance = cleanPoints;
+    userPatch.tier = preserveTier ?? getTierForAvailableBalance(cleanPoints);
+  }
+  batch.update(doc(db, 'users', uid), userPatch);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, invPath);
   }
 }
 
@@ -1513,13 +1780,11 @@ export async function seedFundProjectsOnceIfMissing(
       return false;
     }
 
-    const existingSnap = await getDocs(query(projectsCollection(), limit(100)));
-    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
-    const hasAnyFundDoc = existingSnap.docs.some(
-      (d) => (d.data() as { brand?: unknown }).brand === 'Quỹ VinGroup',
+    const fundCheckSnap = await getDocs(
+      query(projectsCollection(), where('brand', '==', 'Quỹ VinGroup'), limit(1)),
     );
 
-    if (hasAnyFundDoc) {
+    if (!fundCheckSnap.empty) {
       await setDoc(metaRef, {
         id: FUND_PROJECTS_SEED_META_ID,
         initialized: true,
@@ -1528,15 +1793,20 @@ export async function seedFundProjectsOnceIfMissing(
       return false;
     }
 
-    const batch = writeBatch(db);
-    let maxSort = existingSnap.docs.reduce((max, d) => {
-      const sort = (d.data() as { sortOrder?: unknown }).sortOrder;
-      return typeof sort === 'number' && Number.isFinite(sort) ? Math.max(max, sort) : max;
-    }, -1);
+    const maxSortSnap = await getDocs(
+      query(projectsCollection(), orderBy('sortOrder', 'desc'), limit(1)),
+    );
+    let maxSort = -1;
+    if (!maxSortSnap.empty) {
+      const sort = (maxSortSnap.docs[0].data() as { sortOrder?: unknown }).sortOrder;
+      if (typeof sort === 'number' && Number.isFinite(sort)) {
+        maxSort = sort;
+      }
+    }
 
+    const batch = writeBatch(db);
     fundDefaults.forEach((project, idx) => {
       const cleanId = sanitizeId(project.id, `vgf_${idx}`);
-      if (existingIds.has(cleanId)) return;
       maxSort += 1;
       const payload = buildProjectFirestorePayload(
         {

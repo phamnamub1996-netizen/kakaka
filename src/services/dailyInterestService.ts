@@ -7,6 +7,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { formatVnd } from '../lib/format';
@@ -389,35 +390,18 @@ export async function calculateDailyInterestForAllUsers(options?: {
   const triggeredBy = options?.triggeredBy ?? 'cron';
 
   let enabledUserIds: string[] = [];
-  let disabledResults: SingleUserDailyInterestResult[] = [];
   let totalScannedUsers = 0;
   try {
-    const snap = await getDocs(query(collection(db, 'users'), limit(500)));
+    const snap = await getDocs(
+      query(collection(db, 'users'), where('dailyInterestEnabled', '==', true), limit(500)),
+    );
     totalScannedUsers = snap.docs.length;
-    enabledUserIds = [];
-    disabledResults = [];
-    for (const d of snap.docs) {
-      const data = d.data() as Record<string, unknown>;
-      if (data.dailyInterestEnabled === true) {
-        enabledUserIds.push(d.id);
-      } else {
-        disabledResults.push({
-          uid: d.id,
-          dateKey,
-          idempotencyKey: buildInterestIdempotencyKey(d.id, dateKey),
-          status: 'skipped',
-          baseBalance: typeof data.points === 'number' ? data.points : 0,
-          rate: 0,
-          amount: 0,
-          reason: 'Tài khoản chưa bật tự động tính lãi 09:00.',
-        });
-      }
-    }
+    enabledUserIds = snap.docs.map((d) => d.id);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'users');
   }
 
-  const results: SingleUserDailyInterestResult[] = [...disabledResults];
+  const results: SingleUserDailyInterestResult[] = [];
   for (const uid of enabledUserIds) {
     const res = await calculateDailyInterestForUser(uid, {
       dateKey,

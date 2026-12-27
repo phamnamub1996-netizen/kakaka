@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, Lock, TicketPercent } from 'lucide-react';
 import { benefits, gifts, TIER_ORDER, TIER_THRESHOLDS } from '../data/account';
 import { getTier } from '../data/tiers.js';
@@ -31,6 +31,10 @@ export default function ExclusiveOffersPage({
   const [selectedTier, setSelectedTier] = useState<CardTier>(member.tier);
   const [activeVoucher, setActiveVoucher] = useState<Voucher | null>(null);
   const [pendingGift, setPendingGift] = useState<Gift | null>(null);
+
+  useEffect(() => {
+    setSelectedTier(member.tier);
+  }, [member.tier]);
 
   const memberRank = rank(member.tier);
   const nextTier = memberRank < TIER_ORDER.length - 1 ? TIER_ORDER[memberRank + 1] : null;
@@ -97,12 +101,18 @@ export default function ExclusiveOffersPage({
             <div className="mt-3 border-t border-brand/10 pt-2.5">
               <div className="flex items-center justify-between gap-2 text-[12.5px]">
                 <span className="font-medium text-ink">
-                  {nextTier
-                    ? `Tiến độ lên hạng ${getTier(nextTier).label}`
-                    : 'Hạng cao nhất · Trọn bộ đặc quyền'}
+                  {account.tierLockedByAdmin
+                    ? `Đã kích hoạt hạng đặc quyền ${getTier(member.tier).label}`
+                    : nextTier
+                      ? `Tiến độ lên hạng ${getTier(nextTier).label}`
+                      : 'Hạng cao nhất · Trọn bộ đặc quyền'}
                 </span>
                 <span className="shrink-0 text-muted tabular-nums">
-                  {nextTier ? `Còn ${formatVnd(pointsLeft)}` : '100%'}
+                  {account.tierLockedByAdmin
+                    ? 'Đang hiệu lực'
+                    : nextTier
+                      ? `Còn ${formatVnd(pointsLeft)}`
+                      : '100%'}
                 </span>
               </div>
               <div
@@ -111,7 +121,7 @@ export default function ExclusiveOffersPage({
               >
                 <div
                   className="h-full rounded-full bg-brand transition-all duration-300"
-                  style={{ width: `${progress}%` }}
+                  style={{ width: `${account.tierLockedByAdmin ? 100 : progress}%` }}
                 />
               </div>
             </div>

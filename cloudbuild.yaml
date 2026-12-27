@@ -1,0 +1,65 @@
+substitutions:
+  _REGION: asia-southeast1
+  _SERVICE_NAME: vinclub-app
+  _AR_REPO: vinclub-repo
+  _CLOUDSQL_INSTANCE: ''
+  _FIRESTORE_DATABASE_ID: ai-studio-remixgiaodienmob-a608df29-c964-4ea6-a13b-ee982f71bc87
+  _SQL_DB_NAME: vinclub
+  _SQL_USER: vinclub_app
+
+steps:
+  - name: 'node:24-slim'
+    id: verify
+    entrypoint: bash
+    args:
+      - '-ceu'
+      - |
+        npm install --legacy-peer-deps
+        npm run typecheck
+        node --check server.mjs
+        npx eslint firestore.rules
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: build-image
+    waitFor: ['verify']
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:latest'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: push-image
+    waitFor: ['build-image']
+    args:
+      - 'push'
+      - '--all-tags'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}'
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim'
+    id: deploy-cloud-run
+    waitFor: ['push-image']
+    entrypoint: bash
+    args:
+      - '-ceu'
+      - |
+        EXTRA_FLAGS=()
+        ENV_VARS="NODE_ENV=production,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},FIRESTORE_DATABASE_ID=${_FIRESTORE_DATABASE_ID}"
+        if [ -n "${_CLOUDSQL_INSTANCE}" ]; then
+          EXTRA_FLAGS+=(--add-cloudsql-instances="${_CLOUDSQL_INSTANCE}")
+          ENV_VARS="${ENV_VARS},INSTANCE_CONNECTION_NAME=${_CLOUDSQL_INSTANCE},SQL_HOST=/cloudsql/${_CLOUDSQL_INSTANCE},SQL_PORT=5432,SQL_DB_NAME=${_SQL_DB_NAME},SQL_USER=${_SQL_USER}"
+        fi
+        gcloud run deploy "${_SERVICE_NAME}" \
+          --image="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA}" \
+          --region="${_REGION}" \
+          --platform=managed \
+          --port=8080 \
+          --allow-unauthenticated \
+          --set-env-vars="${ENV_VARS}" \
+          "${EXTRA_FLAGS[@]}"
+
+images:
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA}'
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_AR_REPO}/${_SERVICE_NAME}:latest'

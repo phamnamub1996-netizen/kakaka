@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight, History } from 'lucide-react';
 import { formatVnd } from '../lib/format';
 import type { SingleUserDailyInterestResult } from '../services/dailyInterestService';
 import {
@@ -35,6 +36,9 @@ interface WalletSheetProps {
   projectStatuses?: Record<string, boolean>;
   onSelectBrand?: (brand: InvestmentBrand) => void;
   onOpenContracts?: () => void;
+  onTopUp?: () => void;
+  onWithdraw?: () => void;
+  onOpenHistory?: () => void;
   onInspectCard?: () => void;
   onNotify?: (text: string) => void;
 }
@@ -54,6 +58,9 @@ export default function WalletSheet({
   investments = [],
   onSelectBrand,
   onOpenContracts,
+  onTopUp,
+  onWithdraw,
+  onOpenHistory,
   onInspectCard,
   onNotify,
 }: WalletSheetProps) {
@@ -81,6 +88,9 @@ export default function WalletSheet({
 
   useEffect(() => {
     if (!open) return undefined;
+    if (isFirebaseSyncedUser && (investments.length > 0 || interestLogs.length > 0)) {
+      return undefined;
+    }
     let active = true;
     fetchUidScopedWalletSnapshot(activeUserId).then((snap) => {
       if (!active) return;
@@ -89,7 +99,7 @@ export default function WalletSheet({
     return () => {
       active = false;
     };
-  }, [open, activeUserId]);
+  }, [open, activeUserId, isFirebaseSyncedUser, investments.length, interestLogs.length]);
 
   const uidScoped = Boolean(isFirebaseSyncedUser || walletSnap?.uidScoped);
 
@@ -150,6 +160,41 @@ export default function WalletSheet({
             </p>
           </div>
         </div>
+
+        {(onTopUp || onWithdraw || onOpenHistory) && (
+          <div className="grid grid-cols-3 gap-2">
+            {onTopUp && (
+              <button
+                type="button"
+                onClick={onTopUp}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-brand px-2.5 text-[12.5px] font-semibold text-white shadow-xs transition active:scale-[0.98]"
+              >
+                <ArrowDownLeft size={15} strokeWidth={2} className="shrink-0" />
+                <span className="truncate">Nạp tiền</span>
+              </button>
+            )}
+            {onWithdraw && (
+              <button
+                type="button"
+                onClick={onWithdraw}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-brand/20 bg-white px-2.5 text-[12.5px] font-semibold text-brand-deep shadow-xs transition hover:bg-mint/40 active:scale-[0.98]"
+              >
+                <ArrowUpRight size={15} strokeWidth={2} className="shrink-0 text-brand" />
+                <span className="truncate">Rút tiền</span>
+              </button>
+            )}
+            {onOpenHistory && (
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-brand/15 bg-white px-2.5 text-[12.5px] font-semibold text-ink shadow-xs transition hover:bg-mint/35 active:scale-[0.98]"
+              >
+                <History size={15} strokeWidth={1.9} className="shrink-0 text-brand" />
+                <span className="truncate">Lịch sử</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Dải 3 KPI & Bảng lịch sử lợi nhuận ngay dưới thẻ 3D */}
         <ProfitHistorySection

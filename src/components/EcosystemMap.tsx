@@ -12,11 +12,13 @@ import {
 } from '@vis.gl/react-google-maps';
 import {
   AlertCircle,
+  Compass,
   ExternalLink,
   Loader2,
   MapPin,
   Navigation,
   RefreshCw,
+  Route as RouteIcon,
   Search,
   Star,
   X,
@@ -34,6 +36,13 @@ interface PlaceEntry {
   rating?: number | null;
   userRatingCount?: number | null;
   googleMapsURI?: string | null;
+}
+
+interface RouteSummary {
+  destinationId: string;
+  destinationName: string;
+  distanceMeters: number;
+  durationMillis: number;
 }
 
 interface EcosystemMapProps {
@@ -93,16 +102,28 @@ const AUTOCOMPLETE_OPTS: Partial<google.maps.places.AutocompleteRequest> = {
   region: 'vn',
 };
 
+function formatRouteDuration(ms: number): string {
+  const totalMins = Math.max(1, Math.round(ms / 60000));
+  if (totalMins < 60) return `${totalMins} phút`;
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hours} giờ ${mins} phút` : `${hours} giờ`;
+}
+
 function PlaceMarker({
   place,
   selected,
+  routeLoading,
   onSelect,
   onCloseInfo,
+  onRequestRoute,
 }: {
   place: PlaceEntry;
   selected: boolean;
+  routeLoading: boolean;
   onSelect: (place: PlaceEntry) => void;
   onCloseInfo: () => void;
+  onRequestRoute: (place: PlaceEntry) => void;
 }) {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const cfg = CATEGORY_CONFIG.find((c) => c.id === place.category) ?? CATEGORY_CONFIG[0];
@@ -125,7 +146,7 @@ function PlaceMarker({
       </AdvancedMarker>
 
       {selected && marker && (
-        <InfoWindow anchor={marker} maxWidth={260} onCloseClick={onCloseInfo}>
+        <InfoWindow anchor={marker} maxWidth={270} onCloseClick={onCloseInfo}>
           <div className="space-y-1.5 pr-1 text-[12.5px] text-ink">
             <p className="font-bold text-brand-deep">{place.name}</p>
             {place.address && (
@@ -142,17 +163,32 @@ function PlaceMarker({
                 )}
               </p>
             )}
-            {place.googleMapsURI && (
-              <a
-                href={place.googleMapsURI}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 pt-0.5 text-[11.5px] font-semibold text-brand hover:underline"
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={routeLoading}
+                onClick={() => onRequestRoute(place)}
+                className="inline-flex items-center gap-1 rounded-md bg-brand-deep px-2 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 disabled:opacity-60"
               >
-                <span>Mở trên Google Maps</span>
-                <ExternalLink size={11} />
-              </a>
-            )}
+                {routeLoading ? (
+                  <Loader2 size={11} className="animate-spin" />
+                ) : (
+                  <RouteIcon size={11} />
+                )}
+                <span>Chỉ đường</span>
+              </button>
+              {place.googleMapsURI && (
+                <a
+                  href={place.googleMapsURI}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-brand hover:underline"
+                >
+                  <span>Google Maps</span>
+                  <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
           </div>
         </InfoWindow>
       )}
@@ -170,6 +206,7 @@ export default function EcosystemMap({
   const map = useMap('vinclub-ecosystem-map');
   const placesLib = useMapsLibrary('places');
   const coreLib = useMapsLibrary('core');
+  const routesLib = useMapsLibrary('routes');
 
   const [category, setCategory] = useState<EcosystemMapCategory>(initialCategory);
   const [places, setPlaces] = useState<PlaceEntry[]>([]);
@@ -181,12 +218,70 @@ export default function EcosystemMap({
   const [searchInput, setSearchInput] = useState('');
   const [autocompleteOpen, setAutocompleteOpen] = useState(false);
 
+  const [userOrigin, setUserOrigin] = useState<google.maps.LatLngLiteral | null>(null);
+  const [routeTarget, setRouteTarget] = useState<PlaceEntry | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeSummary, setRouteSummary] = useState<RouteSummary | null>(null);
+
+  const searchWrapperRef = useRef<HTMLDivElement | null>(null);
   const lastFetchedKeyRef = useRef<string | null>(null);
   const inFlightRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const coreLibRef = useRef(coreLib);
+  const polylinesRef = useRef<google.maps.Polyline[]>([]);
+  const lastRouteKeyRef = useRef<string | null>(null);
+  const routeInFlightRef = useRef<{
+    key: string;
+    promise: ReturnType<typeof google.maps.routes.Route.computeRoutes>;
+  } | null>(null);
+
   useEffect(() => {
     coreLibRef.current = coreLib;
   }, [coreLib]);
+
+  useEffect(() => {
+    setCategory(initialCategory);
+  }, [initialCategory]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (searchWrapperRef.current && target && !searchWrapperRef.current.contains(target)) {
+        setAutocompleteOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAutocompleteOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const clearRouteOverlay = useCallback(() => {
+    polylinesRef.current.forEach((p) => p.setMap(null));
+    polylinesRef.current = [];
+    lastRouteKeyRef.current = null;
+    routeInFlightRef.current = null;
+    setRouteTarget(null);
+    setRouteSummary(null);
+    setRouteError(null);
+    setRouteLoading(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      polylinesRef.current.forEach((p) => p.setMap(null));
+      polylinesRef.current = [];
+    };
+  }, []);
 
   const {
     suggestions,
@@ -309,6 +404,170 @@ export default function EcosystemMap({
     };
   }, [placesLib, apiStatus, category, retrySeq, fitMapToPlaces]);
 
+  const originKey = userOrigin ? `${userOrigin.lat.toFixed(5)},${userOrigin.lng.toFixed(5)}` : '';
+  const targetKey = routeTarget
+    ? `${routeTarget.id}@${routeTarget.position.lat.toFixed(5)},${routeTarget.position.lng.toFixed(5)}`
+    : '';
+
+  useEffect(() => {
+    if (!originKey || !targetKey || !userOrigin || !routeTarget) {
+      return undefined;
+    }
+    if (!routesLib || !map) {
+      return undefined;
+    }
+
+    const requestKey = `${originKey}->${targetKey}:DRIVING`;
+    if (lastRouteKeyRef.current === requestKey) {
+      polylinesRef.current.forEach((p) => {
+        if (p.getMap() !== map) p.setMap(map);
+      });
+      setRouteLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    let activePromise: ReturnType<typeof google.maps.routes.Route.computeRoutes>;
+
+    if (routeInFlightRef.current?.key === requestKey) {
+      activePromise = routeInFlightRef.current.promise;
+    } else {
+      polylinesRef.current.forEach((p) => p.setMap(null));
+      polylinesRef.current = [];
+      lastRouteKeyRef.current = null;
+
+      const request: google.maps.routes.ComputeRoutesRequest = {
+        origin: userOrigin,
+        destination: routeTarget.position,
+        travelMode: 'DRIVING',
+        fields: ['path', 'distanceMeters', 'durationMillis', 'viewport'],
+      };
+
+      activePromise = routesLib.Route.computeRoutes(request);
+      routeInFlightRef.current = { key: requestKey, promise: activePromise };
+    }
+
+    setRouteError(null);
+    setRouteLoading(true);
+
+    activePromise
+      .then(({ routes }) => {
+        if (cancelled) return;
+        if (routeInFlightRef.current?.key === requestKey) {
+          routeInFlightRef.current = null;
+        }
+        lastRouteKeyRef.current = requestKey;
+        setRouteLoading(false);
+
+        const primaryRoute = routes?.[0];
+        if (!primaryRoute) {
+          setRouteSummary(null);
+          setRouteError('Không tìm thấy tuyến đường phù hợp từ vị trí của bạn.');
+          return;
+        }
+
+        const newPolylines = primaryRoute.createPolylines();
+        newPolylines.forEach((polyline: google.maps.Polyline) => {
+          polyline.setOptions({
+            strokeColor: '#077d8e',
+            strokeWeight: 6,
+            strokeOpacity: 0.9,
+          });
+          polyline.setMap(map);
+        });
+        polylinesRef.current = newPolylines;
+
+        if (primaryRoute.viewport) {
+          map.fitBounds(primaryRoute.viewport);
+        }
+
+        setRouteSummary({
+          destinationId: routeTarget.id,
+          destinationName: routeTarget.name,
+          distanceMeters: primaryRoute.distanceMeters ?? 0,
+          durationMillis: primaryRoute.durationMillis ?? 0,
+        });
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (routeInFlightRef.current?.key === requestKey) {
+          routeInFlightRef.current = null;
+        }
+        lastRouteKeyRef.current = requestKey;
+        setRouteLoading(false);
+        setRouteSummary(null);
+        if (isMapsQuotaError(err)) {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+          setRouteError('Đã đạt giới hạn truy vấn chỉ đường Google Maps.');
+        } else {
+          setRouteError('Không thể tính lộ trình từ vị trí hiện tại. Bạn có thể mở trực tiếp trên Google Maps.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [routesLib, map, originKey, targetKey, userOrigin, routeTarget]);
+
+  const handleRequestRoute = useCallback(
+    (destination: PlaceEntry) => {
+      setSelectedId(destination.id);
+      setRouteError(null);
+
+      if (userOrigin) {
+        setRouteTarget(destination);
+        return;
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setRouteError('Trình duyệt không hỗ trợ định vị GPS. Vui lòng mở trực tiếp trên Google Maps.');
+        return;
+      }
+
+      setRouteLoading(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setUserOrigin({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          });
+          setRouteTarget(destination);
+        },
+        () => {
+          setRouteLoading(false);
+          setRouteError('Chưa được cấp quyền vị trí để tính lộ trình nội bộ. Bạn có thể bấm "Google Maps" để xem chỉ đường.');
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+      );
+    },
+    [userOrigin],
+  );
+
+  const handleLocateMe = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setRouteError('Trình duyệt không hỗ trợ định vị GPS.');
+      return;
+    }
+    setRouteError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const nextOrigin = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+        setUserOrigin(nextOrigin);
+        if (map) {
+          map.panTo(nextOrigin);
+          map.setZoom(13);
+        }
+      },
+      () => {
+        setRouteError('Không thể lấy vị trí hiện tại. Vui lòng kiểm tra quyền vị trí trên thiết bị.');
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+    );
+  }, [map]);
+
   const handleSelectPlace = useCallback(
     (entry: PlaceEntry) => {
       setSelectedId(entry.id);
@@ -398,12 +657,22 @@ export default function EcosystemMap({
             </h3>
             <p className="mt-0.5 text-[12px] text-muted">{subtitle}</p>
           </div>
-          {loadingPlaces && (
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-brand">
-              <Loader2 size={13} className="animate-spin" />
-              <span>Đang tải địa điểm</span>
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {loadingPlaces && (
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-brand">
+                <Loader2 size={13} className="animate-spin" />
+                <span>Đang tải</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand/20 bg-canvas px-2.5 text-[11.5px] font-semibold text-brand-deep transition hover:bg-mint/60"
+            >
+              <Compass size={13} className="text-brand" />
+              <span>Vị trí của tôi</span>
+            </button>
+          </div>
         </div>
 
         {/* Bộ lọc theo trụ cột hệ sinh thái */}
@@ -415,7 +684,10 @@ export default function EcosystemMap({
                 key={item.id}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setCategory(item.id)}
+                onClick={() => {
+                  clearRouteOverlay();
+                  setCategory(item.id);
+                }}
                 className={`h-9 shrink-0 rounded-lg px-3 text-[12px] font-semibold whitespace-nowrap transition ${
                   active
                     ? 'bg-brand-deep text-white shadow-xs'
@@ -429,7 +701,7 @@ export default function EcosystemMap({
         </div>
 
         {/* Thanh tìm kiếm địa điểm trực tiếp bằng Places Autocomplete (New) */}
-        <div className="relative mt-3">
+        <div ref={searchWrapperRef} className="relative mt-3">
           <div className="flex h-10 items-center gap-2 rounded-xl border border-brand/20 bg-canvas/70 px-3 focus-within:border-aqua focus-within:bg-white">
             <Search size={15} className="shrink-0 text-muted" aria-hidden="true" />
             <input
@@ -527,18 +799,57 @@ export default function EcosystemMap({
             internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
             className="h-full w-full"
           >
+            {userOrigin && (
+              <AdvancedMarker position={userOrigin} title="Vị trí hiện tại của bạn" zIndex={25}>
+                <Pin background="#0ea5e9" borderColor="#0369a1" glyphColor="#ffffff" scale={0.95} />
+              </AdvancedMarker>
+            )}
             {places.map((place) => (
               <PlaceMarker
                 key={place.id}
                 place={place}
                 selected={selectedPlace?.id === place.id}
+                routeLoading={routeLoading && routeTarget?.id === place.id}
                 onSelect={handleSelectPlace}
                 onCloseInfo={() => setSelectedId(null)}
+                onRequestRoute={handleRequestRoute}
               />
             ))}
           </GoogleMap>
         )}
       </div>
+
+      {/* Thanh thông tin lộ trình Google Routes API */}
+      {(routeSummary || routeError) && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 border-t border-brand/10 px-4 py-2.5 text-[12px] ${
+            routeError ? 'bg-amber-50/80 text-amber-900' : 'bg-mint/45 text-brand-deep'
+          }`}
+        >
+          {routeError ? (
+            <span className="min-w-0 flex-1">{routeError}</span>
+          ) : (
+            routeSummary && (
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <RouteIcon size={14} className="shrink-0 text-brand" />
+                <span className="truncate font-semibold">{routeSummary.destinationName}:</span>
+                <span className="tabular-nums font-bold">
+                  {(routeSummary.distanceMeters / 1000).toFixed(1)} km ·{' '}
+                  {formatRouteDuration(routeSummary.durationMillis)}
+                </span>
+              </div>
+            )
+          )}
+          <button
+            type="button"
+            onClick={clearRouteOverlay}
+            className="inline-flex shrink-0 items-center gap-1 font-semibold text-brand hover:underline"
+          >
+            <X size={12} />
+            <span>Đóng</span>
+          </button>
+        </div>
+      )}
 
       {/* Lỗi hoặc danh sách địa điểm tương tác bên dưới bản đồ */}
       {placesError ? (
@@ -576,14 +887,16 @@ export default function EcosystemMap({
               const active = selectedPlace?.id === entry.id;
               return (
                 <li key={entry.id}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectPlace(entry)}
-                    className={`flex w-full items-start justify-between gap-3 px-4 py-2.5 text-left transition ${
+                  <div
+                    className={`flex items-center justify-between gap-2 px-4 py-2.5 transition ${
                       active ? 'bg-mint/50' : 'hover:bg-canvas/70'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPlace(entry)}
+                      className="min-w-0 flex-1 text-left"
+                    >
                       <p className="truncate text-[13px] font-semibold text-brand-deep">
                         {entry.name}
                       </p>
@@ -592,14 +905,26 @@ export default function EcosystemMap({
                           {entry.address}
                         </p>
                       )}
+                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {typeof entry.rating === 'number' && (
+                        <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-amber-700 tabular-nums">
+                          <Star size={12} className="fill-amber-400 text-amber-500" />
+                          <span>{entry.rating.toFixed(1)}</span>
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={routeLoading && routeTarget?.id === entry.id}
+                        onClick={() => handleRequestRoute(entry)}
+                        title="Chỉ đường tới điểm này"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-brand/20 bg-white px-2 text-[11px] font-semibold text-brand-deep transition hover:bg-mint/60 disabled:opacity-60"
+                      >
+                        <RouteIcon size={11} className="text-brand" />
+                        <span>Chỉ đường</span>
+                      </button>
                     </div>
-                    {typeof entry.rating === 'number' && (
-                      <span className="inline-flex shrink-0 items-center gap-1 pt-0.5 text-[12px] font-semibold text-amber-700 tabular-nums">
-                        <Star size={12} className="fill-amber-400 text-amber-500" />
-                        <span>{entry.rating.toFixed(1)}</span>
-                      </span>
-                    )}
-                  </button>
+                  </div>
                 </li>
               );
             })}
@@ -609,3 +934,4 @@ export default function EcosystemMap({
     </section>
   );
 }
+

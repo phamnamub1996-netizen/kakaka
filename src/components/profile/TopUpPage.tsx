@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react';
-import { ImagePlus, ReceiptText, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronRight, Clock3, ImagePlus, ReceiptText, Sparkles, Trash2 } from 'lucide-react';
 import { LUCKY_WHEEL_MILESTONES, getDailySpinsForTopUp } from '../../data/account';
 import { formatVnd } from '../../lib/format';
 import { compressProjectImage } from '../../lib/imageCompress';
@@ -7,6 +7,8 @@ import SubPage from './SubPage';
 
 interface TopUpPageProps {
   points: number;
+  pendingDepositCount?: number;
+  onOpenHistory?: () => void;
   onRequestTopUp: (
     message: string,
     meta?: { amount: number; txCode: string; receiptImage?: string },
@@ -19,6 +21,8 @@ const MIN_VND = 10_000;
 
 export default function TopUpPage({
   points,
+  pendingDepositCount = 0,
+  onOpenHistory,
   onRequestTopUp,
   onBack,
 }: TopUpPageProps) {
@@ -94,6 +98,27 @@ export default function TopUpPage({
             Đơn vị: VNĐ
           </p>
         </section>
+
+        {pendingDepositCount > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 shadow-xs">
+            <span className="flex min-w-0 items-center gap-2 font-medium">
+              <Clock3 size={15} strokeWidth={2} className="shrink-0 text-amber-700" aria-hidden="true" />
+              <span className="truncate">
+                Có <strong>{pendingDepositCount}</strong> yêu cầu nạp đang chờ đối soát
+              </span>
+            </span>
+            {onOpenHistory && (
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-amber-900 underline"
+              >
+                <span>Lịch sử</span>
+                <ChevronRight size={14} />
+              </button>
+            )}
+          </div>
+        )}
 
         <section className="rounded-2xl bg-white p-4 shadow-sm">
           <div className="flex items-baseline justify-between gap-2">

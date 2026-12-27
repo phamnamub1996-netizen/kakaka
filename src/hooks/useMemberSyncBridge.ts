@@ -47,6 +47,8 @@ export function useMemberSyncBridge(account: Account, isAdminRoute: boolean) {
           email: currentUser.info?.email,
           address: currentUser.info?.address,
           verified: currentUser.kyc.status === 'verified',
+          tier: currentUser.tier,
+          tierLockedByAdmin: Boolean(currentUser.tierLockedByAdmin),
           registeredAt: currentUser.registeredAt,
         },
       });

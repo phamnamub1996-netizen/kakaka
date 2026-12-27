@@ -237,8 +237,7 @@ export function QrStudioView({
   );
 
   const schedulePersistDraft = useCallback(
-    (nextState: QrStudioState, nextRaw: string, nextSample: boolean, nextOwnBg: boolean) => {
-      if (nextSample) return;
+    (nextState: QrStudioState, nextRaw: string, _nextSample: boolean, nextOwnBg: boolean) => {
       if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
       persistTimerRef.current = window.setTimeout(() => {
         qrStorage.setJson('qr-draft', {
@@ -869,15 +868,18 @@ export function QrStudioView({
 
   /* ---------- Interactive Drag & Resize on Canvas Stage ---------- */
 
+  const [directSelectedKey, setDirectSelectedKey] = useState<'er' | 'qr' | QrLineKey | null>(null);
+
   const handleOverlayPointerDown = (
     e: ReactPointerEvent<HTMLElement>,
     key: 'er' | 'qr' | QrLineKey,
     resizing: boolean,
   ) => {
-    if (!editMode || !canvasRef.current) return;
+    if (!canvasRef.current) return;
     e.preventDefault();
     e.stopPropagation();
     setSelectedBoxKey(key);
+    setDirectSelectedKey(key);
     const st = stateRef.current;
     const targetObj = key === 'er' ? st.er : key === 'qr' ? st.qr : st.L[key];
     if (!targetObj) return;
@@ -960,12 +962,13 @@ export function QrStudioView({
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
+    setIsSample(false);
     if (drag.key === 'er') {
       rebuildBaseAndRender(stateRef.current);
     } else {
       renderCanvasNow(stateRef.current);
     }
-    schedulePersistDraft(stateRef.current, rawScannedRef.current, isSample, hasOwnBg);
+    schedulePersistDraft(stateRef.current, rawScannedRef.current, false, hasOwnBg);
   };
 
   const handleOverlayKeyDown = (
@@ -1339,63 +1342,73 @@ export function QrStudioView({
 
               <div
                 ref={overlayLayerRef}
+                onPointerDown={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setDirectSelectedKey(null);
+                  }
+                }}
                 onPointerMove={handleOverlayPointerMove}
                 onPointerUp={handleOverlayPointerUp}
                 onPointerCancel={handleOverlayPointerUp}
-                className={`absolute inset-0 ${editMode ? 'pointer-events-auto' : 'pointer-events-none'}`}
+                className="absolute inset-0 pointer-events-auto"
               >
-                {editMode &&
-                  overlayBoxes.map((box) => {
-                    const isSelected = selectedBoxKey === box.key;
-                    const isErase = box.key === 'er';
-                    return (
-                      <div
-                        key={box.key}
-                        role="group"
-                        tabIndex={0}
-                        aria-label={`${box.label}, ${isVi ? 'dùng phím mũi tên để dời' : 'use arrow keys'}`}
-                        onFocus={() => setSelectedBoxKey(box.key)}
-                        onKeyDown={(e) => handleOverlayKeyDown(e, box.key)}
-                        onPointerDown={(e) => handleOverlayPointerDown(e, box.key, false)}
-                        style={{
-                          left: `${(box.x / canvasDims.w) * 100}%`,
-                          top: `${(box.y / canvasDims.h) * 100}%`,
-                          width: `${(box.w / canvasDims.w) * 100}%`,
-                          height: `${(box.h / canvasDims.h) * 100}%`,
-                        }}
-                        className={`absolute touch-none cursor-move ${
-                          isErase
+                {overlayBoxes.map((box) => {
+                  const isActiveDirect = directSelectedKey === box.key;
+                  const showOutline = editMode || isActiveDirect;
+                  const isSelected = editMode ? selectedBoxKey === box.key : isActiveDirect;
+                  const isErase = box.key === 'er';
+                  return (
+                    <div
+                      key={box.key}
+                      role="group"
+                      tabIndex={0}
+                      aria-label={`${box.label}, ${isVi ? 'chạm kéo hoặc dùng phím mũi tên để dời' : 'drag or use arrow keys'}`}
+                      onFocus={() => setSelectedBoxKey(box.key)}
+                      onKeyDown={(e) => handleOverlayKeyDown(e, box.key)}
+                      onPointerDown={(e) => handleOverlayPointerDown(e, box.key, false)}
+                      style={{
+                        left: `${(box.x / canvasDims.w) * 100}%`,
+                        top: `${(box.y / canvasDims.h) * 100}%`,
+                        width: `${(box.w / canvasDims.w) * 100}%`,
+                        height: `${(box.h / canvasDims.h) * 100}%`,
+                      }}
+                      className={`absolute touch-none cursor-move transition-colors ${
+                        !showOutline
+                          ? 'border border-transparent bg-transparent'
+                          : isErase
                             ? 'border-2 border-dashed border-white bg-black/25 outline-1 outline-dashed outline-black'
                             : isSelected
                               ? 'border-2 border-solid border-[#F46B5B] bg-[#F46B5B]/15 z-10'
                               : 'border-2 border-dashed border-[#F46B5B]/80 bg-[#F46B5B]/10'
-                        }`}
-                      >
-                        {isSelected && (
-                          <span
-                            role="slider"
-                            aria-label={isVi ? 'Kéo để đổi kích thước' : 'Resize'}
-                            aria-valuenow={Math.round(box.w)}
-                            onPointerDown={(e) => handleOverlayPointerDown(e, box.key, true)}
-                            className={`absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full border-2 border-white shadow cursor-nwse-resize touch-none ${
-                              isErase ? 'bg-slate-900' : 'bg-[#F46B5B]'
-                            }`}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
+                      }`}
+                    >
+                      {showOutline && isSelected && (
+                        <span
+                          role="slider"
+                          aria-label={isVi ? 'Kéo để đổi kích thước' : 'Resize'}
+                          aria-valuenow={Math.round(box.w)}
+                          onPointerDown={(e) => handleOverlayPointerDown(e, box.key, true)}
+                          className={`absolute -right-2.5 -bottom-2.5 w-5 h-5 rounded-full border-2 border-white shadow cursor-nwse-resize touch-none ${
+                            isErase ? 'bg-slate-900' : 'bg-[#F46B5B]'
+                          }`}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          {editMode && (
-            <p className="text-[11px] text-slate-300 text-center">
-              {isVi
+          <p className="text-[11px] text-slate-300 text-center">
+            {editMode
+              ? isVi
                 ? 'Kéo khung để di chuyển, kéo chấm tròn để thu phóng hoặc bấm phím mũi tên.'
-                : 'Drag boxes to move, pull the corner handle to resize, or use arrow keys.'}
-            </p>
-          )}
+                : 'Drag boxes to move, pull the corner handle to resize, or use arrow keys.'
+              : isVi
+                ? 'Chạm hoặc kéo trực tiếp mã QR / dòng chữ trên ảnh để đổi vị trí.'
+                : 'Tap or drag QR / text directly on the preview to reposition.'}
+          </p>
 
           {/* Slim Verification Readout */}
           <div
@@ -1551,7 +1564,18 @@ export function QrStudioView({
                     aria-label={isVi ? 'Ngân hàng' : 'Bank'}
                     onChange={(e) => {
                       const val = e.target.value;
-                      updateState((prev) => ({ ...prev, bank: val }), { clearRaw: true });
+                      const remembered = getKnownName(val, stateRef.current.acct);
+                      updateState(
+                        (prev) => ({
+                          ...prev,
+                          bank: val,
+                          name:
+                            remembered && (!prev.name.trim() || prev.name === 'NGUYEN VAN A')
+                              ? remembered
+                              : prev.name,
+                        }),
+                        { clearRaw: true, markNonSample: true },
+                      );
                     }}
                     className="flex-1 min-w-0 h-[40px] px-2.5 rounded-xl bg-[#1A1B32] border border-white/10 text-xs sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
                   >
@@ -1590,10 +1614,26 @@ export function QrStudioView({
                       spellCheck={false}
                       onChange={(e) => {
                         const clean = e.target.value.replace(/[^0-9a-z]/gi, '').slice(0, 19);
-                        updateState((prev) => ({ ...prev, acct: clean }), {
-                          clearRaw: true,
-                          markNonSample: true,
-                        });
+                        const remembered = getKnownName(stateRef.current.bank, clean);
+                        updateState(
+                          (prev) => ({
+                            ...prev,
+                            acct: clean,
+                            name:
+                              remembered && (!prev.name.trim() || prev.name === 'NGUYEN VAN A')
+                                ? remembered
+                                : prev.name,
+                          }),
+                          {
+                            clearRaw: true,
+                            markNonSample: true,
+                          },
+                        );
+                        if (remembered) {
+                          setNameHint(
+                            isVi ? 'Tự điền từ tên bạn đã nhập trước đó.' : 'Auto-filled from saved name.',
+                          );
+                        }
                       }}
                       className="w-full h-[40px] px-3 rounded-xl bg-[#1A1B32] border border-white/10 text-xs sm:text-sm font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
                     />
@@ -1795,9 +1835,30 @@ export function QrStudioView({
                         </span>
                         <span
                           style={{ backgroundColor: conv.avatarColor }}
-                          className="w-8 h-8 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0"
+                          className={`relative w-8 h-8 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0 transition-all duration-300 ${
+                            conv.online
+                              ? 'ring-2 ring-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.75)]'
+                              : 'ring-1 ring-white/10'
+                          }`}
                         >
-                          {conv.userInitials}
+                          {conv.avatarUrl ? (
+                            <img
+                              src={conv.avatarUrl}
+                              alt={conv.userName}
+                              className="w-full h-full rounded-full object-cover"
+                            />
+                          ) : (
+                            conv.userInitials
+                          )}
+                          {conv.online && (
+                            <span
+                              className="absolute -bottom-0.5 -right-0.5 flex w-2.5 h-2.5"
+                              aria-label={isVi ? 'Đang hoạt động' : 'Active now'}
+                            >
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                              <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-[#22c55e] ring-[1.5px] ring-[#141526] shadow-[0_0_6px_rgba(34,197,94,0.95)]" />
+                            </span>
+                          )}
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-xs font-semibold text-white truncate">
@@ -2356,9 +2417,30 @@ export function QrStudioView({
                           </span>
                           <span
                             style={{ backgroundColor: conv.avatarColor }}
-                            className="w-8 h-8 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0"
+                            className={`relative w-8 h-8 rounded-full text-[11px] font-bold text-white flex items-center justify-center shrink-0 transition-all duration-300 ${
+                              conv.online
+                                ? 'ring-2 ring-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.75)]'
+                                : 'ring-1 ring-white/10'
+                            }`}
                           >
-                            {conv.userInitials}
+                            {conv.avatarUrl ? (
+                              <img
+                                src={conv.avatarUrl}
+                                alt={conv.userName}
+                                className="w-full h-full rounded-full object-cover"
+                              />
+                            ) : (
+                              conv.userInitials
+                            )}
+                            {conv.online && (
+                              <span
+                                className="absolute -bottom-0.5 -right-0.5 flex w-2.5 h-2.5"
+                                aria-label={isVi ? 'Đang hoạt động' : 'Active now'}
+                              >
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                                <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-[#22c55e] ring-[1.5px] ring-[#1E1F38] shadow-[0_0_6px_rgba(34,197,94,0.95)]" />
+                              </span>
+                            )}
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block text-xs font-semibold text-white truncate">

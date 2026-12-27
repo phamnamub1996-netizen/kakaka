@@ -16,13 +16,23 @@ const actions = [
 const iconButton =
   'grid size-9 place-items-center rounded-full text-white/80 transition hover:text-white active:scale-90 focus-visible:outline-white';
 
-export default function MemberCard({ member, defaultHidden = false, onAction, onNotify, onInspectCard }) {
+export default function MemberCard({
+  member,
+  defaultHidden = false,
+  isOnline = true,
+  onAction,
+  onNotify,
+  onInspectCard,
+}) {
   const [visible, setVisible] = useState(!defaultHidden);
   const [copied, setCopied] = useState(false);
   const [justUpdated, setJustUpdated] = useState(false);
+  const [tierJustUpdated, setTierJustUpdated] = useState(false);
   const prevBalanceRef = useRef(member.balance);
+  const prevTierRef = useRef(member.tier);
   const prevCodeRef = useRef(member.memberCode);
   const cardTheme = getCard3DTheme(member.tier);
+  const tierDisplayName = cardTheme.id === 'diamond' ? 'Diamond VIP' : cardTheme.label;
 
   useEffect(() => {
     setVisible(!defaultHidden);
@@ -32,18 +42,29 @@ export default function MemberCard({ member, defaultHidden = false, onAction, on
     if (prevCodeRef.current !== member.memberCode) {
       prevCodeRef.current = member.memberCode;
       prevBalanceRef.current = member.balance;
+      prevTierRef.current = member.tier;
       setJustUpdated(false);
+      setTierJustUpdated(false);
       return undefined;
     }
+    let balanceTimer;
+    let tierTimer;
     if (prevBalanceRef.current !== member.balance) {
       prevBalanceRef.current = member.balance;
       setVisible(true);
       setJustUpdated(true);
-      const timer = setTimeout(() => setJustUpdated(false), 4000);
-      return () => clearTimeout(timer);
+      balanceTimer = setTimeout(() => setJustUpdated(false), 4000);
     }
-    return undefined;
-  }, [member.balance, member.memberCode]);
+    if (prevTierRef.current !== member.tier) {
+      prevTierRef.current = member.tier;
+      setTierJustUpdated(true);
+      tierTimer = setTimeout(() => setTierJustUpdated(false), 4500);
+    }
+    return () => {
+      if (balanceTimer) clearTimeout(balanceTimer);
+      if (tierTimer) clearTimeout(tierTimer);
+    };
+  }, [member.balance, member.tier, member.memberCode]);
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -62,7 +83,11 @@ export default function MemberCard({ member, defaultHidden = false, onAction, on
     <section
       aria-label="Thẻ thành viên"
       className="relative z-10 mx-auto -mt-12 w-[calc(100%-2rem)] max-w-4xl overflow-hidden rounded-2xl bg-ocean-gradient text-white shadow-lg shadow-brand-deep/25 sm:w-[calc(100%-3rem)] lg:-mt-14"
-      style={{ boxShadow: `inset 0 0 0 1px ${cardTheme.rimColor}` }}
+      style={{
+        boxShadow: tierJustUpdated
+          ? `0 0 20px ${cardTheme.accentGlow}, inset 0 0 0 1.5px ${cardTheme.rimColor}`
+          : `inset 0 0 0 1px ${cardTheme.rimColor}`,
+      }}
     >
       <img
         src={THEME_WAVE_ART}
@@ -79,19 +104,48 @@ export default function MemberCard({ member, defaultHidden = false, onAction, on
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-mint text-sm font-semibold text-brand ring-2 ring-white/50 sm:size-10">
-              {member.avatarUrl ? (
-                <img src={member.avatarUrl} alt="" className="size-full object-cover" />
-              ) : (
-                initials(member.name)
+            <span className="relative shrink-0">
+              <span
+                className={`grid size-9 place-items-center overflow-hidden rounded-full bg-mint text-sm font-semibold text-brand transition-all duration-300 sm:size-10 ${
+                  isOnline
+                    ? 'ring-2 ring-emerald-300 shadow-[0_0_14px_rgba(52,211,153,0.85)]'
+                    : 'ring-2 ring-white/50'
+                }`}
+              >
+                {member.avatarUrl ? (
+                  <img src={member.avatarUrl} alt="" className="size-full object-cover" />
+                ) : (
+                  initials(member.name)
+                )}
+              </span>
+              {isOnline && (
+                <span
+                  aria-label="Đang hoạt động"
+                  className="pointer-events-none absolute -right-0.5 -bottom-0.5 flex size-3"
+                >
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-300 opacity-80" />
+                  <span className="relative inline-flex size-3 rounded-full bg-[#22c55e] ring-2 ring-[#083a56] shadow-[0_0_8px_rgba(34,197,94,0.95)]" />
+                </span>
               )}
             </span>
             <h1 className="min-w-0 truncate text-[clamp(0.875rem,3.8vw,0.975rem)] font-semibold">
               {member.name}
             </h1>
-            <span className="shrink-0">
-              <TierBadge tier={member.tier} onDark />
-            </span>
+          </div>
+          <div
+            className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold backdrop-blur-[2px] transition-all duration-300 ${
+              tierJustUpdated
+                ? 'bg-amber-300/25 text-amber-100 ring-1 ring-amber-200/80'
+                : 'bg-[#083a56]/55 text-white/95 ring-1 ring-white/25'
+            }`}
+          >
+            <TierBadge tier={member.tier} onDark />
+            <span>{tierDisplayName}</span>
+            {tierJustUpdated && (
+              <span className="ml-0.5 text-[10px] font-bold text-emerald-200">
+                · Mới
+              </span>
+            )}
           </div>
         </div>
 

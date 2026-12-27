@@ -3,8 +3,10 @@ import { ChevronLeft, ImagePlus, Send, X } from 'lucide-react';
 import { compressProjectImage } from '../lib/imageCompress';
 import type { CskhChatImage, CskhChatMessage } from '../types';
 
+import cskhSupportAvatar from '../assets/images/cskh_support_avatar_1798406948122.jpg';
+
 const THEME_WAVE_ART = '/assets/aistudio/0B1E7CB3-9131-453B-8E4D-CC8333EAD6C7_4205455e.jpeg';
-const CSKH_AVATAR_URL = '/assets/aistudio/B0B8A070-2233-4FAA-AF5A-7DF2D129634C_996fdb69.jpeg';
+const CSKH_AVATAR_URL = cskhSupportAvatar;
 
 interface ChatImage {
   id: string;
@@ -38,8 +40,7 @@ interface CskhPageProps {
 }
 
 const MAX_IMAGES = 3;
-const GREETING =
-  'Xin chào! Bộ phận CSKH VinClub đang trực tuyến. Bạn có thể nhắn tin hoặc gửi hình ảnh để được tư vấn viên hỗ trợ trực tiếp.';
+const GREETING = 'Xin chào! CSKH trực tuyến 24/7 sẵn sàng hỗ trợ bạn ngay.';
 const DEFAULT_QUICK_QUESTIONS = ['Nạp tiền VNĐ', 'Rút tiền VNĐ', 'Gặp tư vấn viên'];
 
 const formatNow = () =>
@@ -105,10 +106,37 @@ export default function CskhPage({
     return () => previous?.focus();
   }, [open]);
 
+  const lastRenderedMsg = renderedMessages[renderedMessages.length - 1];
+  const lastRenderedKey = lastRenderedMsg
+    ? `${lastRenderedMsg.id}:${lastRenderedMsg.text}:${lastRenderedMsg.images?.length ?? 0}`
+    : 'empty';
+  const prevOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
-  }, [renderedMessages.length, attachments.length, sending, open]);
+    if (!open) {
+      prevOpenRef.current = false;
+      return undefined;
+    }
+    const listEl = listRef.current;
+    if (!listEl) return undefined;
+    const isInitialOpen = !prevOpenRef.current;
+    prevOpenRef.current = true;
+    listEl.scrollTo({
+      top: listEl.scrollHeight,
+      behavior: isInitialOpen ? 'auto' : 'smooth',
+    });
+
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const handleViewportResize = () => {
+      listRef.current?.scrollTo({
+        top: listRef.current.scrollHeight,
+        behavior: 'auto',
+      });
+    };
+    vv.addEventListener('resize', handleViewportResize);
+    return () => vv.removeEventListener('resize', handleViewportResize);
+  }, [lastRenderedKey, renderedMessages.length, attachments.length, sending, open]);
 
   // Tự động gửi tin nhắn chuyển tiếp (ví dụ từ trang Nạp tiền) đúng 1 lần theo id.
   useEffect(() => {
@@ -308,6 +336,7 @@ export default function CskhPage({
                 <img
                   src={CSKH_AVATAR_URL}
                   alt="Chăm sóc khách hàng"
+                  referrerPolicy="no-referrer"
                   className="size-full object-cover object-top"
                 />
               </span>
@@ -320,7 +349,7 @@ export default function CskhPage({
                   Chăm sóc khách hàng
                 </h1>
                 <p className="truncate text-[clamp(0.68rem,2.9vw,0.75rem)] leading-tight text-white/85">
-                  Trực Tuyến 24/7
+                  Trực tuyến 24/7
                 </p>
               </div>
             </div>
@@ -330,9 +359,9 @@ export default function CskhPage({
       <ul
         ref={listRef}
         aria-live="polite"
-        className="no-scrollbar flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-4 text-[clamp(0.84rem,3.6vw,0.9rem)] leading-5 sm:px-6"
+        className="no-scrollbar flex flex-1 flex-col overflow-x-hidden overflow-y-auto px-3.5 py-3 text-[clamp(0.84rem,3.6vw,0.9rem)] leading-5 sm:px-6 sm:py-4"
       >
-        <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-3">
+        <div className="mx-auto mt-auto flex w-full max-w-3xl min-w-0 flex-col gap-2.5">
           {renderedMessages.map((message) => {
             const isUser = message.from === 'user';
             const images = message.images ?? [];

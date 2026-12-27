@@ -2,6 +2,7 @@ import { getTierForPoints } from '../../data/account';
 import { parseProfitRateNum } from '../../data/projects';
 import { BOOTSTRAP_ADMIN_UID } from '../../firebase';
 import { formatVnd } from '../../lib/format';
+import { isUserCurrentlyOnline } from '../../lib/firestoreSync';
 import { isReservedAdminUsername } from '../../lib/passwordAuth';
 import { getEffectiveProjectTiming } from '../../lib/projectSchedule';
 import { computeLockedProjectBalance, DAILY_INTEREST_TIER_LABELS } from '../../services/dailyInterestService';
@@ -256,6 +257,7 @@ export function mapUserToConversation(
   unreadCount: number,
   uiMeta: AdminUiLocalMeta,
   readNotificationIds: readonly string[] = [],
+  nowMs: number = Date.now(),
 ): ChatConversation {
   const userMsgs = allCskhMessages
     .filter((m) => m.userId === user.id)
@@ -386,9 +388,11 @@ export function mapUserToConversation(
     userPhone: user.phone || user.info?.phone || 'Chưa cập nhật',
     userInitials: getUserInitials(user.fullName || user.username),
     avatarColor: getAvatarColorForId(user.id),
+    avatarUrl: user.avatarUrl ?? null,
     propertyId: latestActiveInv?.projectId,
     propertyTitle,
-    online: !user.accountLocked,
+    online: isUserCurrentlyOnline(user, nowMs),
+    lastActiveAt: user.lastActiveAt ?? null,
     needsSupport: unreadCount > 0,
     unreadCount,
     status: unreadCount > 0 ? 'open' : 'resolved',
@@ -440,6 +444,7 @@ export function buildLiveAdminNotifications(params: {
   readIds: string[];
   dismissedIds: string[];
   externalNotifications: AdminNotification[];
+  nowMs?: number;
 }): AdminNotification[] {
   const {
     users,
@@ -449,6 +454,7 @@ export function buildLiveAdminNotifications(params: {
     readIds,
     dismissedIds,
     externalNotifications,
+    nowMs = Date.now(),
   } = params;
 
   const readSet = new Set(readIds);
@@ -458,6 +464,8 @@ export function buildLiveAdminNotifications(params: {
   for (const user of users) {
     const initials = getUserInitials(user.fullName || user.username);
     const avatarColor = getAvatarColorForId(user.id);
+    const avatarUrl = user.avatarUrl ?? null;
+    const online = isUserCurrentlyOnline(user, nowMs);
 
     // 1. Giao dịch Nạp / Rút đang chờ duyệt
     for (const tx of user.history) {
@@ -472,6 +480,8 @@ export function buildLiveAdminNotifications(params: {
         userName: user.fullName,
         userInitials: initials,
         avatarColor,
+        avatarUrl,
+        online,
         title: `${isDeposit ? 'Yêu cầu nạp tiền' : 'Yêu cầu rút tiền'} · ${formatVnd(absAmount)}`,
         preview: `${user.fullName} (${user.memberCode})${tx.channel ? ` · ${tx.channel}` : ''}${tx.txCode ? ` · Mã ${tx.txCode}` : ''}`,
         timestamp: tx.time ? `${tx.time}` : tx.date,
@@ -503,6 +513,8 @@ export function buildLiveAdminNotifications(params: {
           userName: user.fullName,
           userInitials: initials,
           avatarColor,
+          avatarUrl,
+          online,
           title: `Chờ duyệt định danh CCCD (KYC) · ${user.fullName}`,
           preview: `Hội viên ${user.memberCode} đã gửi ảnh CCCD 2 mặt cần Quản trị viên xác thực.`,
           timestamp: user.kyc.submittedAt
@@ -539,6 +551,8 @@ export function buildLiveAdminNotifications(params: {
           userName: user.fullName,
           userInitials: initials,
           avatarColor,
+          avatarUrl,
+          online,
           title: `Tin nhắn CSKH mới (${unread}) · ${user.fullName}`,
           preview:
             latestUserMsg.text ||
@@ -565,6 +579,8 @@ export function buildLiveAdminNotifications(params: {
           userName: user.fullName,
           userInitials: initials,
           avatarColor,
+          avatarUrl,
+          online,
           title: `${user.fullName} tham gia ${latestActiveInv.projectName}`,
           preview: `Vốn ${formatVnd(latestActiveInv.amount)} · Lợi nhuận dự kiến +${formatVnd(latestActiveInv.expectedProfit)} (${latestActiveInv.durationText})`,
           timestamp: latestActiveInv.startDate,
@@ -592,6 +608,8 @@ export function buildLiveAdminNotifications(params: {
         userName: user.fullName,
         userInitials: initials,
         avatarColor,
+        avatarUrl,
+        online,
         title: isSeedOrSystem
           ? `Hội viên: ${user.fullName}`
           : `Thành viên mới đăng ký: ${user.fullName}`,
@@ -633,6 +651,8 @@ export function buildLiveAdminNotifications(params: {
       userName: matchedUser?.fullName || log.actorName || 'Admin',
       userInitials: getUserInitials(matchedUser?.fullName || log.actorName || 'AL'),
       avatarColor: getAvatarColorForId(matchedUser?.id || log.id),
+      avatarUrl: matchedUser?.avatarUrl ?? null,
+      online: matchedUser ? isUserCurrentlyOnline(matchedUser, nowMs) : false,
       title: log.targetLabel ? `${log.targetLabel}` : 'Hoạt động quản trị',
       preview: log.summary,
       timestamp: new Date(log.timestamp).toLocaleTimeString('vi-VN', {

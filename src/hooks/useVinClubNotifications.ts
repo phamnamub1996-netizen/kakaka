@@ -563,22 +563,26 @@ export function useVinClubNotifications({
     );
 
     try {
-      const batch = writeBatch(db);
-      firestoreUnread.forEach((item) => {
-        const docRef = doc(db, NOTIFICATIONS_COLLECTION, item.id);
-        if (item.userId === 'all') {
-          batch.update(docRef, {
-            readByUserIds: arrayUnion(uid),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          batch.update(docRef, {
-            isRead: true,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      });
-      await batch.commit();
+      const BATCH_LIMIT = 450;
+      for (let i = 0; i < firestoreUnread.length; i += BATCH_LIMIT) {
+        const chunk = firestoreUnread.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach((item) => {
+          const docRef = doc(db, NOTIFICATIONS_COLLECTION, item.id);
+          if (item.userId === 'all') {
+            batch.update(docRef, {
+              readByUserIds: arrayUnion(uid),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.update(docRef, {
+              isRead: true,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+        await batch.commit();
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `${NOTIFICATIONS_COLLECTION}/batch`);
     }

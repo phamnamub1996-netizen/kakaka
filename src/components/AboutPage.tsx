@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -139,6 +139,10 @@ export default function AboutPage({
   const [selectedTier, setSelectedTier] = useState<Exclude<CardTier, 'member'>>(initialTier);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+
+  useEffect(() => {
+    setSelectedTier(member.tier === 'member' ? 'gold' : member.tier);
+  }, [member.tier]);
 
   const activeTierInfo = getTier(selectedTier);
   const tierBenefits = benefits.filter((b) => b.from === selectedTier);

@@ -336,7 +336,7 @@ export async function fetchUidScopedInvestments(
 
   try {
     const colRef = collection(db, 'users', authedUid, 'investments');
-    const snap = await getDocs(query(colRef, limit(50)));
+    const snap = await getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(50)));
     const records = snap.docs.map((docSnap) =>
       firestoreDocToInvestment(docSnap.id, docSnap.data() as Record<string, unknown>),
     );

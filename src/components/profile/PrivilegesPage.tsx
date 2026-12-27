@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Lock } from 'lucide-react';
 import { benefits, TIER_LABELS_VI, TIER_ORDER, TIER_THRESHOLDS } from '../../data/account';
 import { getTier } from '../../data/tiers.js';
@@ -17,6 +17,9 @@ const formatRange = (tier: Member['tier']) => {
 
 export default function PrivilegesPage({ member, onBack }: { member: Member; onBack: () => void }) {
   const [selected, setSelected] = useState(member.tier);
+  useEffect(() => {
+    setSelected(member.tier);
+  }, [member.tier]);
   const unlocked = rank(selected) <= rank(member.tier);
   const list = benefits.filter((benefit) => benefit.from === selected);
   const status =

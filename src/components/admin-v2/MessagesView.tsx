@@ -124,7 +124,7 @@ export function MessagesView({
 }: MessagesViewProps) {
   const isVi = language === 'vi';
   const [userSearch, setUserSearch] = useState('');
-  const [listFilter, setListFilter] = useState<'all' | 'new' | 'unread' | 'pending'>('all');
+  const [listFilter, setListFilter] = useState<'all' | 'online' | 'new' | 'unread' | 'pending'>('all');
   const [draftText, setDraftText] = useState('');
   const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [compressingImg, setCompressingImg] = useState(false);
@@ -164,9 +164,15 @@ export function MessagesView({
     [conversations],
   );
 
+  const onlineMembersCount = useMemo(
+    () => conversations.filter((c) => c.online).length,
+    [conversations],
+  );
+
   const filteredConversations = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return conversations.filter((c) => {
+      if (listFilter === 'online' && !c.online) return false;
       if (listFilter === 'new' && !c.isNewMember) return false;
       if (listFilter === 'unread' && c.unreadCount <= 0) return false;
       if (listFilter === 'pending') {
@@ -316,10 +322,29 @@ export function MessagesView({
             <h2 className="text-xl font-bold text-white">
               {isVi ? 'Hội viên & Tin nhắn CSKH' : 'Members & Support Chat'}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {isVi
-                ? `${conversations.length} hội viên · Chạm để chat trực tiếp hoặc mở hồ sơ quản trị`
-                : `${conversations.length} members · Tap to chat live or open member profile`}
+            <p className="text-xs text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>
+                {isVi
+                  ? `${conversations.length} hội viên`
+                  : `${conversations.length} members`}
+              </span>
+              {onlineMembersCount > 0 && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-emerald-400 font-semibold inline-flex items-center gap-1">
+                    <span className="inline-block w-2 h-2 rounded-full bg-[#22c55e] shadow-[0_0_6px_rgba(34,197,94,0.9)]" />
+                    {isVi
+                      ? `${onlineMembersCount} đang hoạt động`
+                      : `${onlineMembersCount} online`}
+                  </span>
+                </>
+              )}
+              <span className="text-slate-600">·</span>
+              <span>
+                {isVi
+                  ? 'Chạm để chat trực tiếp hoặc mở hồ sơ quản trị'
+                  : 'Tap to chat live or open member profile'}
+              </span>
             </p>
           </div>
 
@@ -366,6 +391,7 @@ export function MessagesView({
             {(
               [
                 { id: 'all', label: isVi ? 'Tất cả hội viên' : 'All', badge: 0 },
+                { id: 'online', label: isVi ? 'Đang hoạt động' : 'Active Now', badge: onlineMembersCount },
                 { id: 'new', label: isVi ? 'Thành viên mới' : 'New Members', badge: newMembersCount },
                 { id: 'unread', label: isVi ? 'Tin chưa đọc' : 'Unread Chat', badge: 0 },
                 { id: 'pending', label: isVi ? 'Chờ duyệt Nạp/Rút/KYC' : 'Pending Approval', badge: 0 },
@@ -458,11 +484,30 @@ export function MessagesView({
                 >
                   <span
                     style={{ backgroundColor: conv.avatarColor }}
-                    className="relative w-12 h-12 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0"
+                    className={`relative w-12 h-12 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0 transition-all duration-300 ${
+                      conv.online
+                        ? 'ring-2 ring-emerald-400 shadow-[0_0_16px_rgba(16,185,129,0.75)]'
+                        : 'ring-2 ring-white/10'
+                    }`}
                   >
-                    {conv.userInitials}
+                    {conv.avatarUrl ? (
+                      <img
+                        src={conv.avatarUrl}
+                        alt={conv.userName}
+                        className="w-full h-full rounded-full object-cover"
+                      />
+                    ) : (
+                      conv.userInitials
+                    )}
                     {conv.online && (
-                      <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#1BB97D] ring-2 ring-[#252642]" />
+                      <span
+                        className="absolute -bottom-0.5 -right-0.5 flex w-3.5 h-3.5"
+                        aria-label={isVi ? 'Đang hoạt động' : 'Active now'}
+                        title={isVi ? 'Đang hoạt động trên ứng dụng' : 'Active in app'}
+                      >
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                        <span className="relative inline-flex w-3.5 h-3.5 rounded-full bg-[#22c55e] ring-2 ring-[#252642] shadow-[0_0_8px_rgba(34,197,94,0.95)]" />
+                      </span>
                     )}
                   </span>
 
@@ -583,11 +628,29 @@ export function MessagesView({
               >
                 <span
                   style={{ backgroundColor: activeConversation.avatarColor }}
-                  className="relative w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 ring-2 ring-transparent group-hover:ring-[#584CF4] group-active:scale-95 transition-all"
+                  className={`relative w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 group-active:scale-95 transition-all duration-300 ${
+                    activeConversation.online
+                      ? 'ring-2 ring-emerald-400 shadow-[0_0_14px_rgba(16,185,129,0.75)]'
+                      : 'ring-2 ring-transparent group-hover:ring-[#584CF4]'
+                  }`}
                 >
-                  {activeConversation.userInitials}
+                  {activeConversation.avatarUrl ? (
+                    <img
+                      src={activeConversation.avatarUrl}
+                      alt={activeConversation.userName}
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                  ) : (
+                    activeConversation.userInitials
+                  )}
                   {activeConversation.online && (
-                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#1BB97D] ring-2 ring-[#20213B]" />
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 flex w-3 h-3"
+                      aria-label={isVi ? 'Đang hoạt động' : 'Active now'}
+                    >
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                      <span className="relative inline-flex w-3 h-3 rounded-full bg-[#22c55e] ring-2 ring-[#20213B] shadow-[0_0_8px_rgba(34,197,94,0.95)]" />
+                    </span>
                   )}
                 </span>
 
@@ -595,8 +658,18 @@ export function MessagesView({
                   <h3 className="text-[15px] sm:text-base font-bold text-white group-hover:text-[#9F97FF] transition-colors truncate">
                     {activeConversation.userName}
                   </h3>
-                  <p className="text-[11px] text-[#38BDF8] font-medium truncate">
-                    {activeConversation.propertyTitle} · {isVi ? 'Chạm xem hồ sơ' : 'View profile'}
+                  <p className="text-[11px] font-medium truncate flex items-center gap-1.5">
+                    {activeConversation.online ? (
+                      <span className="text-emerald-400 font-semibold shrink-0">
+                        ● {isVi ? 'Đang hoạt động' : 'Active now'}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 shrink-0">
+                        {isVi ? 'Ngoại tuyến' : 'Offline'}
+                      </span>
+                    )}
+                    <span className="text-slate-500">·</span>
+                    <span className="text-[#38BDF8] truncate">{activeConversation.propertyTitle}</span>
                   </p>
                 </div>
               </button>
@@ -642,9 +715,27 @@ export function MessagesView({
                           type="button"
                           onClick={() => setViewingProfile(true)}
                           style={{ backgroundColor: activeConversation.avatarColor }}
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 mb-1 cursor-pointer hover:ring-2 hover:ring-[#584CF4]"
+                          className={`relative w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 mb-1 cursor-pointer transition-all ${
+                            activeConversation.online
+                              ? 'ring-2 ring-emerald-400 shadow-[0_0_10px_rgba(16,185,129,0.75)]'
+                              : 'hover:ring-2 hover:ring-[#584CF4]'
+                          }`}
                         >
-                          {activeConversation.userInitials}
+                          {activeConversation.avatarUrl ? (
+                            <img
+                              src={activeConversation.avatarUrl}
+                              alt={activeConversation.userName}
+                              className="w-full h-full rounded-full object-cover"
+                            />
+                          ) : (
+                            activeConversation.userInitials
+                          )}
+                          {activeConversation.online && (
+                            <span
+                              className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#22c55e] ring-1 ring-[#18192E] shadow-[0_0_6px_rgba(34,197,94,0.95)]"
+                              aria-hidden="true"
+                            />
+                          )}
                         </button>
                       )}
 

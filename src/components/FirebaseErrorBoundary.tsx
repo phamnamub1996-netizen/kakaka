@@ -26,7 +26,17 @@ function formatFriendlyError(error: Error): string {
   } catch {
     // Không phải lỗi JSON Firestore có cấu trúc
   }
-  return error.message || 'Ứng dụng gặp sự cố ngoài dự kiến. Vui lòng tải lại trang.';
+  const rawMsg = error.message || '';
+  if (
+    /Failed to fetch dynamically imported module/i.test(rawMsg) ||
+    /Importing a module script failed/i.test(rawMsg) ||
+    /error loading dynamically imported module/i.test(rawMsg) ||
+    /Outdated Optimize Dep/i.test(rawMsg) ||
+    /ChunkLoadError/i.test(rawMsg)
+  ) {
+    return 'Ứng dụng vừa được cập nhật phiên bản mới. Vui lòng bấm Tải lại ứng dụng để tiếp tục.';
+  }
+  return rawMsg || 'Ứng dụng gặp sự cố ngoài dự kiến. Vui lòng tải lại trang.';
 }
 
 export default class FirebaseErrorBoundary extends Component<Props, State> {

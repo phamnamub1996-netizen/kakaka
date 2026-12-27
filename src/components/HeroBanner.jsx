@@ -33,6 +33,8 @@ export default function HeroBanner({
           key={slide.id}
           src={slide.src}
           alt={slide.alt}
+          loading={i === 0 ? 'eager' : 'lazy'}
+          decoding="async"
           aria-hidden={i !== index}
           draggable={false}
           className={`absolute inset-0 size-full object-cover ${

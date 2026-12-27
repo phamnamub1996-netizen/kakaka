@@ -1,0 +1,284 @@
+name: Deploy Cloud Run & Production Gate
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'README.md'
+      - 'security_spec.md'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      deploy_cloud_run:
+        description: 'Build & deploy Cloud Run service'
+        type: boolean
+        required: true
+        default: true
+      run_sql_migration:
+        description: 'Run idempotent Cloud SQL migration on production (requires Environment approval)'
+        type: boolean
+        required: true
+        default: false
+      deploy_firestore_rules:
+        description: 'Deploy firestore.rules & firestore.indexes.json (requires Environment approval)'
+        type: boolean
+        required: true
+        default: false
+
+concurrency:
+  group: deploy-production-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_REGION: asia-southeast1
+  CLOUD_RUN_SERVICE: vinclub-app
+  ARTIFACT_REGISTRY_REPO: vinclub-repo
+
+jobs:
+  verify_and_build:
+    name: Verify Typecheck, Rules & Vite Build
+    runs-on: ubuntu-latest
+    outputs:
+      sql_changed: ${{ steps.changes.outputs.sql_changed }}
+      firebase_changed: ${{ steps.changes.outputs.firebase_changed }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect database / Firestore rule changes
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" || true)
+          else
+            CHANGED=""
+          fi
+          if echo "$CHANGED" | grep -qE '^src/db/'; then
+            echo "sql_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "sql_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$CHANGED" | grep -qE '^(firestore\.rules|firestore\.indexes\.json)$'; then
+            echo "firebase_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "firebase_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Syntax check server.mjs
+        run: node --check server.mjs
+
+      - name: Lint Firestore security rules
+        run: npx eslint firestore.rules
+
+      - name: Verify Vite production build
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
+          VITE_FIREBASE_OAUTH_CLIENT_ID: ${{ secrets.VITE_FIREBASE_OAUTH_CLIENT_ID }}
+          VITE_FIREBASE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_FIREBASE_RECAPTCHA_SITE_KEY }}
+        run: |
+          rm -rf dist
+          npm run build
+          test -s dist/index.html
+          test -s dist/sw.js
+          test -s dist/manifest.webmanifest
+
+  deploy_cloud_run:
+    name: Build Container & Deploy Cloud Run
+    needs: verify_and_build
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud_run)
+    runs-on: ubuntu-latest
+    outputs:
+      service_url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate GCP deployment configuration
+        run: |
+          if [ -z "${{ vars.GCP_PROJECT_ID }}" ] || [ -z "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ] || [ -z "${{ vars.GCP_SERVICE_ACCOUNT }}" ]; then
+            echo "::error::Missing GitHub Repository Variables: GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${{ env.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      - name: Build and push container image
+        env:
+          IMAGE_URI: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO || env.ARTIFACT_REGISTRY_REPO }}/${{ vars.CLOUD_RUN_SERVICE || env.CLOUD_RUN_SERVICE }}:${{ github.sha }}
+          IMAGE_LATEST: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO || env.ARTIFACT_REGISTRY_REPO }}/${{ vars.CLOUD_RUN_SERVICE || env.CLOUD_RUN_SERVICE }}:latest
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
+          VITE_FIREBASE_OAUTH_CLIENT_ID: ${{ secrets.VITE_FIREBASE_OAUTH_CLIENT_ID }}
+          VITE_FIREBASE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_FIREBASE_RECAPTCHA_SITE_KEY }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+        run: |
+          docker build \
+            --build-arg VITE_FIREBASE_API_KEY \
+            --build-arg VITE_FIREBASE_AUTH_DOMAIN \
+            --build-arg VITE_FIREBASE_PROJECT_ID \
+            --build-arg VITE_FIREBASE_STORAGE_BUCKET \
+            --build-arg VITE_FIREBASE_MESSAGING_SENDER_ID \
+            --build-arg VITE_FIREBASE_APP_ID \
+            --build-arg VITE_FIREBASE_MEASUREMENT_ID \
+            --build-arg VITE_FIREBASE_DATABASE_ID \
+            --build-arg VITE_FIREBASE_OAUTH_CLIENT_ID \
+            --build-arg VITE_FIREBASE_RECAPTCHA_SITE_KEY \
+            --build-arg VITE_GOOGLE_MAPS_API_KEY \
+            -t "$IMAGE_URI" \
+            -t "$IMAGE_LATEST" \
+            .
+          docker push "$IMAGE_URI"
+          docker push "$IMAGE_LATEST"
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        run: |
+          IMAGE_URI="${{ env.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.ARTIFACT_REGISTRY_REPO || env.ARTIFACT_REGISTRY_REPO }}/${{ vars.CLOUD_RUN_SERVICE || env.CLOUD_RUN_SERVICE }}:${{ github.sha }}"
+          DEPLOY_ARGS=(
+            run deploy "${{ vars.CLOUD_RUN_SERVICE || env.CLOUD_RUN_SERVICE }}"
+            --image="$IMAGE_URI"
+            --region="${{ env.GCP_REGION }}"
+            --platform=managed
+            --allow-unauthenticated
+            --port=8080
+          )
+
+          ENV_VARS="NODE_ENV=production,GOOGLE_CLOUD_PROJECT=${{ vars.GCP_PROJECT_ID }},FIRESTORE_DATABASE_ID=${{ vars.FIRESTORE_DATABASE_ID || 'ai-studio-remixgiaodienmob-a608df29-c964-4ea6-a13b-ee982f71bc87' }}"
+          if [ -n "${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }}" ]; then
+            DEPLOY_ARGS+=(--add-cloudsql-instances="${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }}")
+            ENV_VARS="${ENV_VARS},INSTANCE_CONNECTION_NAME=${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }},SQL_HOST=/cloudsql/${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }},SQL_PORT=5432,SQL_DB_NAME=${{ vars.SQL_DB_NAME || 'vinclub' }},SQL_USER=${{ vars.SQL_USER || 'vinclub_app' }}"
+          fi
+          DEPLOY_ARGS+=(--set-env-vars="$ENV_VARS")
+
+          if [ -n "${{ vars.CLOUD_RUN_SECRETS }}" ]; then
+            DEPLOY_ARGS+=(--set-secrets="${{ vars.CLOUD_RUN_SECRETS }}")
+          fi
+
+          gcloud "${DEPLOY_ARGS[@]}"
+          SERVICE_URL=$(gcloud run services describe "${{ vars.CLOUD_RUN_SERVICE || env.CLOUD_RUN_SERVICE }}" --region="${{ env.GCP_REGION }}" --format='value(status.url)')
+          echo "url=$SERVICE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke check deployed Cloud Run health endpoint
+        run: |
+          URL="${{ steps.deploy.outputs.url }}"
+          echo "Deployed URL: $URL"
+          curl -fsS "${URL}/api/health"
+
+  production_migrate_and_rules:
+    name: Production SQL Migration & Firestore Rules (Approval Gate)
+    needs: [verify_and_build, deploy_cloud_run]
+    environment: production
+    if: >-
+      (github.event_name == 'push' && (needs.verify_and_build.outputs.sql_changed == 'true' || needs.verify_and_build.outputs.firebase_changed == 'true')) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.run_sql_migration || inputs.deploy_firestore_rules))
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Run idempotent Cloud SQL migration via Cloud SQL Auth Proxy
+        if: needs.verify_and_build.outputs.sql_changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.run_sql_migration)
+        env:
+          SQL_HOST: 127.0.0.1
+          SQL_PORT: '5432'
+          SQL_DB_NAME: ${{ vars.SQL_DB_NAME || 'vinclub' }}
+          SQL_USER: ${{ vars.SQL_ADMIN_USER || vars.SQL_USER }}
+          SQL_PASSWORD: ${{ secrets.SQL_ADMIN_PASSWORD || secrets.SQL_PASSWORD }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }}" ] && [ -z "$DATABASE_URL" ]; then
+            echo "::error::Missing CLOUDSQL_INSTANCE_CONNECTION_NAME or DATABASE_URL secret for migration."
+            exit 1
+          fi
+          if [ -n "${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }}" ]; then
+            curl -fsSL -o cloud-sql-proxy https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.14.3/cloud-sql-proxy.linux.amd64
+            chmod +x cloud-sql-proxy
+            ./cloud-sql-proxy --port 5432 "${{ vars.CLOUDSQL_INSTANCE_CONNECTION_NAME }}" &
+            PROXY_PID=$!
+            trap 'kill $PROXY_PID 2>/dev/null || true' EXIT
+            sleep 3
+          fi
+          npm run db:migrate:safe
+
+      - name: Deploy Firestore Rules & Indexes
+        if: needs.verify_and_build.outputs.firebase_changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.deploy_firestore_rules)
+        run: |
+          npx --yes firebase-tools@14 deploy \
+            --only firestore:rules,firestore:indexes \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --non-interactive

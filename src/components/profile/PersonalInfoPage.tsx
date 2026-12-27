@@ -48,6 +48,7 @@ interface PersonalInfoPageProps {
   onNotify: (text: string) => void;
   onOpenChat: () => void;
   onBack: () => void;
+  isOnline?: boolean;
 }
 
 function Row({ label, value, verified }: { label: string; value: string; verified?: boolean }) {
@@ -86,6 +87,7 @@ export default function PersonalInfoPage({
   onNotify,
   onOpenChat,
   onBack,
+  isOnline = true,
 }: PersonalInfoPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
@@ -214,7 +216,11 @@ export default function PersonalInfoPage({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             aria-label="Đổi ảnh đại diện"
-            className="group relative grid size-22 place-items-center overflow-hidden rounded-full bg-white text-2xl font-semibold text-brand shadow-sm ring-2 ring-brand/20 transition active:scale-95"
+            className={`group relative grid size-22 place-items-center overflow-hidden rounded-full bg-white text-2xl font-semibold text-brand transition-all duration-300 active:scale-95 ${
+              isOnline
+                ? 'shadow-[0_0_18px_rgba(16,185,129,0.55)] ring-[2.5px] ring-emerald-400'
+                : 'shadow-md ring-2 ring-brand/15'
+            }`}
           >
             {member.avatarUrl ? (
               <img src={member.avatarUrl} alt="Ảnh đại diện" className="size-full object-cover" />
@@ -222,6 +228,15 @@ export default function PersonalInfoPage({
               initials(member.name)
             )}
           </button>
+          {isOnline && (
+            <span
+              aria-label="Đang hoạt động"
+              className="pointer-events-none absolute top-0.5 right-0.5 flex size-3.5"
+            >
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-80" />
+              <span className="relative inline-flex size-3.5 rounded-full bg-[#22c55e] ring-2 ring-canvas shadow-[0_0_8px_rgba(34,197,94,0.95)]" />
+            </span>
+          )}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}

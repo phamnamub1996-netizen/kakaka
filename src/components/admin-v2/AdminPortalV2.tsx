@@ -236,7 +236,20 @@ export default function AdminPortalV2({
   const [upcomingNoticeProperty, setUpcomingNoticeProperty] = useState<PropertyItem | null>(null);
   const [interestBusy, setInterestBusy] = useState(false);
   const [qrActionRequest, setQrActionRequest] = useState<QrStudioActionRequest | null>(null);
+  const [presenceTick, setPresenceTick] = useState(() => Date.now());
   const mainScrollRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setPresenceTick(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    admin.setFocusedUserId(activeConversationId);
+    return () => {
+      admin.setFocusedUserId(null);
+    };
+  }, [activeConversationId, admin.setFocusedUserId]);
 
   // Persist local UI preferences cleanly
   useEffect(() => {
@@ -293,6 +306,7 @@ export default function AdminPortalV2({
             admin.cskhUnreadByAdmin[user.id] ?? 0,
             uiMeta,
             readNotificationIds,
+            presenceTick,
           ),
         )
         .sort((a, b) => {
@@ -320,6 +334,7 @@ export default function AdminPortalV2({
       admin.cskhUnreadByAdmin,
       uiMeta,
       readNotificationIds,
+      presenceTick,
     ],
   );
 
@@ -334,6 +349,7 @@ export default function AdminPortalV2({
         readIds: readNotificationIds,
         dismissedIds: dismissedNotificationIds,
         externalNotifications,
+        nowMs: presenceTick,
       }),
     [
       admin.users,
@@ -343,6 +359,7 @@ export default function AdminPortalV2({
       readNotificationIds,
       dismissedNotificationIds,
       externalNotifications,
+      presenceTick,
     ],
   );
 
@@ -984,10 +1001,20 @@ export default function AdminPortalV2({
       onNotify(res.error || 'Không thể cập nhật hạng thẻ.');
       return;
     }
+    const conv = conversations.find((c) => c.id === userId);
+    if (conv) {
+      userSyncBridge.emitAccountSynced(userId, {
+        userCode: conv.profile.userCode,
+        userName: conv.userName,
+        userPhone: conv.userPhone,
+        tier: res.tier ?? (tier === 'auto' ? undefined : tier),
+        tierLockedByAdmin: res.tierLockedByAdmin ?? tier !== 'auto',
+      });
+    }
     onNotify(
       tier === 'auto'
-        ? 'Đã chuyển hạng thẻ sang tự động theo số dư'
-        : `Đã cập nhật hạng thẻ lên ${tier.toUpperCase()} & áp dụng lãi 09:00`,
+        ? `Đã chuyển hạng thẻ sang tự động theo số dư${res.synced ? ' & đồng bộ hội viên' : ''}`
+        : `Đã cập nhật hạng thẻ lên ${tier.toUpperCase()} & áp dụng lãi 09:00${res.synced ? ' (đã đồng bộ)' : ''}`,
     );
   };
 
@@ -1009,13 +1036,21 @@ export default function AdminPortalV2({
     onNotify(locked ? 'Đã khóa tính năng rút tiền của hội viên' : 'Đã mở khóa tính năng rút tiền');
   };
 
-  const handleApproveTx = (userId: string, entryId: string) => {
-    admin.approvePointRequest(userId, entryId);
+  const handleApproveTx = async (userId: string, entryId: string) => {
+    const res = await admin.approvePointRequest(userId, entryId);
+    if (!res.ok) {
+      onNotify(res.error || 'Không thể phê duyệt giao dịch.');
+      return;
+    }
     onNotify('Đã phê duyệt giao dịch nạp/rút & cập nhật số dư tức thì');
   };
 
-  const handleRejectTx = (userId: string, entryId: string) => {
-    admin.rejectPointRequest(userId, entryId);
+  const handleRejectTx = async (userId: string, entryId: string) => {
+    const res = await admin.rejectPointRequest(userId, entryId);
+    if (!res.ok) {
+      onNotify(res.error || 'Không thể từ chối giao dịch.');
+      return;
+    }
     onNotify('Đã từ chối giao dịch và gửi thông báo tới hội viên');
   };
 

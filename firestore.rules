@@ -9,6 +9,7 @@
 //   - investments/{investmentId}: Member investment contracts
 //   - interest_logs/{logId}: Idempotent daily interest accrual logs ({uid}_{YYYY-MM-DD})
 //   - cskhMessages/{messageId}: Real-time CSKH chat messages (with optional bounded images[<=3])
+//   - wheel_days/{dayKey}: Server-authoritative Lucky Wheel daily spins & history (client write denied)
 // - projectStatuses/{projectId}: Legacy investment project open/close statuses (no PII)
 // - projects/{projectId}: Full investment project packages (no PII; admin CRUD, signed-in read)
 // - appMeta/{metaId}: System initialization metadata sentinels (e.g. projectsSeed)
@@ -104,11 +105,6 @@ service cloud.firestore {
       return (request.time + duration.value(7, 'h')).hours() >= 9;
     }
 
-    function isMaturedVn(maturityDateStr) {
-      return isValidIsoDate(maturityDateStr) &&
-        vnDateStr(request.time + duration.value(7, 'h')) >= maturityDateStr;
-    }
-
     function isInvestmentMatured(inv) {
       let matStr = inv.get('maturityDate', '');
       return ('maturityAt' in inv && inv.maturityAt is number)
@@ -123,6 +119,12 @@ service cloud.firestore {
 
     function isValidTier(val) {
       return val in ['member', 'gold', 'platinum', 'diamond'];
+    }
+
+    function expectedAutoTier(pts) {
+      return pts >= 8000000000 ? 'diamond'
+        : (pts >= 3000000000 ? 'platinum'
+          : (pts >= 1000000000 ? 'gold' : 'member'));
     }
 
     function isValidDailyInterestCalc(baseBalance, tier, rate, amount, tierLockedByAdmin, assignedTier) {
@@ -265,6 +267,8 @@ service cloud.firestore {
           'cards',
           'vouchers',
           'signedContractIds',
+          'isOnline',
+          'lastActiveAt',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -276,6 +280,8 @@ service cloud.firestore {
         d.get('tier', 'member') == 'member' &&
         d.get('lastInterestDate', null) == null &&
         d.get('dailyInterestEnabled', false) == false &&
+        d.get('isOnline', false) is bool &&
+        (d.get('lastActiveAt', null) == null || (d.lastActiveAt is number && d.lastActiveAt >= 0 && d.lastActiveAt <= 9999999999999)) &&
         d.kycStatus == 'unverified';
     }
 
@@ -316,6 +322,8 @@ service cloud.firestore {
           'cards',
           'vouchers',
           'signedContractIds',
+          'isOnline',
+          'lastActiveAt',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -332,6 +340,8 @@ service cloud.firestore {
         (!('totalProfitAccumulated' in d) || (d.totalProfitAccumulated is number && d.totalProfitAccumulated >= 0 && d.totalProfitAccumulated <= 1000000000000)) &&
         (d.get('lastInterestDate', null) == null || isValidIsoDate(d.lastInterestDate)) &&
         d.get('dailyInterestEnabled', false) is bool &&
+        d.get('isOnline', false) is bool &&
+        (d.get('lastActiveAt', null) == null || (d.lastActiveAt is number && d.lastActiveAt >= 0 && d.lastActiveAt <= 9999999999999)) &&
         (d.get('lastSettledInvestmentId', null) == null || (d.lastSettledInvestmentId is string && d.lastSettledInvestmentId.size() <= 128)) &&
         (d.get('withdrawPinHash', null) == null || (d.withdrawPinHash is string && d.withdrawPinHash.size() <= 128)) &&
         d.kycStatus in ['unverified', 'pending', 'verified'] &&
@@ -406,6 +416,8 @@ service cloud.firestore {
           'cards',
           'vouchers',
           'signedContractIds',
+          'isOnline',
+          'lastActiveAt',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -418,6 +430,8 @@ service cloud.firestore {
         d.get('accountLocked', false) is bool &&
         d.get('withdrawLocked', false) is bool &&
         d.get('dailyInterestEnabled', false) is bool &&
+        d.get('isOnline', false) is bool &&
+        (!ch.hasAny(['lastActiveAt']) || d.get('lastActiveAt', null) == null || (d.lastActiveAt is number && d.lastActiveAt >= 0 && d.lastActiveAt <= 9999999999999)) &&
         d.kycStatus in ['unverified', 'pending', 'verified'] &&
         (!ch.hasAny(['accountLockReason']) || d.get('accountLockReason', null) == null || (d.accountLockReason is string && d.accountLockReason.size() <= 300)) &&
         (!ch.hasAny(['withdrawLockReason']) || d.get('withdrawLockReason', null) == null || (d.withdrawLockReason is string && d.withdrawLockReason.size() <= 300)) &&
@@ -468,7 +482,7 @@ service cloud.firestore {
         (!ch.hasAny(['phone']) || (d.phone is string && d.phone.size() <= 24)) &&
         (!ch.hasAny(['avatarUrl']) || d.get('avatarUrl', null) == null || (d.avatarUrl is string && d.avatarUrl.size() <= 140000)) &&
         (!ch.hasAny(['info']) || isValidPersonalInfo(d.info)) &&
-        (!ch.hasAny(['infoLocked']) || d.infoLocked is bool) &&
+        (!ch.hasAny(['infoLocked']) || (d.infoLocked is bool && (e.infoLocked != true || d.infoLocked == true))) &&
         (!ch.hasAny(['cards']) || (d.cards is list && d.cards.size() <= 10 && (d.cards.size() == 0 || d.cards[0] is map))) &&
         (!ch.hasAny(['signedContractIds']) || (d.signedContractIds is list && d.signedContractIds.size() <= 100 && (d.signedContractIds.size() == 0 || (d.signedContractIds[0] is string && d.signedContractIds[0].size() <= 128)))) &&
         (
@@ -509,7 +523,7 @@ service cloud.firestore {
         );
     }
 
-    // Tier 2 Action B: Owner spends VNĐ balance (redeem/withdraw/invest) or receives bounded wheel reward (<= 500,000 đ)
+    // Tier 2 Action B: Owner spends VNĐ balance (redeem/withdraw/invest) — zero free minting on client
     function isValidOwnerWalletPatch(d, e, ch) {
       return ch.hasOnly([
           'points',
@@ -520,13 +534,17 @@ service cloud.firestore {
           'signedContractIds',
           'updatedAt'
         ]) &&
-        (e.get('tierLockedByAdmin', false) != true || d.get('tier', 'member') == e.get('tier', 'member')) &&
+        (
+          e.get('tierLockedByAdmin', false) == true
+            ? d.get('tier', 'member') == e.get('tier', 'member')
+            : (!ch.hasAny(['tier']) || d.tier == expectedAutoTier(d.points))
+        ) &&
         d.points is number && d.points >= 0 && d.points <= 1000000000000 &&
-        d.points <= e.points + 500000 &&
+        d.points <= e.points &&
         (!('availableBalance' in d) || d.availableBalance == d.points) &&
         (!ch.hasAny(['lockedProjectBalance']) || (d.lockedProjectBalance is number && d.lockedProjectBalance >= 0 && d.lockedProjectBalance <= 1000000000000)) &&
         (!ch.hasAny(['tier']) || isValidTier(d.tier)) &&
-        (!ch.hasAny(['vouchers']) || (d.vouchers is list && d.vouchers.size() <= 50 && (d.vouchers.size() == 0 || d.vouchers[0] is map))) &&
+        (!ch.hasAny(['vouchers']) || (d.points < e.points && d.vouchers is list && d.vouchers.size() <= 50 && (d.vouchers.size() == 0 || d.vouchers[0] is map))) &&
         (!ch.hasAny(['signedContractIds']) || (d.signedContractIds is list && d.signedContractIds.size() <= 100 && (d.signedContractIds.size() == 0 || (d.signedContractIds[0] is string && d.signedContractIds[0].size() <= 128))));
     }
 
@@ -607,6 +625,13 @@ service cloud.firestore {
         isValidContractPayoutLink(userId, d, e);
     }
 
+    // Tier 2 Action E: Owner lightweight real-time avatar online presence heartbeat
+    function isValidOwnerPresencePatch(d, ch) {
+      return ch.hasOnly(['isOnline', 'lastActiveAt', 'updatedAt']) &&
+        'isOnline' in d && d.isOnline is bool &&
+        'lastActiveAt' in d && d.lastActiveAt is number && d.lastActiveAt >= 0 && d.lastActiveAt <= 9999999999999;
+    }
+
     function isValidOwnerUserUpdate(userId) {
       let d = request.resource.data;
       let e = resource.data;
@@ -619,6 +644,7 @@ service cloud.firestore {
         d.createdAt == e.createdAt &&
         d.updatedAt == request.time &&
         (
+          isValidOwnerPresencePatch(d, ch) ||
           isValidOwnerProfilePatch(d, e, ch) ||
           isValidOwnerWalletPatch(d, e, ch) ||
           isValidOwnerDailyInterestPatch(userId, d, e, ch) ||
@@ -697,7 +723,7 @@ service cloud.firestore {
             d.kind == 'other' &&
             d.status == 'completed' &&
             (
-              d.points <= 500000 ||
+              (d.points <= 0 && (!('vndAmount' in d) || d.vndAmount == -d.points)) ||
               isValidInterestTx(userId, txId, d) ||
               isValidInvSettleTx(userId, txId, d)
             )
@@ -793,7 +819,9 @@ service cloud.firestore {
             ? (d.maturityAt >= request.time.toMillis() - 60000 && isValidIsoDateTime(d.maturityDate))
             : (isValidIsoDate(d.maturityDate) && d.maturityDate > d.startDate)
         ) &&
-        (!exists(projPath) || matchesProjectTerms(d, get(projPath).data));
+        exists(projPath) &&
+        get(projPath).data.isOpen == true &&
+        matchesProjectTerms(d, get(projPath).data);
     }
 
     function isValidInvestmentUpdate(userId, investmentId) {
@@ -1081,14 +1109,22 @@ service cloud.firestore {
         d.readByUserIds.size() <= 500 &&
         d.readByUserIds.hasAll(e.readByUserIds) &&
         d.readByUserIds.size() <= e.readByUserIds.size() + 1 &&
-        request.auth.uid in d.readByUserIds;
+        request.auth.uid in d.readByUserIds &&
+        d.readByUserIds.toSet().difference(e.readByUserIds.toSet()).hasOnly([request.auth.uid]);
     }
 
     function isValidDirectMessageMemberUpdate() {
       let d = request.resource.data;
       let e = resource.data;
       let ch = d.diff(e).affectedKeys();
-      return d.updatedAt == request.time && (
+      return d.id == e.id &&
+        d.kind == e.kind &&
+        d.targetUserId == e.targetUserId &&
+        d.title == e.title &&
+        d.body == e.body &&
+        d.sender == e.sender &&
+        d.createdAt == e.createdAt &&
+        d.updatedAt == request.time && (
         (
           (e.targetUserId == request.auth.uid || e.targetUserId == 'all') &&
           ch.hasOnly(['readByUserIds', 'updatedAt']) &&
@@ -1191,7 +1227,8 @@ service cloud.firestore {
         d.readByUserIds.size() <= 500 &&
         d.readByUserIds.hasAll(existingReads) &&
         d.readByUserIds.size() <= existingReads.size() + 1 &&
-        request.auth.uid in d.readByUserIds;
+        request.auth.uid in d.readByUserIds &&
+        d.readByUserIds.toSet().difference(existingReads.toSet()).hasOnly([request.auth.uid]);
     }
 
     function isValidNotificationMemberReadUpdate() {
@@ -1223,7 +1260,8 @@ service cloud.firestore {
       let e = resource.data;
       return d.id == e.id &&
         d.userId == e.userId &&
-        d.createdAt == e.createdAt;
+        d.createdAt == e.createdAt &&
+        d.updatedAt == request.time;
     }
 
     // ==================== COLLECTION RULES ====================
@@ -1272,8 +1310,7 @@ service cloud.firestore {
             (isOwner(userId) && isValidOwnerTxCreate(userId, txId, request.resource.data))
           );
 
-        allow update: if isAuthenticatedMember() &&
-          isAdmin() &&
+        allow update: if isSignedIn() &&
           isValidId(userId) &&
           isValidId(txId) &&
           resource.data.status == 'pending' &&
@@ -1283,7 +1320,8 @@ service cloud.firestore {
           request.resource.data.createdAt == resource.data.createdAt &&
           request.resource.data.updatedAt == request.time &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']) &&
-          isValidPointTransaction(request.resource.data, userId, txId);
+          isValidPointTransaction(request.resource.data, userId, txId) &&
+          isAdmin();
 
         allow delete: if false;
       }
@@ -1350,6 +1388,12 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+
+      // 2e. Lucky Wheel Daily State (Server-authoritative via Firebase Admin SDK)
+      match /wheel_days/{dayKey} {
+        allow get, list: if isSignedIn() && isValidId(userId) && isValidId(dayKey) && (isOwner(userId) || isAdmin());
+        allow write: if false;
+      }
     }
 
     // 3. Legacy Investment Project Open/Close Statuses (No PII)
@@ -1357,19 +1401,19 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(projectId);
       allow list: if isSignedIn();
 
-      allow create: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow create: if isSignedIn() &&
         isValidId(projectId) &&
-        isValidProjectStatus(request.resource.data, projectId);
+        isValidProjectStatus(request.resource.data, projectId) &&
+        isAdmin();
 
-      allow update: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow update: if isSignedIn() &&
         isValidId(projectId) &&
         request.resource.data.projectId == resource.data.projectId &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isOpen', 'updatedAt']) &&
-        isValidProjectStatus(request.resource.data, projectId);
+        isValidProjectStatus(request.resource.data, projectId) &&
+        isAdmin();
 
-      allow delete: if isAdmin() && isValidId(projectId);
+      allow delete: if isSignedIn() && isValidId(projectId) && isAdmin();
     }
 
     // 3b. Full Investment Project Packages (No PII; Admin full CRUD, Authenticated read)
@@ -1377,38 +1421,38 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(projectId);
       allow list: if isSignedIn();
 
-      allow create: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow create: if isSignedIn() &&
         isValidId(projectId) &&
         request.resource.data.createdAt == request.time &&
-        isValidInvestmentProject(request.resource.data, projectId);
+        isValidInvestmentProject(request.resource.data, projectId) &&
+        isAdmin();
 
-      allow update: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow update: if isSignedIn() &&
         isValidId(projectId) &&
         request.resource.data.id == resource.data.id &&
         request.resource.data.createdAt == resource.data.createdAt &&
-        isValidInvestmentProject(request.resource.data, projectId);
+        isValidInvestmentProject(request.resource.data, projectId) &&
+        isAdmin();
 
-      allow delete: if isAuthenticatedMember() && isAdmin() && isValidId(projectId);
+      allow delete: if isSignedIn() && isValidId(projectId) && isAdmin();
     }
 
-    // 3c. System Initialization Metadata Sentinels (e.g. projectsSeed)
+    // 3c. System Initialization Metadata Sentinels (Strict allowlisted seed IDs only)
     match /appMeta/{metaId} {
-      allow get: if isSignedIn() && isValidId(metaId);
+      allow get: if isSignedIn() && metaId in ['projectsSeed', 'fundProjectsSeed'];
       allow list: if isAdmin();
 
-      allow create: if isAuthenticatedMember() &&
-        isAdmin() &&
-        isValidId(metaId) &&
-        isValidAppMetaSeed(request.resource.data, metaId);
+      allow create: if isSignedIn() &&
+        metaId in ['projectsSeed', 'fundProjectsSeed'] &&
+        isValidAppMetaSeed(request.resource.data, metaId) &&
+        isAdmin();
 
-      allow update: if isAuthenticatedMember() &&
-        isAdmin() &&
-        isValidId(metaId) &&
+      allow update: if isSignedIn() &&
+        metaId in ['projectsSeed', 'fundProjectsSeed'] &&
         request.resource.data.id == resource.data.id &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['initialized', 'updatedAt']) &&
-        isValidAppMetaSeed(request.resource.data, metaId);
+        isValidAppMetaSeed(request.resource.data, metaId) &&
+        isAdmin();
 
       allow delete: if false;
     }
@@ -1422,33 +1466,33 @@ service cloud.firestore {
       );
       allow list: if isAdmin();
 
-      allow create: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow create: if isSignedIn() &&
         isValidId(configId) &&
-        isValidAppConfig(request.resource.data, configId);
+        isValidAppConfig(request.resource.data, configId) &&
+        isAdmin();
 
-      allow update: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow update: if isSignedIn() &&
         isValidId(configId) &&
         request.resource.data.id == resource.data.id &&
         isValidAppConfig(request.resource.data, configId) &&
         (
           (configId == 'cskhQuickReplies' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerReplies', 'adminReplies', 'updatedAt'])) ||
           (configId == 'referralConfig' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['codes', 'required', 'updatedAt']))
-        );
+        ) &&
+        isAdmin();
 
       allow delete: if false;
     }
 
     // 3e. Immutable Admin Audit Trail (Admin read & append-only create; update/delete denied)
     match /adminAuditLogs/{logId} {
-      allow get: if isAdmin() && isValidId(logId);
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
       allow list: if isAdmin();
 
-      allow create: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow create: if isSignedIn() &&
         isValidId(logId) &&
-        isValidAdminAuditLog(request.resource.data, logId);
+        isValidAdminAuditLog(request.resource.data, logId) &&
+        isAdmin();
 
       allow update, delete: if false;
     }
@@ -1456,47 +1500,46 @@ service cloud.firestore {
     // 4. One-Way Admin Notifications & Inbox Messages
     match /directMessages/{messageId} {
       allow get: if isSignedIn() && isValidId(messageId) && (
-        isAdmin() ||
         resource.data.targetUserId == request.auth.uid ||
-        resource.data.targetUserId == 'all'
+        resource.data.targetUserId == 'all' ||
+        isAdmin()
       );
 
-      allow list: if isAdmin() || (
-        isSignedIn() && (
-          resource.data.targetUserId == request.auth.uid ||
-          resource.data.targetUserId == 'all'
-        )
+      allow list: if isSignedIn() && (
+        resource.data.targetUserId == request.auth.uid ||
+        resource.data.targetUserId == 'all' ||
+        isAdmin()
       );
 
-      allow create: if isAuthenticatedMember() &&
-        isAdmin() &&
+      allow create: if isSignedIn() &&
         isValidId(messageId) &&
         request.resource.data.createdAt == request.time &&
-        isValidDirectMessage(request.resource.data, messageId);
+        isValidDirectMessage(request.resource.data, messageId) &&
+        isAdmin();
 
       allow update: if isAuthenticatedMember() &&
         isValidId(messageId) &&
+        isValidDirectMessage(request.resource.data, messageId) &&
         (
           (isAdmin() && isValidDirectMessageAdminUpdate(messageId)) ||
           isValidDirectMessageMemberUpdate()
         );
 
-      allow delete: if isAdmin() && isValidId(messageId);
+      allow delete: if isSignedIn() && isValidId(messageId) && isAdmin();
     }
 
-    // 5. Real-Time Luxury Notification Center (Balance Fluctuations & Project Launches)
+    // 5. Real-Time Notification Center (Balance Fluctuations & Project Launches)
     match /notifications/{notifId} {
       allow get: if isSignedIn() && isValidId(notifId) && (
-        isAdmin() ||
         resource.data.userId == request.auth.uid ||
-        resource.data.userId == 'all'
+        resource.data.userId == 'all' ||
+        isAdmin()
       );
 
-      allow list: if isAdmin() || (
-        isSignedIn() && (
-          resource.data.userId == request.auth.uid ||
-          resource.data.userId == 'all'
-        )
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.userId == 'all' ||
+        isAdmin()
       );
 
       allow create: if isAuthenticatedMember() &&
@@ -1505,7 +1548,15 @@ service cloud.firestore {
         isValidNotification(request.resource.data, notifId) &&
         (
           isAdmin() ||
-          request.resource.data.userId == request.auth.uid
+          (
+            request.resource.data.userId == request.auth.uid &&
+            request.resource.data.type in ['in', 'out', 'system'] &&
+            request.resource.data.isRead == false &&
+            !('readByUserIds' in request.resource.data) &&
+            !('imageUrl' in request.resource.data) &&
+            !('actionUrl' in request.resource.data) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountLocked', false) != true
+          )
         );
 
       allow update: if isAuthenticatedMember() &&
@@ -1516,7 +1567,7 @@ service cloud.firestore {
           isValidNotificationMemberReadUpdate()
         );
 
-      allow delete: if isAdmin() && isValidId(notifId);
+      allow delete: if isSignedIn() && isValidId(notifId) && isAdmin();
     }
   }
 }

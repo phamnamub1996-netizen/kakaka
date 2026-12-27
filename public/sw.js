@@ -1,4 +1,4 @@
-const SW_CACHE_NAME = 'vinclub-pwa-shell-v3';
+const SW_CACHE_NAME = 'vinclub-pwa-shell-v5';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
@@ -36,6 +36,17 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Không bao giờ can thiệp module Vite dev hoặc chunk JS/CSS đã hash.
+  if (
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/assets/') ||
+    request.destination === 'script' ||
+    request.destination === 'style'
+  ) {
+    return;
+  }
 
   // Luôn đi thẳng mạng cho API và tài liệu HTML để tự động nhận bản cập nhật mới nhất.
   if (
@@ -99,7 +110,9 @@ self.addEventListener('message', (event) => {
         ? payload.url
         : action === 'cskh'
           ? '/?open=cskh'
-          : '/?open=notifications';
+          : action === 'privileges'
+            ? '/?open=privileges'
+            : '/?open=notifications';
 
     const options = {
       body,
@@ -137,7 +150,12 @@ self.addEventListener('push', (event) => {
       if (typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) {
         url = data.url;
       } else {
-        url = action === 'cskh' ? '/?open=cskh' : '/?open=notifications';
+        url =
+          action === 'cskh'
+            ? '/?open=cskh'
+            : action === 'privileges'
+              ? '/?open=privileges'
+              : '/?open=notifications';
       }
       if (typeof data.tag === 'string' && data.tag) tag = data.tag;
       if (typeof data.image === 'string' && (data.image.startsWith('/') || data.image.startsWith('https://'))) {
@@ -189,7 +207,9 @@ self.addEventListener('notificationclick', (event) => {
       ? rawUrl
       : action === 'cskh'
         ? '/?open=cskh'
-        : '/?open=notifications';
+        : action === 'privileges'
+          ? '/?open=privileges'
+          : '/?open=notifications';
 
   const clearBadge =
     self.navigator && typeof self.navigator.clearAppBadge === 'function'

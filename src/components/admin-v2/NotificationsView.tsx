@@ -271,10 +271,32 @@ export function NotificationsView({
                 <div className="relative shrink-0 mt-0.5">
                   <span
                     style={{ backgroundColor: item.avatarColor }}
-                    className="w-11 h-11 rounded-full flex items-center justify-center text-xs font-bold text-white"
+                    className={`w-11 h-11 rounded-full flex items-center justify-center text-xs font-bold text-white overflow-hidden transition-all duration-300 ${
+                      item.online
+                        ? 'ring-2 ring-emerald-400 shadow-[0_0_14px_rgba(16,185,129,0.75)]'
+                        : 'ring-1 ring-white/10'
+                    }`}
                   >
-                    {item.userInitials}
+                    {item.avatarUrl ? (
+                      <img
+                        src={item.avatarUrl}
+                        alt={item.userName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      item.userInitials
+                    )}
                   </span>
+                  {item.online && (
+                    <span
+                      className="absolute -top-0.5 -right-0.5 flex w-3 h-3"
+                      aria-label={isVi ? 'Đang hoạt động' : 'Active now'}
+                      title={isVi ? 'Đang hoạt động trên ứng dụng' : 'Active in app'}
+                    >
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80" />
+                      <span className="relative inline-flex w-3 h-3 rounded-full bg-[#22c55e] ring-2 ring-[#252642] shadow-[0_0_8px_rgba(34,197,94,0.95)]" />
+                    </span>
+                  )}
                   <span
                     className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#252642] ring-2 ring-[#252642] flex items-center justify-center ${accentClass}`}
                     aria-hidden="true"

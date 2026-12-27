@@ -190,9 +190,11 @@ export interface ChatConversation {
   userPhone: string;
   userInitials: string;
   avatarColor: string;
+  avatarUrl?: string | null;
   propertyId?: string;
   propertyTitle: string;
   online: boolean;
+  lastActiveAt?: number | null;
   needsSupport: boolean;
   unreadCount: number;
   status: 'open' | 'scheduled' | 'resolved';
@@ -249,6 +251,8 @@ export interface AdminNotification {
   userName: string;
   userInitials: string;
   avatarColor: string;
+  avatarUrl?: string | null;
+  online?: boolean;
   title: string;
   preview: string;
   timestamp: string;

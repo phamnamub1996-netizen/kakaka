@@ -145,11 +145,13 @@ export default function LuckyWheelPage({
   const {
     points,
     luckyWheel,
+    isFirebaseSyncedUser,
+    refreshWheelState,
+    buyWheelSpin,
+    performServerWheelSpin,
     consumeWheelSpin,
-    addExtraWheelSpin,
     addWheelHistory,
     earnPoints,
-    spendPoints,
     grantVoucher,
   } = account;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -157,6 +159,7 @@ export default function LuckyWheelPage({
 
   const [rotation, setRotation] = useState(0);
   const [spinning, setSpinning] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState(false);
   const [wonPrize, setWonPrize] = useState<Prize | null>(null);
   const [activeSheet, setActiveSheet] = useState<'rules' | 'history' | null>(null);
   const [resetCountdown, setResetCountdown] = useState(formatCountdownToMidnight);
@@ -167,6 +170,7 @@ export default function LuckyWheelPage({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     headingRef.current?.focus();
+    void refreshWheelState();
     const interval = window.setInterval(() => {
       setResetCountdown(formatCountdownToMidnight());
     }, 1000);
@@ -175,29 +179,56 @@ export default function LuckyWheelPage({
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       previous?.focus();
     };
-  }, []);
+  }, [refreshWheelState]);
 
-  const handleBuySpin = () => {
-    if (spinning) return;
+  const handleBuySpin = async () => {
+    if (spinning || pendingRequest) return;
     if (points < EXTRA_SPIN_COST) {
       onNotify(`Cần tối thiểu ${formatVnd(EXTRA_SPIN_COST)} để đổi thêm lượt`);
       return;
     }
-    spendPoints(EXTRA_SPIN_COST, 'Đổi thêm lượt Vòng quay may mắn');
-    addExtraWheelSpin();
-    onNotify('Đã đổi thành công +1 lượt quay');
+    setPendingRequest(true);
+    try {
+      const res = await buyWheelSpin();
+      if (!res.ok) {
+        onNotify(res.error || 'Không thể đổi thêm lượt quay.');
+        return;
+      }
+      onNotify('Đã đổi thành công +1 lượt quay');
+    } finally {
+      setPendingRequest(false);
+    }
   };
 
-  const handleSpin = () => {
-    if (spinning) return;
+  const handleSpin = async () => {
+    if (spinning || pendingRequest) return;
     if (freeSpins <= 0) {
       onNotify('Chưa có lượt quay. Nạp từ 500.000 đ hoặc đổi bằng số dư VNĐ.');
       return;
     }
 
-    const winIndex = pickWeightedPrizeIndex();
-    const prize = PRIZES[winIndex];
-    consumeWheelSpin();
+    let winIndex: number;
+    let syncAfterAnimation: (() => void) | null = null;
+
+    if (isFirebaseSyncedUser) {
+      setPendingRequest(true);
+      try {
+        const res = await performServerWheelSpin();
+        if (!res.ok) {
+          onNotify(res.error || 'Không thể thực hiện lượt quay.');
+          return;
+        }
+        winIndex = res.prizeIndex;
+        syncAfterAnimation = res.syncAfterAnimation;
+      } finally {
+        setPendingRequest(false);
+      }
+    } else {
+      winIndex = pickWeightedPrizeIndex();
+      consumeWheelSpin();
+    }
+
+    const prize = PRIZES[winIndex] ?? PRIZES[0];
     setSpinning(true);
 
     // Tâm của ô trúng cần xoay về góc 0° (vị trí kim chỉ trên đỉnh).
@@ -212,19 +243,23 @@ export default function LuckyWheelPage({
     const finish = () => {
       setSpinning(false);
       setWonPrize(prize);
-      if (prize.kind === 'points') {
-        earnPoints(prize.amount, `Trúng Vòng quay may mắn (+${formatVnd(prize.amount)})`);
-      } else if (prize.kind === 'voucher') {
-        grantVoucher(prize.voucher);
+      if (syncAfterAnimation) {
+        syncAfterAnimation();
+      } else {
+        if (prize.kind === 'points') {
+          earnPoints(prize.amount, `Trúng Vòng quay may mắn (+${formatVnd(prize.amount)})`);
+        } else if (prize.kind === 'voucher') {
+          grantVoucher(prize.voucher);
+        }
+        const time = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+        const desc =
+          prize.kind === 'points'
+            ? `+${formatVnd(prize.amount)}`
+            : prize.kind === 'voucher'
+              ? prize.voucher.title
+              : 'Chúc may mắn lần sau';
+        addWheelHistory({ id: Date.now(), label: desc, time, kind: prize.kind });
       }
-      const time = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-      const desc =
-        prize.kind === 'points'
-          ? `+${formatVnd(prize.amount)}`
-          : prize.kind === 'voucher'
-            ? prize.voucher.title
-            : 'Chúc may mắn lần sau';
-      addWheelHistory({ id: Date.now(), label: desc, time, kind: prize.kind });
     };
 
     if (reduced) {

@@ -303,7 +303,7 @@ const initialCskhMessages: CskhChatMessage[] = [
     userId: 'u-nam',
     from: 'admin',
     senderName: 'CSKH VinClub',
-    text: 'Xin chào anh/chị NGUYỄN THÀNH NAM! Bộ phận CSKH VinClub luôn sẵn sàng hỗ trợ trực tiếp 24/7.',
+    text: 'Xin chào! Cảm ơn bạn đã liên hệ CSKH. Cho mình biết vấn đề bạn đang gặp phải tụi mình sẽ kiểm tra và phản hồi ngay ạ.',
     timestamp: Date.now() - 3600_000,
     timeLabel: '09:30',
   },

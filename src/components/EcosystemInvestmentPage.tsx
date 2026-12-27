@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { Account } from '../hooks/useAccount';
 import ContractDocument from './ContractDocument';
+import EcosystemMap from './EcosystemMap';
 import Panorama360Viewer from './Panorama360Viewer';
 import {
   formatDate,
@@ -323,12 +324,9 @@ export default function EcosystemInvestmentPage({
       }
     }
 
-    if (paymentMethod === 'vpoint') {
-      if (account.points < investAmount) {
-        onNotify('Số dư tài khoản không đủ để thanh toán');
-        return;
-      }
-      account.spendPoints(investAmount, `Đầu tư ${brand}: ${selectedProject.name}`);
+    if (paymentMethod === 'vpoint' && account.points < investAmount) {
+      onNotify('Số dư tài khoản không đủ để thanh toán');
+      return;
     }
 
     const rateNum = parseRate(selectedProject.profitRate, selectedProject.profitRateNum);
@@ -361,7 +359,12 @@ export default function EcosystemInvestmentPage({
       signatureImage: finalSignatureUrl,
     };
 
-    account.addInvestment(record);
+    account.addInvestment(
+      record,
+      paymentMethod === 'vpoint'
+        ? { spendTitle: `Đầu tư ${brand}: ${selectedProject.name}` }
+        : undefined,
+    );
     setLastRecord(record);
     setStep('success');
     onNotify('Đã ký hợp đồng và lưu trữ vào mục Hợp đồng dự án');
@@ -599,7 +602,14 @@ export default function EcosystemInvestmentPage({
               })}
             </div>
             )}
-            {listFooterSlot}
+            {listFooterSlot ?? (
+              <EcosystemMap
+                compact
+                initialCategory={brand === 'Quỹ VinGroup' ? 'all' : brand}
+                title={`Bản đồ ${brand} trên Google Maps`}
+                subtitle={`Tra cứu vị trí thực tế và chỉ đường tới các điểm ${brand} trên toàn quốc`}
+              />
+            )}
           </div>
         )}
 

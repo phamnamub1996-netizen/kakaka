@@ -6,30 +6,44 @@ const tabs = {
   profile: { label: 'Cá nhân', icon: UserRound },
 };
 
-function Tab({ id, active, onSelect }) {
+function Tab({ id, active, onSelect, badgeCount = 0 }) {
   const { label, icon: Icon } = tabs[id];
+  const badgeText = badgeCount > 99 ? '99+' : badgeCount > 0 ? String(badgeCount) : null;
   return (
     <button
       type="button"
       aria-current={active ? 'page' : undefined}
+      aria-label={badgeText ? `${label}, ${badgeText} mục chưa đọc` : label}
       onClick={() => onSelect(id)}
       className={`flex h-full min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-1.5 text-[clamp(0.74rem,3.3vw,0.875rem)] whitespace-nowrap transition active:scale-95 min-[390px]:gap-1.5 min-[390px]:px-2 sm:gap-2 ${
         active ? 'font-semibold text-brand' : 'font-medium text-muted'
       }`}
     >
       <span
-        className={`grid size-8 shrink-0 place-items-center rounded-full sm:size-9 ${
+        className={`relative grid size-8 shrink-0 place-items-center rounded-full sm:size-9 ${
           active ? 'bg-ocean-cta text-white shadow-sm shadow-brand-deep/20' : ''
         }`}
       >
         <Icon size={active ? 17 : 19} strokeWidth={1.8} />
+        {badgeText && (
+          <span className="absolute -top-0.5 -right-1 rounded-full bg-red-600 px-1 text-[9.5px] leading-[14px] font-bold text-white tabular-nums ring-1 ring-white">
+            {badgeText}
+          </span>
+        )}
       </span>
       <span className="min-w-0 truncate">{label}</span>
     </button>
   );
 }
 
-export default function BottomNav({ active = 'home', onSelect, onWallet, walletOpen = false, cardTier = 'member' }) {
+export default function BottomNav({
+  active = 'home',
+  onSelect,
+  onWallet,
+  walletOpen = false,
+  cardTier = 'member',
+  profileBadgeCount = 0,
+}) {
   return (
     <nav
       aria-label="Điều hướng chính"
@@ -40,7 +54,7 @@ export default function BottomNav({ active = 'home', onSelect, onWallet, walletO
       <div className="relative flex h-full items-center gap-0.5 px-1.5 min-[390px]:gap-1 min-[390px]:px-2">
         <Tab id="home" active={active === 'home'} onSelect={onSelect} />
         <CenterCardFab3D onClick={onWallet} isActive={walletOpen} cardTier={cardTier} />
-        <Tab id="profile" active={active === 'profile'} onSelect={onSelect} />
+        <Tab id="profile" active={active === 'profile'} onSelect={onSelect} badgeCount={profileBadgeCount} />
       </div>
     </nav>
   );

@@ -345,6 +345,7 @@ export interface NotificationDropdownProps {
   onMarkAsRead: (id: string) => Promise<void>;
   onMarkAllAsRead: () => Promise<void>;
   onSelectProject?: (item: VinClubNotification) => void;
+  onSelectNotification?: (item: VinClubNotification) => void;
   onNotify?: (text: string) => void;
 }
 
@@ -359,6 +360,7 @@ export function NotificationDropdown({
   onMarkAsRead,
   onMarkAllAsRead,
   onSelectProject,
+  onSelectNotification,
   onNotify,
 }: NotificationDropdownProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -609,7 +611,9 @@ export function NotificationDropdown({
                       type="button"
                       onClick={() => {
                         void onMarkAsRead(item.id);
-                        if (item.type === 'project') {
+                        if (onSelectNotification) {
+                          onSelectNotification(item);
+                        } else if (item.type === 'project') {
                           onSelectProject?.(item);
                         }
                       }}

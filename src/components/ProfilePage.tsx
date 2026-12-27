@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import {
   BadgeCheck, Check, ChevronRight, Copy, CreditCard, Crown, FileBadge, FilePenLine, Gem, Headset, History,
-  LogOut, Mail, Move3d, Settings, ShieldCheck, Ticket, UserRound, type LucideIcon,
+  IdCard, Loader2, LogOut, Mail, Move3d, RefreshCw, Settings, ShieldCheck, Ticket, UserRound, type LucideIcon,
 } from 'lucide-react';
 import { getTier } from '../data/tiers.js';
 
@@ -9,21 +9,23 @@ const THEME_WAVE_ART = '/assets/aistudio/0B1E7CB3-9131-453B-8E4D-CC8333EAD6C7_42
 import { copyText } from '../lib/copyText.js';
 import TierBadge from './TierBadge.jsx';
 import { initials } from '../lib/format';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import type { Account } from '../hooks/useAccount';
 import { NotificationBell } from './VinClubNotifications';
-import InboxPage from './InboxPage';
-import ContractsPage from './profile/ContractsPage';
-import HistoryPage from './profile/HistoryPage';
-import KycPage from './profile/KycPage';
-import LinkCardPage from './profile/LinkCardPage';
-import PersonalInfoPage from './profile/PersonalInfoPage';
-import PrivilegesPage from './profile/PrivilegesPage';
-import SettingsPage from './profile/SettingsPage';
-import SignaturePage from './profile/SignaturePage';
-import TopUpPage from './profile/TopUpPage';
-import VouchersPage from './profile/VouchersPage';
-import WalletPage from './profile/WalletPage';
-import WithdrawPage from './profile/WithdrawPage';
+
+const InboxPage = lazyWithRetry(() => import('./InboxPage'), 'profile-inbox');
+const ContractsPage = lazyWithRetry(() => import('./profile/ContractsPage'), 'profile-contracts');
+const HistoryPage = lazyWithRetry(() => import('./profile/HistoryPage'), 'profile-history');
+const KycPage = lazyWithRetry(() => import('./profile/KycPage'), 'profile-kyc');
+const LinkCardPage = lazyWithRetry(() => import('./profile/LinkCardPage'), 'profile-link-card');
+const PersonalInfoPage = lazyWithRetry(() => import('./profile/PersonalInfoPage'), 'profile-info');
+const PrivilegesPage = lazyWithRetry(() => import('./profile/PrivilegesPage'), 'profile-privileges');
+const SettingsPage = lazyWithRetry(() => import('./profile/SettingsPage'), 'profile-settings');
+const SignaturePage = lazyWithRetry(() => import('./profile/SignaturePage'), 'profile-signature');
+const TopUpPage = lazyWithRetry(() => import('./profile/TopUpPage'), 'profile-topup');
+const VouchersPage = lazyWithRetry(() => import('./profile/VouchersPage'), 'profile-vouchers');
+const WalletPage = lazyWithRetry(() => import('./profile/WalletPage'), 'profile-wallet');
+const WithdrawPage = lazyWithRetry(() => import('./profile/WithdrawPage'), 'profile-withdraw');
 
 export type ProfileView =
   | 'info'
@@ -58,18 +60,26 @@ interface MenuItem {
   icon: LucideIcon;
   onSelect?: () => void;
   completed?: boolean;
+  statusText?: string;
+  statusTone?: 'success' | 'warn' | 'muted';
   danger?: boolean;
 }
 
 const headerButton =
   'relative grid size-11 place-items-center rounded-full transition active:scale-95 active:bg-white/15 focus-visible:outline-white';
 
+const STATUS_TONE_CLASS: Record<'success' | 'warn' | 'muted', string> = {
+  success: 'text-emerald-700',
+  warn: 'text-amber-700',
+  muted: 'text-muted',
+};
+
 function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
   return (
     <section className="rounded-2xl bg-white px-3 pt-3 pb-1 shadow-sm">
       <h2 className="text-[13.5px] font-bold tracking-tight text-brand-deep">{title}</h2>
       <ul className="divide-y divide-brand/10">
-        {items.map(({ label, icon: Icon, onSelect, completed, danger }) => (
+        {items.map(({ label, icon: Icon, onSelect, completed, statusText, statusTone = 'muted', danger }) => (
           <li key={label} className="min-w-0">
             <button
               type="button"
@@ -80,6 +90,11 @@ function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
             >
               <Icon size={19} strokeWidth={1.75} className={`shrink-0 ${danger ? '' : 'text-brand'}`} />
               <span className="min-w-0 flex-1 truncate">{label}</span>
+              {statusText && (
+                <span className={`shrink-0 text-[12px] font-semibold ${STATUS_TONE_CLASS[statusTone]}`}>
+                  {statusText}
+                </span>
+              )}
               {completed && (
                 <BadgeCheck
                   size={19}
@@ -113,6 +128,11 @@ export default function ProfilePage({
   const { member } = account;
   const tier = getTier(member.tier);
   const [copied, setCopied] = useState(false);
+  const [kycReturnView, setKycReturnView] = useState<ProfileView | null>(null);
+
+  const pendingDepositCount = (account.history ?? []).filter(
+    (entry) => (entry.kind === 'deposit' || entry.points > 0) && entry.status === 'pending',
+  ).length;
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -132,6 +152,19 @@ export default function ProfilePage({
     { label: 'Hạng thành viên', value: tier.status },
   ];
 
+  const kycStatusLabel =
+    account.kyc.status === 'verified'
+      ? 'Đã xác thực'
+      : account.kyc.status === 'pending'
+        ? 'Chờ duyệt'
+        : 'Chưa xác thực';
+  const kycStatusTone: 'success' | 'warn' | 'muted' =
+    account.kyc.status === 'verified'
+      ? 'success'
+      : account.kyc.status === 'pending'
+        ? 'warn'
+        : 'muted';
+
   const sections: { title: string; items: MenuItem[] }[] = [
     {
       title: 'Quản lý tài khoản',
@@ -141,6 +174,17 @@ export default function ProfilePage({
           icon: UserRound,
           completed: account.infoLocked || account.kyc.status === 'verified',
           onSelect: () => onViewChange('info'),
+        },
+        {
+          label: 'Định danh CCCD (KYC)',
+          icon: IdCard,
+          completed: account.kyc.status === 'verified',
+          statusText: kycStatusLabel,
+          statusTone: kycStatusTone,
+          onSelect: () => {
+            setKycReturnView(null);
+            onViewChange('kyc');
+          },
         },
         {
           label: 'Ví & Thẻ ngân hàng liên kết',
@@ -233,11 +277,26 @@ export default function ProfilePage({
             />
 
             <div className="relative flex items-start justify-between gap-2">
-              <span className="relative grid size-14 shrink-0 place-items-center rounded-full bg-[#eef4f8] text-lg font-semibold text-brand-deep ring-2 ring-white/80 sm:size-15 sm:text-xl">
+              <span
+                className={`relative grid size-14 shrink-0 place-items-center rounded-full bg-[#eef4f8] text-lg font-semibold text-brand-deep transition-all duration-300 sm:size-15 sm:text-xl ${
+                  account.isMemberActive
+                    ? 'ring-[2.5px] ring-emerald-400 shadow-[0_0_16px_rgba(16,185,129,0.75)]'
+                    : 'ring-2 ring-white/80'
+                }`}
+              >
                 {member.avatarUrl ? (
                   <img src={member.avatarUrl} alt="" className="size-full rounded-full object-cover" />
                 ) : (
                   initials(member.name)
+                )}
+                {account.isMemberActive && (
+                  <span
+                    aria-label="Đang hoạt động"
+                    className="pointer-events-none absolute -top-0.5 -right-0.5 flex size-3.5"
+                  >
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-80" />
+                    <span className="relative inline-flex size-3.5 rounded-full bg-[#22c55e] ring-2 ring-white shadow-[0_0_8px_rgba(34,197,94,0.95)]" />
+                  </span>
                 )}
                 <BadgeCheck
                   size={20}
@@ -319,6 +378,26 @@ export default function ProfilePage({
         </div>
       </main>
 
+      {view !== null && (
+      <Suspense
+        fallback={
+          <div className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-canvas px-6 text-center text-ink">
+            <div className="flex size-12 items-center justify-center rounded-2xl border border-brand/15 bg-white shadow-sm">
+              <img src="/assets/aistudio/IMG_1947_2786c707.png" alt="VinClub" className="size-8 rounded-lg object-contain" />
+            </div>
+            <Loader2 className="size-6 animate-spin text-brand" aria-hidden="true" />
+            <p className="text-xs font-semibold text-brand-deep">Đang tải trang VinClub...</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-brand/20 bg-white px-4 text-xs font-semibold text-brand shadow-xs transition hover:bg-mint active:scale-95"
+            >
+              <RefreshCw size={13} />
+              <span>Thử lại</span>
+            </button>
+          </div>
+        }
+      >
       {view === 'info' && (
         <PersonalInfoPage
           member={member}
@@ -329,10 +408,14 @@ export default function ProfilePage({
           onSave={account.updateInfo}
           onAvatarChange={account.updateAvatar}
           onOpenWallet={() => onViewChange('wallet')}
-          onOpenKyc={() => onViewChange('kyc')}
+          onOpenKyc={() => {
+            setKycReturnView('info');
+            onViewChange('kyc');
+          }}
           onNotify={onNotify}
           onOpenChat={onOpenChat}
           onBack={back}
+          isOnline={account.isMemberActive}
         />
       )}
       {view === 'kyc' && (
@@ -341,7 +424,7 @@ export default function ProfilePage({
           onSubmit={account.submitKyc}
           onReset={account.resetKyc}
           onNotify={onNotify}
-          onBack={() => onViewChange('info')}
+          onBack={() => onViewChange(kycReturnView)}
         />
       )}
       {view === 'wallet' && (
@@ -354,6 +437,7 @@ export default function ProfilePage({
           onLinkCard={() => onViewChange('link-card')}
           onTopUp={() => onViewChange('topup')}
           onWithdraw={() => onViewChange('withdraw')}
+          onOpenHistory={() => onViewChange('history')}
           onNotify={onNotify}
           onBack={back}
         />
@@ -361,6 +445,8 @@ export default function ProfilePage({
       {view === 'topup' && (
         <TopUpPage
           points={account.points}
+          pendingDepositCount={pendingDepositCount}
+          onOpenHistory={() => onViewChange('history')}
           onRequestTopUp={(message, meta) => {
             if (meta) {
               account.recordDepositRequest(
@@ -474,6 +560,8 @@ export default function ProfilePage({
           onNotify={onNotify}
           onBack={back}
         />
+      )}
+      </Suspense>
       )}
     </>
   );

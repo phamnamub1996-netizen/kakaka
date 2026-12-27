@@ -144,6 +144,19 @@ export function clearAppBadge(): void {
   }
 }
 
+export function setAppBadge(count: number): void {
+  if (typeof navigator === 'undefined') return;
+  const safeCount = Math.max(0, Math.floor(count));
+  if (safeCount <= 0) {
+    clearAppBadge();
+    return;
+  }
+  const nav = navigator as Navigator & { setAppBadge?: (contents?: number) => Promise<void> };
+  if (typeof nav.setAppBadge === 'function') {
+    void nav.setAppBadge(safeCount).catch(() => undefined);
+  }
+}
+
 export function registerAppServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return Promise.resolve(null);
