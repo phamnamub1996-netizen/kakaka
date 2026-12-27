@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   LayoutList,
   PlusCircle,
+  QrCode,
 } from 'lucide-react';
 import type { AppLanguage, HomeLayoutMode } from './types';
 import { COPY } from './i18n';
@@ -22,6 +23,7 @@ interface QuickMenuSheetProps {
   layoutMode: HomeLayoutMode;
   onToggleLayout: (mode: HomeLayoutMode) => void;
   onAddProperty: () => void;
+  onOpenQrStudio?: () => void;
   onOpenLayerStudio?: () => void;
   onExportCsv: () => void;
   onRunDailyInterest?: () => void;
@@ -38,6 +40,7 @@ export function QuickMenuSheet({
   layoutMode,
   onToggleLayout,
   onAddProperty,
+  onOpenQrStudio,
   onExportCsv,
   onRunDailyInterest,
   onRunContractPayouts,
@@ -94,6 +97,31 @@ export function QuickMenuSheet({
             </p>
           </div>
         </button>
+
+        {onOpenQrStudio && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenQrStudio();
+            }}
+            className="w-full min-h-[72px] p-4 rounded-[22px] bg-[#272846] hover:bg-[#31335A] active:scale-[0.98] border border-white/8 text-white flex items-center gap-3.5 text-left transition-all cursor-pointer touch-manipulation"
+          >
+            <span className="w-11 h-11 rounded-2xl bg-[#1BB97D]/18 text-[#1BB97D] flex items-center justify-center shrink-0">
+              <QrCode className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold">
+                {isVi ? 'Quét & Thay mã QR vào ảnh' : 'QR Scanner & Card Studio'}
+              </p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {isVi
+                  ? 'Quét camera, thay mã vào ảnh nền, chỉnh chữ và xuất PNG'
+                  : 'Scan via camera, replace QR on templates, and export PNG'}
+              </p>
+            </div>
+          </button>
+        )}
 
         {/* Quick VinClub Financial Operations */}
         {(onRunDailyInterest || onRunContractPayouts) && (

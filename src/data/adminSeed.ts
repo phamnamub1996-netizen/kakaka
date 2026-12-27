@@ -33,6 +33,7 @@ export interface VinClubSharedState {
   fundPackagesSeeded?: boolean;
   activeUserId: string;
   users: AdminUserRecord[];
+  deletedUserIds?: string[];
   projects: InvestmentProject[];
   projectsInitialized: boolean;
   projectStatuses: Record<string, boolean>;
@@ -353,6 +354,7 @@ export function createInitialSharedState(): VinClubSharedState {
     fundPackagesSeeded: true,
     activeUserId: 'u-nam',
     users: initialUsers,
+    deletedUserIds: [],
     projects: seededProjects,
     projectsInitialized: false,
     projectStatuses: buildDefaultProjectStatuses(seededProjects),

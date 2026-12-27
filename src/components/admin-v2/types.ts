@@ -13,7 +13,7 @@ export type PropertyType = Exclude<PropertyCategory, 'all'>;
 
 export type PropertyStatus = 'active' | 'pending' | 'rented' | 'draft';
 
-export type NavTab = 'home' | 'notifications' | 'messages' | 'settings';
+export type NavTab = 'home' | 'qr' | 'notifications' | 'messages' | 'settings';
 
 export type HomeLayoutMode = 'overview' | 'feed';
 

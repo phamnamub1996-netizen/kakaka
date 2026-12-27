@@ -4,10 +4,10 @@ import {
   LayoutList,
   Play,
   Plus,
+  QrCode,
   Search,
   SlidersHorizontal,
   X,
-  QrCode,
 } from 'lucide-react';
 import type { Account } from '../../hooks/useAccount';
 import { formatVnd } from '../../lib/format';
@@ -37,7 +37,11 @@ import {
 } from './PropertyCards';
 import { PropertyDetailSheet } from './PropertyDetailSheet';
 import { PropertyFormSheet } from './PropertyFormSheet';
-import { QrScanSection } from './QrScanSection';
+import {
+  QrStudioView,
+  type QrStudioActionRequest,
+  type QrStudioInitialIntent,
+} from './QrStudioView';
 import { QuickMenuSheet, type QuickBlueChecksState } from './QuickMenuSheet';
 import { SettingsView } from './SettingsView';
 import type {
@@ -224,6 +228,8 @@ export default function AdminPortalV2({
   const [layerStudioOpen, setLayerStudioOpen] = useState(false);
   const [studioProperty, setStudioProperty] = useState<PropertyItem | null>(null);
   const [interestBusy, setInterestBusy] = useState(false);
+  const [qrActionRequest, setQrActionRequest] = useState<QrStudioActionRequest | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
 
   // Persist local UI preferences cleanly
   useEffect(() => {
@@ -595,6 +601,18 @@ export default function AdminPortalV2({
     setProfileNavRequest(null);
   }, []);
 
+  const handleConsumeQrActionRequest = useCallback(() => {
+    setQrActionRequest(null);
+  }, []);
+
+  const handleOpenQrStudio = useCallback((intent?: QrStudioInitialIntent) => {
+    setActiveTab('qr');
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    if (intent) {
+      setQrActionRequest({ intent, nonce: Date.now() });
+    }
+  }, []);
+
   if (!open) return null;
 
   if (!account.isAdminAccess) {
@@ -864,6 +882,40 @@ export default function AdminPortalV2({
       });
     }
     onNotify(locked ? 'Đã vô hiệu hóa (khóa) tài khoản hội viên' : 'Đã mở khóa tài khoản hội viên');
+  };
+
+  const handleDeleteUser = async (userId: string): Promise<boolean> => {
+    const res = await admin.deleteUser(userId);
+    if (!res.ok) {
+      onNotify(res.error || 'Không thể xóa người dùng.');
+      return false;
+    }
+    if (activeConversationId === userId) {
+      setActiveConversationId(null);
+    }
+    if (profileNavRequest?.conversationId === userId) {
+      setProfileNavRequest(null);
+    }
+    seenUserIdsRef.current?.delete(userId);
+    setUiMeta((prev) => {
+      if (!(userId in prev.userNotes)) return prev;
+      const nextNotes = { ...prev.userNotes };
+      delete nextNotes[userId];
+      return { ...prev, userNotes: nextNotes };
+    });
+    setExternalNotifications((prev) =>
+      prev.filter(
+        (n) =>
+          n.newMemberUserId !== userId &&
+          !('conversationId' in n.target && n.target.conversationId === userId),
+      ),
+    );
+    onNotify(
+      `Đã xóa người dùng "${res.deletedName || userId}" khỏi ứng dụng${
+        res.synced ? ' & đồng bộ Firestore' : ''
+      }`,
+    );
+    return true;
   };
 
   const handleToggleKyc = async (userId: string, approve: boolean) => {
@@ -1209,56 +1261,71 @@ export default function AdminPortalV2({
       />
 
       {/* Main Scrollable Workspace */}
-      <main className="flex-1 min-w-0 overflow-y-auto overscroll-contain pb-28 lg:pb-10">
+      <main ref={mainScrollRef} className="flex-1 min-w-0 overflow-y-auto overscroll-contain pb-28 lg:pb-10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-[calc(env(safe-area-inset-top,0px)+1.25rem)] sm:pt-7 space-y-6">
-          {/* Top Greeting Header */}
-          <header className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-300/90">{t.greeting}</p>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white truncate">
-                {ADMIN_NAME}
-              </h1>
-            </div>
+          {/* Top Greeting Header (hidden on dedicated QR page for clean sub-page focus) */}
+          {activeTab !== 'qr' && (
+            <header className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-300/90">{t.greeting}</p>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white truncate">
+                  {ADMIN_NAME}
+                </h1>
+              </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={openAddForm}
-                className="hidden sm:inline-flex lg:hidden min-h-[44px] px-4 rounded-2xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-xs font-semibold items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t.addProperty}</span>
-              </button>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleOpenQrStudio()}
+                  title={t.nav.qr}
+                  aria-label={t.nav.qr}
+                  className="w-11 h-11 rounded-2xl bg-[#252642] hover:bg-[#313358] active:scale-95 text-[#7D74FF] hover:text-white border border-white/10 inline-flex items-center justify-center transition-all cursor-pointer touch-manipulation shrink-0"
+                >
+                  <QrCode className="w-5 h-5" aria-hidden="true" />
+                </button>
 
-              <a
-                href="/qr-studio/index.html#camera"
-                target="_blank"
-                rel="noopener"
-                aria-label={isVi ? 'Mở ứng dụng quét mã QR' : 'Open QR scanner app'}
-                className="h-12 px-4 rounded-2xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-sm font-bold inline-flex items-center gap-2 transition-colors touch-manipulation shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-              >
-                <QrCode className="w-5 h-5" aria-hidden="true" />
-                <span>QR</span>
-              </a>
+                <button
+                  type="button"
+                  onClick={openAddForm}
+                  className="hidden sm:inline-flex lg:hidden min-h-[44px] px-4 rounded-2xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-xs font-semibold items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t.addProperty}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('settings')}
-                aria-label="Admin Profile & Settings"
-                className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-white/15 hover:ring-[#584CF4] transition-all cursor-pointer touch-manipulation shrink-0"
-              >
-                <img
-                  src={ADMIN_AVATAR_URL}
-                  alt={ADMIN_NAME}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </button>
-            </div>
-          </header>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  aria-label="Admin Profile & Settings"
+                  className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-white/15 hover:ring-[#584CF4] transition-all cursor-pointer touch-manipulation shrink-0"
+                >
+                  <img
+                    src={ADMIN_AVATAR_URL}
+                    alt={ADMIN_NAME}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              </div>
+            </header>
+          )}
 
-          {/* QR scan section, opens the bundled QR studio */}
-          {activeTab === 'home' && <QrScanSection language={language} />}
+          {/* DEDICATED QR SCANNER & CARD STUDIO PAGE */}
+          {activeTab === 'qr' && (
+            <QrStudioView
+              language={language}
+              conversations={conversations}
+              onBack={() => setActiveTab('home')}
+              onOpenChat={(conversationId) => {
+                setActiveTab('messages');
+                handleSelectConversation(conversationId);
+              }}
+              onSendMessage={handleSendMessage}
+              onNotify={onNotify}
+              actionRequest={qrActionRequest}
+              onConsumeActionRequest={handleConsumeQrActionRequest}
+            />
+          )}
 
           {/* Live Admin KPI Strip */}
           {activeTab === 'home' && (
@@ -1523,6 +1590,7 @@ export default function AdminPortalV2({
               }
               onAdjustBalance={handleAdjustBalance}
               onToggleAccountLock={handleToggleAccountLock}
+              onDeleteUser={handleDeleteUser}
               onToggleKyc={handleToggleKyc}
               onUpdateUserTier={handleUpdateUserTier}
               onToggleDailyInterest={handleToggleDailyInterest}
@@ -1635,6 +1703,7 @@ export default function AdminPortalV2({
         layoutMode={layoutMode}
         onToggleLayout={setLayoutMode}
         onAddProperty={openAddForm}
+        onOpenQrStudio={() => handleOpenQrStudio()}
         onOpenLayerStudio={() => openStudioFor(null)}
         onExportCsv={handleExportCsv}
         onRunDailyInterest={() => void handleRunDailyInterest()}

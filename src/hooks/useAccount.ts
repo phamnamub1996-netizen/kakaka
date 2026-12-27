@@ -46,6 +46,7 @@ import {
 import { member as baseMember } from '../data/content.js';
 import {
   adminAuditLogsCollection,
+  adminDeleteUserDoc,
   adminSetUserAccountLockDoc,
   adminSetUserDailyInterestDoc,
   adminSetUserWithdrawLockDoc,
@@ -158,6 +159,45 @@ import type {
 
 const STORAGE_KEY = 'vinclub_shared_state_v1';
 const CHANNEL_NAME = 'vinclub-realtime-v1';
+
+const EMPTY_FALLBACK_USER: AdminUserRecord = {
+  id: '',
+  fullName: 'Khách VinClub',
+  username: '',
+  phone: '',
+  passwordMask: '',
+  referralCode: '',
+  registeredAt: '',
+  memberCode: 'VC-GUEST',
+  avatarUrl: null,
+  points: 0,
+  availableBalance: 0,
+  info: {
+    birthday: '',
+    gender: '',
+    phone: '',
+    cccd: '',
+    email: '',
+    address: '',
+    province: '',
+    occupation: '',
+  },
+  infoLocked: false,
+  hasWithdrawPin: false,
+  kyc: {
+    status: 'unverified',
+    frontImage: null,
+    backImage: null,
+    submittedAt: null,
+    approvedAt: null,
+  },
+  cards: [],
+  vouchers: [],
+  history: [],
+  investments: [],
+  signature: null,
+  signedContractIds: [],
+};
 
 function nowTimeStr(date = new Date()): string {
   const hh = String(date.getHours()).padStart(2, '0');
@@ -327,7 +367,17 @@ function normalizeState(raw: unknown): VinClubSharedState {
   if (!raw || typeof raw !== 'object') return fallback;
   const obj = raw as Partial<VinClubSharedState>;
   if (obj.currency !== 'VND') return fallback;
-  const rawUsers = Array.isArray(obj.users) && obj.users.length > 0 ? obj.users : fallback.users;
+  const deletedUserIds = Array.isArray(obj.deletedUserIds)
+    ? Array.from(
+        new Set(
+          obj.deletedUserIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0),
+        ),
+      ).slice(-500)
+    : [];
+  const deletedUserSet = new Set(deletedUserIds);
+  const rawUsers = Array.isArray(obj.users)
+    ? obj.users.filter((u) => u && typeof u.id === 'string' && !deletedUserSet.has(u.id))
+    : fallback.users.filter((u) => !deletedUserSet.has(u.id));
   const users = rawUsers.map((u) => {
     const safePoints =
       typeof u.points === 'number' && Number.isFinite(u.points)
@@ -407,8 +457,9 @@ function normalizeState(raw: unknown): VinClubSharedState {
   return {
     currency: 'VND',
     fundPackagesSeeded: true,
-    activeUserId: activeExists && obj.activeUserId ? obj.activeUserId : users[0].id,
+    activeUserId: activeExists && obj.activeUserId ? obj.activeUserId : (users[0]?.id ?? ''),
     users,
+    deletedUserIds,
     projects,
     projectsInitialized,
     projectStatuses,
@@ -798,11 +849,26 @@ export function useAccount() {
     };
 
     // 1. Hồ sơ thành viên hiện tại
+    let hadOwnProfileDoc = false;
     unsubs.push(
       onSnapshot(
         doc(db, 'users', uid),
         (snap) => {
-          if (!snap.exists()) return;
+          if (!snap.exists()) {
+            if (hadOwnProfileDoc && !isFirebaseAdmin) {
+              hadOwnProfileDoc = false;
+              remoteUserIdsRef.current.delete(uid);
+              commitShared((prev) => ({
+                ...prev,
+                users: prev.users.filter((u) => u.id !== uid),
+                cskhMessages: prev.cskhMessages.filter((m) => m.userId !== uid),
+              }));
+              setIsAuthenticated(false);
+              void firebaseSignOut().catch(() => undefined);
+            }
+            return;
+          }
+          hadOwnProfileDoc = true;
           const data = snap.data() as Record<string, unknown>;
           remoteUserIdsRef.current.add(uid);
           const hasUnsyncedLocal = readUnsyncedProfileUids().has(uid);
@@ -1084,12 +1150,15 @@ export function useAccount() {
         onSnapshot(
           query(collection(db, 'users'), limit(200)),
           (snap) => {
+            const prevRemoteIds = remoteUserIdsRef.current;
             const nextRemoteIds = new Set<string>([uid]);
             commitShared((prev) => {
+              const deletedSet = new Set(prev.deletedUserIds ?? []);
               const prevById = new Map(prev.users.map((u) => [u.id, u]));
               const remoteUsers: AdminUserRecord[] = [];
               snap.docs.forEach((d) => {
                 nextRemoteIds.add(d.id);
+                deletedSet.delete(d.id);
                 remoteUsers.push(
                   firestoreDocToAdminUser(
                     d.id,
@@ -1098,10 +1167,32 @@ export function useAccount() {
                   ),
                 );
               });
-              const localDemoUsers = prev.users.filter((u) => !nextRemoteIds.has(u.id));
+              const removedRemoteIds = new Set<string>();
+              prevRemoteIds.forEach((id) => {
+                if (id !== uid && !nextRemoteIds.has(id)) {
+                  removedRemoteIds.add(id);
+                }
+              });
+              const localDemoUsers = prev.users.filter(
+                (u) =>
+                  !nextRemoteIds.has(u.id) &&
+                  !removedRemoteIds.has(u.id) &&
+                  !deletedSet.has(u.id),
+              );
+              const nextCskh =
+                removedRemoteIds.size > 0
+                  ? prev.cskhMessages.filter((m) => !removedRemoteIds.has(m.userId))
+                  : prev.cskhMessages;
+              const nextUnread = { ...prev.cskhUnreadByAdmin };
+              removedRemoteIds.forEach((id) => {
+                delete nextUnread[id];
+              });
               return {
                 ...prev,
                 users: [...remoteUsers, ...localDemoUsers],
+                deletedUserIds: Array.from(deletedSet),
+                cskhMessages: nextCskh,
+                cskhUnreadByAdmin: nextUnread,
               };
             });
             remoteUserIdsRef.current = nextRemoteIds;
@@ -1298,7 +1389,10 @@ export function useAccount() {
   );
 
   const activeUser = useMemo(
-    () => shared.users.find((u) => u.id === shared.activeUserId) ?? shared.users[0],
+    () =>
+      shared.users.find((u) => u.id === shared.activeUserId) ??
+      shared.users[0] ??
+      EMPTY_FALLBACK_USER,
     [shared.users, shared.activeUserId],
   );
 
@@ -5043,6 +5137,74 @@ export function useAccount() {
           }
         }
         return { ok: true, synced: false };
+      },
+
+      deleteUser: async (
+        userId: string,
+      ): Promise<{ ok: boolean; synced: boolean; deletedName?: string; error?: string }> => {
+        const target = sharedRef.current.users.find((u) => u.id === userId);
+        if (!target) {
+          return { ok: false, synced: false, error: 'Không tìm thấy tài khoản người dùng.' };
+        }
+        if (firebaseUser && isFirebaseAdmin && userId === firebaseUser.uid) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Không thể xóa tài khoản Quản trị viên đang đăng nhập.',
+          };
+        }
+
+        const wasRemote = remoteUserIdsRef.current.has(userId);
+        let synced = false;
+
+        if (isFirebaseAdmin && wasRemote) {
+          try {
+            await adminDeleteUserDoc(userId);
+            synced = true;
+          } catch (error) {
+            return {
+              ok: false,
+              synced: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể xóa tài khoản người dùng trên Firestore.',
+            };
+          }
+        }
+
+        if (wasRemote) {
+          remoteUserIdsRef.current.delete(userId);
+          setRemoteUserIds(Array.from(remoteUserIdsRef.current));
+        }
+
+        commitShared((prev) => {
+          const remainingUsers = prev.users.filter((u) => u.id !== userId);
+          const nextUnread = { ...prev.cskhUnreadByAdmin };
+          delete nextUnread[userId];
+          const nextDeleted = Array.from(new Set([...(prev.deletedUserIds ?? []), userId])).slice(
+            -500,
+          );
+          return {
+            ...prev,
+            activeUserId:
+              prev.activeUserId === userId ? (remainingUsers[0]?.id ?? '') : prev.activeUserId,
+            users: remainingUsers,
+            deletedUserIds: nextDeleted,
+            cskhMessages: prev.cskhMessages.filter((m) => m.userId !== userId),
+            cskhUnreadByAdmin: nextUnread,
+            directMessages: prev.directMessages.filter((m) => m.targetUserId !== userId),
+          };
+        });
+
+        recordAdminAudit({
+          action: 'delete_user',
+          targetUserId: userId,
+          targetLabel: target.fullName,
+          summary: `Xóa vĩnh viễn người dùng ${target.fullName} (${target.memberCode}${target.phone ? ` · ${target.phone}` : ''})`,
+        });
+
+        return { ok: true, synced, deletedName: target.fullName };
       },
 
       setUserWithdrawLock: async (

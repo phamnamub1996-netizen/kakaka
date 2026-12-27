@@ -1,4 +1,4 @@
-import { Bell, Home, Layers, MessageCircle, Plus, Settings } from 'lucide-react';
+import { Bell, Home, Layers, MessageCircle, Plus, QrCode, Settings } from 'lucide-react';
 import type { AppLanguage, NavTab } from './types';
 import { ADMIN_AVATAR_URL, ADMIN_NAME, COPY } from './i18n';
 
@@ -43,6 +43,7 @@ export function BottomNav({
 
   const navItems: { id: NavTab; label: string; icon: typeof Home }[] = [
     { id: 'home', label: t.nav.home, icon: Home },
+    { id: 'qr', label: t.nav.qr, icon: QrCode },
     { id: 'notifications', label: t.nav.notifications, icon: Bell },
     { id: 'messages', label: t.nav.messages, icon: MessageCircle },
     { id: 'settings', label: t.nav.settings, icon: Settings },

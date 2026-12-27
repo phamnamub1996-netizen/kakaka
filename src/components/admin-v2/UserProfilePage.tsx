@@ -58,6 +58,7 @@ interface UserProfilePageProps {
     reason: string,
   ) => Promise<void> | void;
   onToggleAccountLock: (userId: string, locked: boolean) => Promise<void> | void;
+  onDeleteUser?: (userId: string) => Promise<boolean> | boolean;
   onToggleKyc: (userId: string, approve: boolean) => Promise<void> | void;
   onUpdateUserTier: (userId: string, tier: CardTier | 'auto') => Promise<void> | void;
   onToggleDailyInterest: (userId: string, enabled: boolean) => Promise<void> | void;
@@ -100,6 +101,7 @@ export function UserProfilePage({
   onSaveAdminNote,
   onAdjustBalance,
   onToggleAccountLock,
+  onDeleteUser,
   onToggleKyc,
   onUpdateUserTier,
   onToggleDailyInterest,
@@ -146,6 +148,7 @@ export function UserProfilePage({
   const [showTierSelector, setShowTierSelector] = useState(false);
   const [showKycImages, setShowKycImages] = useState(kyc?.status === 'pending');
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const formatBalanceVnd = (amount: number) =>
     `${new Intl.NumberFormat('vi-VN').format(amount)} đ`;
@@ -528,9 +531,9 @@ export function UserProfilePage({
             )}
           </div>
 
-          {/* 3 Compact Action Buttons: Cộng, Trừ, Vô hiệu hóa */}
+          {/* 4 Compact Action Buttons: Cộng, Trừ, Vô hiệu hóa, Xóa */}
           <div className="space-y-2.5">
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className={`grid gap-2.5 ${onDeleteUser ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
               <button
                 type="button"
                 data-user-hook="balance_add"
@@ -588,6 +591,19 @@ export function UserProfilePage({
                       : 'Disable'}
                 </span>
               </button>
+
+              {onDeleteUser && (
+                <button
+                  type="button"
+                  data-user-hook="account_delete"
+                  disabled={busyAction}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer touch-manipulation whitespace-nowrap bg-[#F46B5B]/15 hover:bg-[#F46B5B] border border-[#F46B5B]/45 text-[#F46B5B] hover:text-white"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>{isVi ? 'Xóa tài khoản' : 'Delete User'}</span>
+                </button>
+              )}
             </div>
 
             {balanceActionMode && (
@@ -1415,6 +1431,93 @@ export function UserProfilePage({
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[85dvh] rounded-2xl object-contain shadow-2xl"
           />
+        </div>
+      )}
+
+      {/* Permanent Delete User Confirmation Modal */}
+      {confirmDeleteOpen && onDeleteUser && (
+        <div
+          className="fixed inset-0 z-[85] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isVi ? 'Xác nhận xóa người dùng' : 'Confirm delete user'}
+          onClick={() => {
+            if (!busyAction) setConfirmDeleteOpen(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-[24px] bg-[#21223B] border border-[#F46B5B]/35 p-5 space-y-4 shadow-2xl animate-scale-up"
+          >
+            <div className="flex items-start gap-3">
+              <span className="w-11 h-11 rounded-2xl bg-[#F46B5B]/20 text-[#F46B5B] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-white">
+                  {isVi ? 'Xóa vĩnh viễn người dùng?' : 'Permanently delete user?'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  {isVi
+                    ? `Tài khoản ${conversation.userName} (${profile.userCode}) cùng lịch sử chat và thông báo riêng sẽ bị xóa khỏi ứng dụng.`
+                    : `Account ${conversation.userName} (${profile.userCode}) and its chat history will be removed from the app.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#191930] border border-white/8 px-3.5 py-2.5 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{isVi ? 'Hội viên' : 'Member'}</span>
+                <span className="font-semibold text-white truncate">{conversation.userName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{isVi ? 'Số điện thoại' : 'Phone'}</span>
+                <span className="font-mono text-slate-200">{conversation.userPhone}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{isVi ? 'Số dư hiện tại' : 'Balance'}</span>
+                <span className="font-mono font-bold text-[#1BB97D]">
+                  {formatBalanceVnd(balance)}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setConfirmDeleteOpen(false)}
+                className="min-h-[44px] rounded-xl bg-[#2B2D4E] hover:bg-[#383B66] text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                {isVi ? 'Hủy' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={async () => {
+                  setBusyAction(true);
+                  try {
+                    const ok = await onDeleteUser(conversation.id);
+                    if (ok) {
+                      setConfirmDeleteOpen(false);
+                      onBack();
+                    }
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="min-h-[44px] rounded-xl bg-[#F46B5B] hover:bg-[#FF7D6E] text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              >
+                {busyAction
+                  ? isVi
+                    ? 'Đang xóa...'
+                    : 'Deleting...'
+                  : isVi
+                    ? 'Xác nhận xóa'
+                    : 'Delete User'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -57,6 +57,7 @@ export const COPY: Record<
     sqftUnit: string;
     nav: {
       home: string;
+      qr: string;
       notifications: string;
       studio: string;
       messages: string;
@@ -116,6 +117,7 @@ export const COPY: Record<
     sqftUnit: 'phút',
     nav: {
       home: 'Trang chủ',
+      qr: 'Quét mã QR',
       notifications: 'Thông báo',
       studio: 'Tác vụ',
       messages: 'Tin nhắn',
@@ -174,6 +176,7 @@ export const COPY: Record<
     sqftUnit: 'min',
     nav: {
       home: 'Home',
+      qr: 'QR Studio',
       notifications: 'Alerts',
       studio: 'Actions',
       messages: 'Messages',

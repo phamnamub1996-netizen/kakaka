@@ -43,6 +43,7 @@ interface MessagesViewProps {
   onSaveUserAdminNote: (conversationId: string, note: string) => void;
   onAdjustBalance: (userId: string, deltaVnd: number, reason: string) => Promise<void> | void;
   onToggleAccountLock: (userId: string, locked: boolean) => Promise<void> | void;
+  onDeleteUser: (userId: string) => Promise<boolean> | boolean;
   onToggleKyc: (userId: string, approve: boolean) => Promise<void> | void;
   onUpdateUserTier: (userId: string, tier: CardTier | 'auto') => Promise<void> | void;
   onToggleDailyInterest: (userId: string, enabled: boolean) => Promise<void> | void;
@@ -95,6 +96,7 @@ export function MessagesView({
   onSaveUserAdminNote,
   onAdjustBalance,
   onToggleAccountLock,
+  onDeleteUser,
   onToggleKyc,
   onUpdateUserTier,
   onToggleDailyInterest,
@@ -142,6 +144,8 @@ export function MessagesView({
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
   const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [deleteTargetConv, setDeleteTargetConv] = useState<ChatConversation | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -524,6 +528,18 @@ export function MessagesView({
                       <UserRound className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">{isVi ? 'Hồ sơ' : 'Profile'}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteTargetConv(conv);
+                      }}
+                      aria-label={isVi ? `Xóa người dùng ${conv.userName}` : `Delete ${conv.userName}`}
+                      title={isVi ? 'Xóa người dùng' : 'Delete user'}
+                      className="w-9 h-9 rounded-xl bg-[#1D1E36] hover:bg-[#F46B5B]/20 text-slate-400 hover:text-[#F46B5B] flex items-center justify-center cursor-pointer transition-colors touch-manipulation"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                     {conv.unreadCount > 0 && (
                       <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#F46B5B] text-[11px] font-mono font-bold text-white flex items-center justify-center tabular-nums">
                         {conv.unreadCount}
@@ -828,6 +844,13 @@ export function MessagesView({
           onSaveAdminNote={onSaveUserAdminNote}
           onAdjustBalance={onAdjustBalance}
           onToggleAccountLock={onToggleAccountLock}
+          onDeleteUser={async (uid) => {
+            const ok = await onDeleteUser(uid);
+            if (ok) {
+              setViewingProfile(false);
+            }
+            return ok;
+          }}
           onToggleKyc={onToggleKyc}
           onUpdateUserTier={onUpdateUserTier}
           onToggleDailyInterest={onToggleDailyInterest}
@@ -1087,6 +1110,95 @@ export function MessagesView({
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[85dvh] rounded-2xl object-contain"
           />
+        </div>
+      )}
+
+      {/* Confirm Delete User Modal (from Member List) */}
+      {deleteTargetConv && (
+        <div
+          className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isVi ? 'Xác nhận xóa người dùng' : 'Confirm delete user'}
+          onClick={() => {
+            if (!deletingUser) setDeleteTargetConv(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-[24px] bg-[#21223B] border border-[#F46B5B]/35 p-5 space-y-4 shadow-2xl animate-scale-up"
+          >
+            <div className="flex items-start gap-3">
+              <span className="w-11 h-11 rounded-2xl bg-[#F46B5B]/20 text-[#F46B5B] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-white">
+                  {isVi ? 'Xóa vĩnh viễn người dùng?' : 'Permanently delete user?'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  {isVi
+                    ? `Tài khoản ${deleteTargetConv.userName} (${deleteTargetConv.profile.userCode}) cùng lịch sử chat và thông báo riêng sẽ bị xóa khỏi ứng dụng.`
+                    : `Account ${deleteTargetConv.userName} (${deleteTargetConv.profile.userCode}) and its chat history will be removed from the app.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#191930] border border-white/8 px-3.5 py-2.5 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{isVi ? 'Hội viên' : 'Member'}</span>
+                <span className="font-semibold text-white truncate">{deleteTargetConv.userName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{isVi ? 'Số điện thoại' : 'Phone'}</span>
+                <span className="font-mono text-slate-200">{deleteTargetConv.userPhone}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{isVi ? 'Số dư' : 'Balance'}</span>
+                <span className="font-mono font-bold text-[#1BB97D]">
+                  {new Intl.NumberFormat('vi-VN').format(deleteTargetConv.profile.balance ?? 0)} đ
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={deletingUser}
+                onClick={() => setDeleteTargetConv(null)}
+                className="min-h-[44px] rounded-xl bg-[#2B2D4E] hover:bg-[#383B66] text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                {isVi ? 'Hủy' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingUser}
+                onClick={async () => {
+                  setDeletingUser(true);
+                  try {
+                    const ok = await onDeleteUser(deleteTargetConv.id);
+                    if (ok) {
+                      setDeleteTargetConv(null);
+                    }
+                  } finally {
+                    setDeletingUser(false);
+                  }
+                }}
+                className="min-h-[44px] rounded-xl bg-[#F46B5B] hover:bg-[#FF7D6E] text-xs font-bold text-white cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+              >
+                {deletingUser && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {deletingUser
+                    ? isVi
+                      ? 'Đang xóa...'
+                      : 'Deleting...'
+                    : isVi
+                      ? 'Xác nhận xóa'
+                      : 'Delete User'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

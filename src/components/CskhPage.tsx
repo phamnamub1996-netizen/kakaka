@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import { ChevronLeft, ImagePlus, Send, X } from 'lucide-react';
 import { compressProjectImage } from '../lib/imageCompress';
 import type { CskhChatImage, CskhChatMessage } from '../types';
-import CskhRobot from './CskhRobot.jsx';
 
 const THEME_WAVE_ART = '/assets/aistudio/0B1E7CB3-9131-453B-8E4D-CC8333EAD6C7_4205455e.jpeg';
+const CSKH_AVATAR_URL = '/assets/aistudio/B0B8A070-2233-4FAA-AF5A-7DF2D129634C_996fdb69.jpeg';
 
 interface ChatImage {
   id: string;
@@ -304,8 +304,12 @@ export default function CskhPage({
             </button>
 
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-white shadow-sm">
-                <CskhRobot className="size-8" />
+              <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white shadow-sm ring-1 ring-white/40">
+                <img
+                  src={CSKH_AVATAR_URL}
+                  alt="Chăm sóc khách hàng"
+                  className="size-full object-cover object-top"
+                />
               </span>
               <div className="min-w-0 flex-1">
                 <h1
@@ -316,9 +320,7 @@ export default function CskhPage({
                   Chăm sóc khách hàng
                 </h1>
                 <p className="truncate text-[clamp(0.68rem,2.9vw,0.75rem)] leading-tight text-white/85">
-                  {isLiveMode
-                    ? 'Trực tuyến 24/7 · Tự động xóa 1 chiều sau 10 phút rời khung chat'
-                    : 'Trợ lý hỗ trợ VinClub'}
+                  Trực Tuyến 24/7
                 </p>
               </div>
             </div>

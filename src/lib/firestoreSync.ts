@@ -11,6 +11,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
@@ -572,6 +573,28 @@ export async function adminSetUserWithdrawLockDoc(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteUserDoc(uid: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  // Best-effort cleanup of personal directMessages targeted exclusively at this user
+  try {
+    const dmSnap = await getDocs(
+      query(collection(db, 'directMessages'), where('targetUserId', '==', uid), limit(100)),
+    );
+    if (!dmSnap.empty) {
+      const batch = writeBatch(db);
+      dmSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+  } catch {
+    // Non-fatal: parent user doc is already deleted
   }
 }
 
