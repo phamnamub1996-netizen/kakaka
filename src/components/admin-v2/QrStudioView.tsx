@@ -1268,42 +1268,42 @@ export function QrStudioView({
             <button
               type="button"
               onClick={() => void openCameraScanner()}
-              className="min-h-[42px] px-2 rounded-xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
+              className="min-h-[56px] sm:min-h-[42px] px-1 sm:px-2 rounded-xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
             >
               <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{isVi ? 'Quét QR' : 'Scan'}</span>
+              <span className="max-w-full truncate">{isVi ? 'Quét QR' : 'Scan'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => qrFileInputRef.current?.click()}
-              className="min-h-[42px] px-2 rounded-xl bg-[#2A2C4C] hover:bg-[#34365E] text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
+              className="min-h-[56px] sm:min-h-[42px] px-1 sm:px-2 rounded-xl bg-[#2A2C4C] hover:bg-[#34365E] text-slate-100 text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5 text-[#7D74FF] shrink-0" aria-hidden="true" />
-              <span className="truncate">{isVi ? 'Ảnh mã' : 'Upload'}</span>
+              <span className="max-w-full truncate">{isVi ? 'Ảnh mã' : 'Upload'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => bgFileInputRef.current?.click()}
-              className="min-h-[42px] px-2 rounded-xl bg-[#2A2C4C] hover:bg-[#34365E] text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
+              className="min-h-[56px] sm:min-h-[42px] px-1 sm:px-2 rounded-xl bg-[#2A2C4C] hover:bg-[#34365E] text-slate-100 text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap"
             >
               <ImagePlus className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
-              <span className="truncate">{isVi ? 'Đổi nền' : 'BG'}</span>
+              <span className="max-w-full truncate">{isVi ? 'Đổi nền' : 'BG'}</span>
             </button>
 
             <button
               type="button"
               aria-pressed={editMode}
               onClick={() => setEditMode((prev) => !prev)}
-              className={`min-h-[42px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap ${
+              className={`min-h-[56px] sm:min-h-[42px] px-1 sm:px-2 rounded-xl text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer touch-manipulation whitespace-nowrap ${
                 editMode
                   ? 'bg-[#F46B5B] text-white'
                   : 'bg-[#2A2C4C] hover:bg-[#34365E] text-slate-100'
               }`}
             >
               <Move className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">
+              <span className="max-w-full truncate">
                 {editMode ? (isVi ? 'Xong' : 'Done') : isVi ? 'Vị trí' : 'Move'}
               </span>
             </button>
@@ -2153,19 +2153,19 @@ export function QrStudioView({
         </div>
       </div>
 
-      {/* Live Camera QR Scanner Modal */}
+      {/* Live Camera QR Scanner: fixed full screen on phones, centered card on desktop */}
       {cameraOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={isVi ? 'Quét mã QR bằng camera' : 'Scan QR with camera'}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-fade-in"
+          className="fixed inset-0 z-50 h-dvh overflow-hidden overscroll-none touch-none bg-[#0C0D1A] lg:h-auto lg:flex lg:items-center lg:justify-center lg:bg-black/75 lg:backdrop-blur-sm lg:p-4 animate-fade-in"
         >
-          <div className="w-full max-w-sm rounded-[24px] bg-[#21223B] border border-white/10 p-4 space-y-3.5 shadow-2xl animate-scale-up">
-            <div className="flex items-center justify-between gap-2">
+          <div className="relative w-full h-full flex flex-col lg:block lg:h-auto lg:max-w-sm lg:rounded-[24px] lg:bg-[#21223B] lg:border lg:border-white/10 lg:p-4 lg:space-y-3.5 lg:shadow-2xl animate-scale-up">
+            <div className="relative z-10 flex items-center justify-between gap-2 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-3 pl-[calc(env(safe-area-inset-left,0px)+1rem)] pr-[calc(env(safe-area-inset-right,0px)+1rem)] lg:p-0">
               <div className="flex items-center gap-2">
                 <QrCode className="w-4 h-4 text-[#7D74FF]" aria-hidden="true" />
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-base lg:text-sm font-bold text-white">
                   {isVi ? 'Quét mã QR' : 'Scan QR Code'}
                 </h3>
               </div>
@@ -2173,28 +2173,28 @@ export function QrStudioView({
                 type="button"
                 onClick={stopCamera}
                 aria-label={isVi ? 'Đóng camera' : 'Close camera'}
-                className="w-9 h-9 rounded-xl bg-[#2D2F52] hover:bg-[#3A3C68] text-white flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 lg:w-9 lg:h-9 rounded-xl bg-[#2D2F52] hover:bg-[#3A3C68] text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {cameraLiveAvailable && (
-              <div className="relative rounded-2xl overflow-hidden bg-black aspect-[4/3]">
+              <div className="absolute inset-0 overflow-hidden bg-black lg:relative lg:inset-auto lg:rounded-2xl lg:aspect-[4/3]">
                 <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
-                <div className="absolute inset-[14%] rounded-2xl border-2 border-[#1BB97D] shadow-[0_0_0_9999px_rgba(12,13,26,0.45)] pointer-events-none" />
+                <div className="absolute inset-0 m-auto w-[min(74vw,46dvh)] h-[min(74vw,46dvh)] rounded-2xl border-2 lg:inset-[14%] lg:m-0 lg:w-auto lg:h-auto border-[#1BB97D] shadow-[0_0_0_100vmax_rgba(12,13,26,0.65)] lg:shadow-[0_0_0_9999px_rgba(12,13,26,0.45)] pointer-events-none" />
               </div>
             )}
 
-            <p role="status" className="text-xs font-medium text-slate-200 text-center">
+            <p role="status" className="relative z-10 mt-auto px-4 text-sm lg:mt-0 lg:px-0 lg:text-xs font-medium text-slate-200 text-center">
               {cameraStatus}
             </p>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="relative z-10 grid grid-cols-2 gap-2 w-full max-w-md mx-auto px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] lg:max-w-none lg:p-0">
               <button
                 type="button"
                 onClick={() => cameraCaptureInputRef.current?.click()}
-                className="min-h-[44px] px-3 rounded-xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="min-h-[48px] lg:min-h-[44px] px-3 rounded-xl bg-[#584CF4] hover:bg-[#665BFF] text-white text-sm lg:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-4 h-4" aria-hidden="true" />
                 <span>{isVi ? 'Chụp ảnh QR' : 'Take Photo'}</span>
@@ -2203,7 +2203,7 @@ export function QrStudioView({
               <button
                 type="button"
                 onClick={stopCamera}
-                className="min-h-[44px] px-3 rounded-xl bg-[#2B2D4E] hover:bg-[#373963] text-slate-100 text-xs font-semibold cursor-pointer"
+                className="min-h-[48px] lg:min-h-[44px] px-3 rounded-xl bg-[#2B2D4E] hover:bg-[#373963] text-slate-100 text-sm lg:text-xs font-semibold cursor-pointer"
               >
                 {isVi ? 'Đóng' : 'Close'}
               </button>
