@@ -153,6 +153,7 @@ dialog img{max-width:100%;max-height:60vh;display:block;margin:12px auto;-webkit
   <div style="position:absolute;inset:12%;border:3px solid #b8f5d0;border-radius:18px;pointer-events:none"></div></div>
   <p id="camt" role="status" style="margin:12px 0;font-weight:600">Đang mở camera</p>
   <label class="btn pri" for="shot" id="shotl" style="width:100%;margin-bottom:10px">Chụp ảnh mã QR<input id="shot" type="file" accept="image/*" capture="environment" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+  <button id="camr" type="button" hidden style="width:100%;margin-bottom:10px">Thử lại camera</button>
   <button id="camx" type="button" style="width:100%">Đóng</button>
 </dialog>
 
@@ -576,24 +577,26 @@ async function apply(im,r){
   fields();draw();keep();
 }
 /* quét trực tiếp; nơi không cho dùng camera thì chuyển sang chụp ảnh */
+const camErr=e=>({NotAllowedError:'Camera đang bị chặn. Hãy cho phép camera trong cài đặt trình duyệt rồi bấm Thử lại, hoặc chụp ảnh mã QR.',NotFoundError:'Không tìm thấy camera trên máy này. Bạn có thể chụp hoặc chọn ảnh mã QR.',NotReadableError:'Camera đang được ứng dụng khác dùng. Hãy đóng ứng dụng đó rồi bấm Thử lại.'})[e&&e.name]||'Không mở được camera. Hãy bấm Thử lại, hoặc chụp ảnh mã QR.';
 let stream=null,noLive=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia),run=0;
 function stopCam(){run++;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('vid').srcObject=null;if($('cam').open)$('cam').close()}
 $('camx').onclick=stopCam;$('cam').addEventListener('cancel',e=>{e.preventDefault();stopCam()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)stopCam()});
+$('camr').onclick=()=>$('camb').click();
 $('camb').onclick=async()=>{
   if(noLive)return $('shot').click();
-  const me=++run,v=$('vid');$('live').hidden=false;$('shotl').hidden=true;$('camt').textContent='Đang mở camera';$('cam').showModal();
+  const me=++run,v=$('vid');$('live').hidden=false;$('shotl').hidden=$('camr').hidden=true;$('camt').textContent='Đang mở camera';if(!$('cam').open)$('cam').showModal();
   let st;try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}})}catch(e){
-    if(me!==run)return;noLive=true;$('live').hidden=true;$('shotl').hidden=false;
-    $('camt').textContent='Không quét trực tiếp được ở đây. Hãy chụp ảnh mã QR, ứng dụng sẽ tự đọc.';return}
+    if(me!==run)return;$('live').hidden=true;$('shotl').hidden=$('camr').hidden=false;
+    $('camt').textContent=camErr(e);return}
   if(me!==run)return st.getTracks().forEach(t=>t.stop());
   stream=st;v.srcObject=st;try{await v.play()}catch(e){}
   $('camt').textContent='Đưa mã QR vào khung, giữ cả tên và số tài khoản trong hình';
-  let seen='',hits=0;
+  let seen='',hits=0,far=false;
   const tick=()=>{
     if(me!==run)return;
     if(v.videoWidth){
-      const c=mk(v.videoWidth,v.videoHeight);c.getContext('2d').drawImage(v,0,0);const r=scan(c,[800]);
+      const c=mk(v.videoWidth,v.videoHeight);c.getContext('2d').drawImage(v,0,0);const r=scan(c,[far?1600:800]);far=!far; // xen kẽ cỡ lớn để đọc được mã nhỏ hoặc ở xa
       if(r&&r.data){hits=r.data===seen?hits+1:1;seen=r.data;if(hits>1){stopCam();say('Đã quét mã');return apply(c,r)}} // đọc giống nhau hai lần mới nhận
     }
     setTimeout(tick,120);

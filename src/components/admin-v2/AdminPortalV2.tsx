@@ -1231,7 +1231,7 @@ export default function AdminPortalV2({
               </button>
 
               <a
-                href="/qr-studio/index.html"
+                href="/qr-studio/index.html#camera"
                 target="_blank"
                 rel="noopener"
                 aria-label={isVi ? 'Mở ứng dụng quét mã QR' : 'Open QR scanner app'}
