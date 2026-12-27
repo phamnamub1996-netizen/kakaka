@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Thay mã QR vào ảnh</title>
+<meta name="claude:search" content="Công cụ thay mã QR trong ảnh nền có sẵn. Người dùng quét mã QR bằng camera hoặc tải ảnh mã lên, trang tự gắn mã vào khung có sẵn của ảnh nền và ghi ngân hàng, tên, số tài khoản bên dưới. Ảnh nền có thể thay bằng ảnh riêng, mã và chữ cũ được tự tìm và xoá. Kéo thả để chỉnh vị trí, đổi màu và phông chữ, kiểm tra mã quét được, lưu ảnh PNG. QR code replacer, VietQR card editor. Nền trắng, chữ đen, mảng xanh bạc hà.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;700&family=Montserrat:wght@400;600;700&family=Playfair+Display:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0d0c);--ink:light-dark(#0c0f0e,#f1f5f3);--dim:light-dark(#4d5653,#a9b4b0);--line:light-dark(#d5dbd8,#2f3735);--field:light-dark(#f3f6f4,#171b1a);--stage:light-dark(#b8f5d0,#12402a);--on:light-dark(#0c0f0e,#eafff2);--bad:light-dark(#b3261e,#ff9d94)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--bg:#191930;--ink:#fff;--dim:#a9acc8;--line:#3a3c62;--field:#252642;--stage:#21223b;--on:#fff}
+[data-theme=dark] .pri{background:#584cf4;border-color:#584cf4;color:#fff}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Be Vietnam Pro",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(24px,5vw,34px);line-height:1.1;margin:0;font-weight:700;letter-spacing:-.02em}
+h2{font-size:18px;margin:0 0 12px;font-weight:700}
+p{margin:0}
+button,.btn{font-family:inherit;font-size:16px;font-weight:600;line-height:1.2;min-height:46px;padding:10px 18px;border-radius:10px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-align:center}
+.pri{background:var(--ink);color:var(--bg)}
+:focus-visible,.btn:focus-within{outline:3px solid light-dark(#0a8f4b,#5fe39a);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr)}
+.stage{background:var(--stage);color:var(--on);padding:12px 16px;position:sticky;top:0;z-index:5;display:grid;gap:8px;justify-items:center}
+#wrap{position:relative;line-height:0;touch-action:pan-y}
+#cv{max-width:100%;max-height:43vh;width:auto;height:auto;display:block;box-shadow:0 6px 22px #0003}
+.ob{position:absolute;border:1.5px dashed transparent;touch-action:none;cursor:move;padding:0}
+.show .ob{border-color:#ff2e63;background:#ff2e6314}
+.show .ob.er{border-color:#fff;background:#0002;outline:1px dashed #000}
+.ob i{position:absolute;right:-13px;bottom:-13px;width:26px;height:26px;border-radius:50%;background:#ff2e63;border:3px solid #fff;display:none;cursor:nwse-resize;touch-action:none}
+.show .ob.sel i{display:block}.show .ob.sel{border-style:solid;z-index:2}.ob.er i{background:#111}
+#stat{font-size:14px;line-height:1.35;font-weight:600;text-align:center;min-height:19px}
+.top{padding:18px 16px 14px;display:grid;gap:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.row>*{flex:1 1 140px}
+.panel{padding:0 16px 110px;display:grid;gap:26px;align-content:start}
+@media(max-width:859px){body:has(#mbank input:focus,textarea:focus,#lines input:focus) #cv{max-height:22vh}}
+@media(min-width:860px){
+main{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100vh}
+.stage{grid-column:1;grid-row:1/span 2;height:100vh;align-content:center;padding:24px}
+#cv{max-height:84vh}.top{padding:32px 32px 20px}.panel{padding:0 32px 110px}}
+</style>
+<main>
+<section class="stage" aria-label="Ảnh xem trước">
+  <div id="wrap"><canvas id="cv" width="900" height="1400"></canvas><div id="obs"></div></div>
+  <p id="stat" role="status">Đang mở ảnh mẫu</p>
+</section>
+<header class="top">
+  <h1>Thay mã QR vào ảnh</h1>
+  <div class="row">
+    <button class="pri" id="camb" type="button" style="min-height:56px;font-size:18px">Quét mã QR</button>
+    <label class="btn" for="fqr" style="min-height:56px;font-size:18px">Tải ảnh mã lên<input id="fqr" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+  </div>
+  <div id="ask" hidden style="border:2px solid var(--ink);border-radius:12px;padding:14px;display:grid;gap:8px">
+    <label class="f" style="font-size:16px">Tên người nhận<input id="askn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Nhập tên chủ tài khoản"></label>
+    <p class="note">Mã này chỉ có ngân hàng, số tài khoản, số tiền và nội dung, không có tên người nhận. Nhập một lần, lần sau quét cùng số tài khoản sẽ tự điền.</p>
+    <button type="button" id="askb">Xong</button>
+  </div>
+  <p id="samp" style="font-size:15px">Mã được gắn vào khung, thông tin được viết ngay bên dưới. Tên và số tài khoản đang hiện là mẫu.</p>
+  <div class="row">
+    <label class="btn" for="fbg" id="fbgl">Đổi ảnh nền<input id="fbg" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+    <button id="edit" type="button" aria-pressed="false">Chỉnh vị trí</button>
+  </div>
+</header>
+<style>
+label.f{display:grid;gap:5px;font-size:14px;font-weight:600}
+input:not([type=file],[type=range],[type=color],[type=checkbox]),select,textarea{font-family:inherit;font-size:16px;font-weight:400;line-height:1.4;width:100%;min-height:46px;padding:9px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink)}
+textarea{min-height:84px;resize:vertical}
+.g{display:grid;gap:12px}
+.two{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.seg{display:flex;border:1.5px solid var(--ink);border-radius:10px;overflow:hidden}
+.seg button{flex:1;border:0;border-radius:0;padding:8px 6px;font-size:15px}
+.seg [aria-pressed=true],#edit[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.note{font-size:14px;color:var(--dim)}
+input[type=range]{width:100%;height:32px;accent-color:var(--ink);margin:0}
+input[type=color]{width:100%;height:46px;padding:4px;border:1.5px solid var(--line);border-radius:10px;background:var(--field)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--ink);margin:0;flex:none}
+.ck{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600;font-size:15px}
+.ln{border-top:1px solid var(--line);padding:12px 0;display:grid;gap:10px}
+.lt{display:grid;grid-template-columns:minmax(0,1.6fr) 64px 84px;gap:10px;align-items:end}
+summary{min-height:48px;padding:12px 0;font-weight:700;font-size:18px;cursor:pointer}details section{margin:8px 0 24px}
+#lgb{display:grid;grid-template-columns:46px minmax(0,1fr);gap:10px;align-items:center}#lgp{width:46px;height:46px;border:1.5px solid var(--line);border-radius:10px;background:#fff}
+#nc{display:block;max-width:100%;max-height:72px;margin-top:8px;border:1px solid var(--line);border-radius:8px}#nc[hidden]{display:none}#alt{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}#alt button{font-size:14px;padding:8px 12px;border-color:var(--line)}
+#recs{list-style:none;margin:0;padding:0}
+#recs li{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+#recs .use{flex:1;border:0;justify-content:flex-start;text-align:left;padding:4px 0;overflow-wrap:anywhere}
+#recs .del{border-color:var(--line);padding:8px 12px;font-size:14px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));z-index:9}
+.bar button{width:100%}
+@media(min-width:860px){.bar{left:52.4%;padding-inline:32px}}
+dialog{border:0;border-radius:14px;padding:18px;max-width:min(92vw,460px);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#000a}
+dialog img{max-width:100%;max-height:60vh;display:block;margin:12px auto;-webkit-touch-callout:default}
+</style>
+<div class="panel">
+<section class="g">
+  <h2 style="margin:0">Thông tin mã QR</h2>
+  <div class="seg" id="mode">
+    <button type="button" data-m="bank">Ngân hàng</button><button type="button" data-m="text">Liên kết, chữ</button>
+  </div>
+  <div class="g" id="mbank">
+    <label class="f">Ngân hàng<select id="bank"></select></label>
+    <div id="lgb"><canvas id="lgp" width="88" height="88" role="img" aria-label="Logo đang dùng"></canvas>
+      <label class="btn" for="lgf"><span id="lgt">Chọn logo ngân hàng</span><input id="lgf" type="file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"></label></div>
+    <label class="ck"><input type="checkbox" id="showLg">Hiện logo cạnh tên ngân hàng</label>
+    <label class="f">Số tài khoản<input id="acct" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <label class="f">Tên chủ tài khoản<input id="name" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <div id="nb" style="margin-top:-6px"><p id="nh" class="note" role="status" hidden></p><canvas id="nc" hidden role="img" aria-label="Dòng tên trên ảnh gốc"></canvas><div id="alt"></div></div>
+    <label class="f">Nội dung chuyển khoản<input id="memo" maxlength="50" autocomplete="off"><span class="note" style="font-weight:400">Lấy đúng theo mã QR vừa quét, bạn có thể sửa. Khi sửa, chữ trong mã được bỏ dấu.</span></label>
+    <label class="f">Số tiền (không bắt buộc)<input id="amt" inputmode="numeric" autocomplete="off"></label>
+    <label class="ck"><input type="checkbox" id="showAmt">Hiện số tiền trên ảnh</label>
+  </div>
+  <div class="g" id="mtext" hidden>
+    <label class="f">Nội dung mã QR<textarea id="free" spellcheck="false"></textarea></label>
+  </div>
+</section>
+<details id="adv"><summary>Tuỳ chỉnh chữ, màu và vùng xoá</summary>
+<section>
+  <h2>Chữ trên ảnh</h2>
+  <div id="lines"></div>
+  <label class="f" style="margin-top:4px">Phông chữ<select id="font"><option>Be Vietnam Pro</option><option>Montserrat</option><option>Playfair Display</option><option value="Arial">Arial</option></select></label>
+</section>
+<section class="g">
+  <h2 style="margin:0">Mã QR và vùng xoá</h2>
+  <div class="two">
+    <label class="f">Màu mã<input type="color" id="dark"></label>
+    <label class="f">Màu nền mã<input type="color" id="light"></label>
+  </div>
+  <label class="f">Viền quanh mã<input type="range" id="pad" min="0" max="16" step="1"></label>
+  <label class="ck"><input type="checkbox" id="erase">Xoá chữ cũ trong khung trắng đen</label>
+  <button type="button" id="redo">Tự tìm lại mã và chữ</button>
+</section></details>
+<section class="g">
+  <h2 style="margin:0">Danh sách đã lưu</h2>
+  <button type="button" id="save">Lưu thông tin đang nhập</button>
+  <ul id="recs"></ul>
+  <p class="note">Ảnh nền, danh sách, logo và tên đã nhập chỉ nằm trong trình duyệt này, không gửi đi đâu.</p>
+  <button type="button" id="wipe" style="border-color:var(--line)">Xoá mọi dữ liệu đã lưu</button>
+</section>
+</div>
+</main>
+<div class="bar"><button class="pri" id="dl" type="button">Tải ảnh PNG</button></div>
+<dialog id="dlg"><p><b>Nhấn giữ ảnh rồi chọn Lưu ảnh</b></p><p class="note">Trên máy tính, bấm chuột phải rồi chọn lưu.</p><img id="out" alt="Ảnh đã thay mã QR"><button id="cls" type="button" style="width:100%">Đóng</button></dialog>
+
+<dialog id="cam" aria-label="Quét mã QR" style="width:min(94vw,460px)">
+  <div id="live" style="position:relative;line-height:0"><video id="vid" playsinline muted style="width:100%;max-height:62vh;object-fit:cover;border-radius:10px;background:#000"></video>
+  <div style="position:absolute;inset:12%;border:3px solid #b8f5d0;border-radius:18px;pointer-events:none"></div></div>
+  <p id="camt" role="status" style="margin:12px 0;font-weight:600">Đang mở camera</p>
+  <label class="btn pri" for="shot" id="shotl" style="width:100%;margin-bottom:10px">Chụp ảnh mã QR<input id="shot" type="file" accept="image/*" capture="environment" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+  <button id="camx" type="button" style="width:100%">Đóng</button>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+<script src="vendor/jsQR.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), cv=$('cv'), cx=cv.getContext('2d');
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w));c.height=Math.max(1,Math.round(h));return c};
+const BANKS=`970436 Vietcombank|970415 VietinBank|970418 BIDV|970405 Agribank|970416 ACB|970407 Techcombank|970422 MB Bank|970432 VPBank|970423 TPBank|970403 Sacombank|970437 HDBank|970441 VIB|970443 SHB|970440 SeABank|970426 MSB|970448 OCB|970431 Eximbank|970449 LPBank|970428 Nam A Bank|970409 Bac A Bank|970425 ABBANK|970412 PVcomBank|970419 NCB|970429 SCB|970433 VietBank|970427 VietABank|970452 KienlongBank|970400 SaigonBank|970438 BaoViet Bank|970430 PGBank|970454 BVBank|970406 Vikki Bank|970414 MBV|970446 Co-opBank|970424 Shinhan Bank|970457 Woori Bank|970458 UOB|970410 Standard Chartered|458761 HSBC|422589 CIMB|970434 Indovina Bank|970439 Public Bank|970442 Hong Leong Bank|970421 VRB|668888 KBank|546034 CAKE|546035 Ubank|963388 Timo|963369 Liobank`.split('|').map(s=>[s.slice(0,6),s.slice(7)]);
+$('bank').innerHTML=BANKS.map(b=>`<option value="${b[0]}">${b[1]}</option>`).join('');
+const bankName=b=>(BANKS.find(x=>x[0]===b)||[,''])[1];
+qrcode.stringToBytes=qrcode.stringToBytesFuncs['UTF-8'];
+
+/* ---------- trạng thái ---------- */
+const LN=[['bank','Dòng ngân hàng'],['name','Dòng tên'],['acct','Dòng số tài khoản'],['memo','Dòng nội dung'],['amt','Dòng số tiền'],['extra','Dòng thêm']];
+let bg=null, base=null, sample=true, own=false, old=null, raw='';
+let S={mode:'bank',bank:'970436',acct:'0000000000',name:'NGUYEN VAN A',amt:'',memo:'',free:'https://example.com',
+  dark:'#000000',light:'#ffffff',pad:8,erase:false,font:'Be Vietnam Pro',qr:null,er:null,prefix:'STK: ',mp:'Nội dung: ',ap:'Số tiền: ',showAmt:true,showLg:true,extra:'',L:{}};
+
+/* ---------- VietQR ---------- */
+const tlv=(i,v)=>i+String(v.length).padStart(2,'0')+v;
+const crc=s=>{let c=0xffff;for(let i=0;i<s.length;i++){c^=s.charCodeAt(i)<<8;for(let k=0;k<8;k++)c=c&0x8000?(c<<1^0x1021)&0xffff:c<<1&0xffff}return c.toString(16).toUpperCase().padStart(4,'0')};
+const bytes=s=>unescape(encodeURIComponent(s)),unbytes=s=>{try{return decodeURIComponent(escape(s))}catch(e){return s}};
+const ascii=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').replace(/[^\x20-\x7e]/g,'');
+function vietqr(){
+  const a=S.amt.replace(/\D/g,'').replace(/^0+/,''), m=ascii(S.memo).trim().slice(0,50);
+  let s=tlv('00','01')+tlv('01',a?'12':'11')+tlv('38',tlv('00','A000000727')+tlv('01',tlv('00',S.bank)+tlv('01',S.acct))+tlv('02','QRIBFTTA'))+tlv('53','704');
+  if(a)s+=tlv('54',a);
+  s+=tlv('58','VN'); if(m)s+=tlv('62',tlv('08',m));
+  s+='6304'; return s+crc(s);
+}
+function parse(s){const o={};let i=0;while(i+4<=s.length){const n=+s.slice(i+2,i+4);if(!(n>=0)||i+4+n>s.length)return null;o[s.slice(i,i+2)]=s.slice(i+4,i+4+n);i+=4+n}return i===s.length?o:null}
+function readViet(s){
+  if(!s.startsWith('000201'))return null;
+  // có ngân hàng đếm độ dài theo ký tự, có nơi đếm theo byte: thử cả hai
+  for(const [x,f] of [[s,z=>z],[bytes(s),unbytes]]){
+    const o=parse(x),m=o&&o['38']&&parse(o['38']);if(!m||m['00']!=='A000000727'||!m['01'])continue;
+    const b=parse(m['01']);if(!b||!b['01']||!bankName(b['00']))continue;
+    const e=o['62']?parse(o['62']):{};if(!e)continue;
+    return {bank:b['00'],acct:b['01'],amt:(o['54']||'').split('.')[0],memo:f(e['08']||'').trim(),name:f(o['59']||'').trim()};
+  }
+  return null;
+}
+const payload=()=>S.mode==='text'?S.free.trim():!S.acct?'':raw||vietqr();
+
+/* ---------- đọc mã trong ảnh ---------- */
+function scan(src,sizes=[1200,800,1800,2600,500]){
+  const m=Math.max(src.width,src.height), done=new Set;
+  for(const t of sizes){
+    const k=Math.min(1,t/m); if(done.has(k))continue; done.add(k);
+    const c=mk(src.width*k,src.height*k), g=c.getContext('2d',{willReadFrequently:true});
+    g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
+    const r=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+    if(r){const q=p=>({x:p.x/k,y:p.y/k}),l=r.location;return {data:r.data,tl:q(l.topLeftCorner),tr:q(l.topRightCorner),br:q(l.bottomRightCorner),bl:q(l.bottomLeftCorner)}}
+  }
+  return null;
+}
+const hex=a=>'#'+a.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+const med=a=>a.slice().sort((x,y)=>x-y)[a.length>>1];
+const lum=(d,i)=>.299*d[i]+.587*d[i+1]+.114*d[i+2];
+function qrColors(o){
+  const n=70,c=mk(n,n),g=c.getContext('2d',{willReadFrequently:true}),w=Math.hypot(o.tr.x-o.tl.x,o.tr.y-o.tl.y);
+  const a=Math.atan2(o.tr.y-o.tl.y,o.tr.x-o.tl.x);
+  g.scale(n/w,n/w);g.rotate(-a);g.translate(-o.tl.x,-o.tl.y);g.drawImage(bg,0,0);
+  const d=g.getImageData(0,0,n,n).data,p=[];for(let i=0;i<d.length;i+=4)p.push([lum(d,i),d[i],d[i+1],d[i+2]]);
+  p.sort((x,y)=>x[0]-y[0]);
+  const at=f=>{const s=p.slice(Math.floor(p.length*f),Math.floor(p.length*f)+200);return hex([1,2,3].map(k=>med(s.map(v=>v[k]))))};
+  return [at(.12),at(.85)];
+}
+
+/* ---------- tìm dòng chữ quanh mã ---------- */
+function blur(v,w,h,r,mask){
+  const I=new Float64Array((w+1)*(h+1)),N=new Float64Array((w+1)*(h+1)),o=new Float32Array(w*h);
+  for(let y=0;y<h;y++){let a=0,b=0;for(let x=0;x<w;x++){const i=y*w+x,u=mask&&mask[i]?0:1;a+=u*v[i];b+=u;const j=(y+1)*(w+1)+x+1;I[j]=I[j-w-1]+a;N[j]=N[j-w-1]+b}}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1),y0=Math.max(0,y-r),y1=Math.min(h,y+r+1),W=w+1;
+    const n=N[y1*W+x1]-N[y0*W+x1]-N[y1*W+x0]+N[y0*W+x0];
+    o[y*w+x]=n>0?(I[y1*W+x1]-I[y0*W+x1]-I[y1*W+x0]+I[y0*W+x0])/n:v[y*w+x];
+  }
+  return o;
+}
+function findLines(o,above){
+  const size=Math.hypot(o.tr.x-o.tl.x,o.tr.y-o.tl.y), mx=(o.tl.x+o.br.x)/2;
+  const bot=Math.max(o.bl.y,o.br.y), top=Math.min(o.tl.y,o.tr.y);
+  const X0=Math.max(0,mx-size*.98),X1=Math.min(bg.width,mx+size*.98);
+  const Y0=Math.max(0,above?top-size*.8:bot+size*.03),Y1=Math.min(bg.height,above?top-size*.03:bot+size*1.1);
+  if(Y1-Y0<size*.05)return [];
+  const k=420/size,w=Math.round((X1-X0)*k),h=Math.round((Y1-Y0)*k),c=mk(w,h),g=c.getContext('2d',{willReadFrequently:true});
+  g.drawImage(bg,X0,Y0,X1-X0,Y1-Y0,0,0,w,h);
+  const d=g.getImageData(0,0,w,h).data,v=new Float32Array(w*h);for(let i=0;i<v.length;i++)v[i]=lum(d,i*4);
+  const b=blur(v,w,h,24); let best=[],bs=0;
+  for(const sg of [1,-1]){
+    const ink=new Uint8Array(w*h);for(let i=0;i<v.length;i++)ink[i]=(v[i]-b[i])*sg>38?1:0;
+    const cs=[],st=[];
+    for(let i=0;i<ink.length;i++)if(ink[i]===1){
+      let x0=w,x1=0,y0=h,y1=0,n=0,s=0;st.push(i);ink[i]=2;
+      while(st.length){const p=st.pop(),x=p%w,y=p/w|0;n++;s+=(v[p]-b[p])*sg;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+        for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<w&&Y<h&&ink[Y*w+X]===1){ink[Y*w+X]=2;st.push(Y*w+X)}}}
+      const H=y1-y0+1,W=x1-x0+1;if(H>=8&&H<=80&&W<=110&&n>12)cs.push({x0,x1,y0,y1,H,s:s/n});
+    }
+    cs.sort((p,q)=>q.H-p.H);const rows=[];
+    for(const q of cs){const r=rows.find(r=>Math.min(r.y1,q.y1)-Math.max(r.y0,q.y0)>.6*q.H&&q.H>.45*r.H);r?r.c.push(q):rows.push({y0:q.y0,y1:q.y1,H:q.H,c:[q]})}
+    const out=[];
+    for(const r of rows){
+      r.c.sort((p,q)=>p.x0-q.x0);let run=[],runs=[run];
+      for(const q of r.c){const l=run[run.length-1];if(l&&q.x0-l.x1>r.H*1.6){run=[];runs.push(run)}run.push(q)}
+      for(const u of runs){
+        if(u.length<3)continue;
+        const x0=u[0].x0,x1=Math.max(...u.map(q=>q.x1)),H=med(u.map(q=>q.H)),con=med(u.map(q=>q.s));
+        if(u.filter(q=>Math.abs(q.H-H)<H*.3).length<u.length*.5||con<50)continue;
+        if(Math.abs((x0+x1)/2-(mx-X0)*k)>30)continue;
+        const y1=med(u.map(q=>q.y1)),px=[];
+        for(let y=Math.min(...u.map(q=>q.y0));y<=y1;y++)for(let x=x0;x<=x1;x++){const i=y*w+x;if((v[i]-b[i])*sg>con*.9)px.push(i)}
+        const col=px.length?hex([0,1,2].map(z=>med(px.map(i=>d[i*4+z])))):sg>0?'#ffffff':'#000000';
+        out.push({x0:X0+x0/k,x1:X0+(x1+1)/k,y0:Y0+Math.min(...u.map(q=>q.y0))/k,y1:Y0+(Math.max(...u.map(q=>q.y1))+1)/k,base:Y0+(y1+1)/k,cap:H/k,col,con});
+      }
+    }
+    const sc=out.reduce((a,q)=>a+q.con*(q.x1-q.x0),0);if(sc>bs){bs=sc;best=out}
+  }
+  return best.sort((p,q)=>p.y0-q.y0).slice(0,4);
+}
+
+/* ---------- xoá chữ: lấp bằng màu nền xung quanh ---------- */
+function eraseText(c,r){
+  const x=Math.max(0,Math.round(r.x)),y=Math.max(0,Math.round(r.y)),w=Math.min(c.width-x,Math.round(r.w)),h=Math.min(c.height-y,Math.round(r.h));
+  if(w<6||h<6)return;
+  const g=c.getContext('2d'),im=g.getImageData(x,y,w,h),d=im.data,n=w*h,v=new Float32Array(n);
+  for(let i=0;i<n;i++)v[i]=lum(d,i*4);
+  const R=Math.max(6,Math.round(h*.2)),cols=(r.cols||[]).map(c=>[1,3,5].map(k=>parseInt(c.slice(k,k+2),16)));
+  const near=i=>cols.some(c=>Math.abs(c[0]-d[i*4])+Math.abs(c[1]-d[i*4+1])+Math.abs(c[2]-d[i*4+2])<130);
+  const grow=(m,t)=>{for(let k=0;k<t;k++){const s=m.slice();for(let Y=0;Y<h;Y++)for(let X=0;X<w;X++){const i=Y*w+X;if(s[i]){if(X)m[i-1]=1;if(X<w-1)m[i+1]=1;if(Y)m[i-w]=1;if(Y<h-1)m[i+w]=1}}}return m};
+  let b=blur(v,w,h,R),m=new Uint8Array(n);for(let i=0;i<n;i++)m[i]=Math.abs(v[i]-b[i])>26||near(i)?1:0;
+  grow(m,3);
+  for(let t=0;t<2;t++){b=blur(v,w,h,R,m);m=new Uint8Array(n);for(let i=0;i<n;i++)m[i]=Math.abs(v[i]-b[i])>16||near(i)?1:0;if(!t)grow(m,2)}
+  grow(m,Math.max(2,Math.round(h/90)));
+  const idx=[];for(let i=0;i<n;i++)if(m[i])idx.push(i);
+  for(let z=0;z<3;z++){
+    const u=new Float32Array(n);for(let i=0;i<n;i++)u[i]=d[i*4+z];
+    const f=blur(u,w,h,Math.max(5,R>>1),m);for(const i of idx)u[i]=f[i];
+    for(let t=0;t<110;t++)for(const i of idx){const X=i%w,l=X?u[i-1]:u[i+1],q=X<w-1?u[i+1]:u[i-1],a=i>=w?u[i-w]:u[i+w],e=i<n-w?u[i+w]:u[i-w];u[i]+=1.6*((l+q+a+e)/4-u[i])}
+    for(const i of idx)d[i*4+z]=u[i];
+  }
+  g.putImageData(im,x,y);
+}
+function rebuild(){
+  base=mk(bg.width,bg.height);const g=base.getContext('2d');g.drawImage(bg,0,0);
+  if(S.erase&&S.er)eraseText(base,S.er);
+  if(old){ // che toàn bộ mã cũ
+    const mx=(old.tl.x+old.br.x)/2,my=(old.tl.y+old.br.y)/2;g.fillStyle=S.light;g.beginPath();
+    for(const p of [old.tl,old.tr,old.br,old.bl])g.lineTo(mx+(p.x-mx)*1.015,my+(p.y-my)*1.015);g.fill();
+  }
+}
+
+/* ---------- vẽ ---------- */
+const lineText=k=>{
+  if(k==='extra')return S.extra;
+  if(S.mode==='text'){if(k==='name')return S.name;const f=S.free.trim();return k==='acct'&&!f.startsWith('000201')&&!f.includes('\n')&&f.length<=60?f:''}
+  if(k==='memo')return S.memo.trim()?S.mp+S.memo.trim():'';
+  if(k==='amt'){const a=S.amt.replace(/\D/g,'').replace(/^0+/,'');return a&&S.showAmt?S.ap+a.replace(/\B(?=(\d{3})+$)/g,'.')+' đ':''}
+  return k==='bank'?bankName(S.bank):k==='name'?S.name:S.acct?S.prefix+S.acct:'';
+};
+// logo người dùng chọn, nhớ theo từng ngân hàng; chưa có thì vẽ biểu tượng ngân hàng chung
+let logos={};try{logos=JSON.parse(localStorage.getItem('qr-logos'))||{}}catch(e){}
+const imgs={};
+function logo(b){if(!logos[b])return null;if(!imgs[b]){const i=imgs[b]=new Image;i.onload=()=>{draw();pv()};i.src=logos[b]}return imgs[b].complete&&imgs[b].naturalWidth?imgs[b]:null}
+const lgW=(b,h)=>{const i=logo(b);return i?h*Math.max(1,Math.min(3,i.naturalWidth/i.naturalHeight*.8+.2)):h};
+function badge(g,b,x,y,h,w){
+  const i=logo(b);g.fillStyle='#fff';g.beginPath();g.roundRect(x,y,w,h,h*.22);g.fill();
+  if(i){const p=h*.1,k=Math.min((w-p*2)/i.naturalWidth,(h-p*2)/i.naturalHeight),W=i.naturalWidth*k,H=i.naturalHeight*k;g.imageSmoothingQuality='high';g.drawImage(i,x+(w-W)/2,y+(h-H)/2,W,H);return}
+  g.fillStyle='#24404a';const u=h/24;g.beginPath();g.moveTo(x+12*u,y+4*u);g.lineTo(x+20*u,y+9*u);g.lineTo(x+4*u,y+9*u);g.fill();
+  for(const c of [6,10.8,15.6])g.fillRect(x+c*u,y+10.4*u,2.4*u,6*u);g.fillRect(x+4*u,y+17.6*u,16*u,2.2*u);
+}
+function pv(){const c=$('lgp'),g=c.getContext('2d');g.clearRect(0,0,88,88);const w=Math.min(84,lgW(S.bank,84)),h=84;badge(g,S.bank,2,2,h,w);$('lgt').textContent=(logos[S.bank]?'Đổi logo ':'Chọn logo ')+bankName(S.bank)}
+$('lgf').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const url=URL.createObjectURL(f),i=await new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=url}),iw=i.naturalWidth||256,ih=i.naturalHeight||256,k=Math.min(1,320/Math.max(iw,ih));
+    let c=mk(iw*k,ih*k),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(url);
+    // cắt bỏ viền trống quanh logo
+    const d=g.getImageData(0,0,c.width,c.height).data;let x0=c.width,y0=c.height,x1=0,y1=0;
+    for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){const q=(y*c.width+x)*4;if(d[q+3]>20&&Math.min(d[q],d[q+1],d[q+2])<244){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}
+    if(x1>x0&&y1>y0){const t=mk(x1-x0+1,y1-y0+1);t.getContext('2d').drawImage(c,-x0,-y0);c=t}
+    logos[S.bank]=c.toDataURL('image/png');delete imgs[S.bank];S.showLg=true;$('showLg').checked=true;
+    if(!ls.set('qr-logos',logos))say('Logo chỉ dùng được đến khi đóng trang',1);draw();pv();keep();
+  }catch(x){say('Không mở được ảnh logo này',1)}
+};
+$('showLg').onchange=()=>{S.showLg=$('showLg').checked;draw();keep()};
+// dòng trống không để lại khoảng hở
+const Y=k=>{const L=S.L;if(S.mode==='bank'){if(k==='bank'&&!S.name.trim()&&L.name)return L.name.y;if(k==='amt'&&!S.memo.trim()&&L.memo)return L.memo.y}return L[k].y};
+let lastErr='';
+function draw(){
+  if(!base)return;
+  cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,cv.width,cv.height);cx.drawImage(base,0,0);
+  const p=payload(),q=S.qr;lastErr='';
+  if(p&&q){
+    let m;try{m=qrcode(0,'M');m.addData(p,'Byte');m.make()}catch(e){lastErr='Nội dung quá dài cho một mã QR'}
+    if(m){
+      const n=m.getModuleCount(),flat=Math.abs(q.a)<.004,s=q.s,pad=s*S.pad/100;
+      cx.save();cx.translate(q.x,q.y);if(!flat)cx.rotate(q.a);
+      if(flat){const t=cx.getTransform();cx.translate(Math.round(t.e)-t.e,Math.round(t.f)-t.f)}
+      cx.fillStyle=S.light;cx.beginPath();const o=-s/2-pad,W=s+pad*2;
+      pad&&cx.roundRect?cx.roundRect(o,o,W,W,pad*.7):cx.rect(o,o,W,W);cx.fill();
+      cx.fillStyle=S.dark;cx.beginPath();const e=i=>flat?Math.round(i*s/n-s/2):i*s/n-s/2;
+      for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(m.isDark(r,c)){let j=c;while(j+1<n&&m.isDark(r,j+1))j++;cx.rect(e(c),e(r),e(j+1)-e(c),e(r+1)-e(r));c=j}
+      cx.fill();cx.restore();
+    }
+  }
+  for(const [k] of LN){
+    const l=S.L[k],t=lineText(k);if(!l)continue;
+    const face=z=>cx.font=`${l.b?700:400} ${z}px "${S.font}",sans-serif`;face(l.s);
+    const room=Math.min(q?q.s*1.72:cv.width,Math.max(l.s*3,1.9*Math.min(l.x,cv.width-l.x))),lg=k==='bank'&&S.mode==='bank'&&S.showLg,ex=lg?lgW(S.bank,l.s*1.2)+l.s*.35:0,tw=cx.measureText(t).width+ex,f=Math.min(1,room/tw);if(f<1)face(l.s*f); // tên dài tự thu nhỏ cho vừa khung
+    cx.textAlign='center';cx.textBaseline='alphabetic';cx.fillStyle=l.c;
+    l.w=Math.max(cx.measureText(t).width+ex*f,l.s);if(t){if(lg){const h=l.s*1.2*f;badge(cx,S.bank,l.x-l.w/2,Y(k)-l.s*f*.36-h/2,h,lgW(S.bank,h));cx.fillStyle=l.c}cx.fillText(t,l.x+ex*f/2,Y(k))}
+  }
+  place();clearTimeout(vt);vt=setTimeout(check,350);
+}
+let vt=0;
+function say(t,bad){$('stat').textContent=t;$('stat').style.color=bad?'var(--bad)':''}
+function check(){
+  const p=payload();
+  if(lastErr)return say(lastErr,1);
+  if(!p)return say(S.mode==='bank'?'Nhập số tài khoản để tạo mã':'Nhập nội dung để tạo mã',1);
+  const r=scan(cv);
+  if(!r)return say('Máy không quét được mã này. Hãy phóng to mã hoặc tăng tương phản.',1);
+  if(r.data!==p)return say('Ảnh còn một mã QR khác, hãy kiểm tra lại',1);
+  if(S.mode==='bank'&&!S.name.trim())return say('Mã quét được. Hãy nhập tên người nhận.');
+  say(S.mode==='bank'?`Mã quét được: ${bankName(S.bank)} ${S.acct}`:'Mã quét được, đúng nội dung');
+}
+
+/* ---------- khung kéo thả ---------- */
+const boxes=()=>{
+  const o=[];if(S.erase&&S.er)o.push(['er',S.er.x,S.er.y,S.er.w,S.er.h,'Vùng xoá chữ cũ']);
+  if(S.qr)o.push(['qr',S.qr.x-S.qr.s/2,S.qr.y-S.qr.s/2,S.qr.s,S.qr.s,'Mã QR']);
+  for(const [k,n] of LN){const l=S.L[k];if(l&&lineText(k))o.push([k,l.x-l.w/2,Y(k)-l.s*.85,l.w,l.s*1.1,n])}
+  return o};
+function place(){
+  const h=$('obs'),b=boxes();
+  if(h.children.length!==b.length||b.some((q,i)=>h.children[i].dataset.k!==q[0]))
+    h.innerHTML=b.map(q=>`<div class="ob ${q[0]}" data-k="${q[0]}" tabindex="0" role="group" aria-label="${q[5]}, dùng phím mũi tên để dời"><i></i></div>`).join('');
+  b.forEach((q,i)=>{const s=h.children[i].style;s.left=q[1]/cv.width*100+'%';s.top=q[2]/cv.height*100+'%';s.width=q[3]/cv.width*100+'%';s.height=q[4]/cv.height*100+'%';h.children[i].classList.toggle('sel',q[0]===sel)});
+}
+let sel='qr';
+const obj=k=>k==='er'?S.er:k==='qr'?S.qr:S.L[k];
+let drag=null;
+$('obs').addEventListener('pointerdown',e=>{
+  const b=e.target.closest('.ob');if(!b||!$('wrap').classList.contains('show'))return;
+  sel=b.dataset.k;place();e.preventDefault();b.focus({preventScroll:true});$('obs').setPointerCapture(e.pointerId);
+  drag={k:b.dataset.k,rs:e.target.tagName==='I',x:e.clientX,y:e.clientY,o:{...obj(b.dataset.k)},f:cv.width/cv.clientWidth};
+});
+$('obs').addEventListener('pointermove',e=>{
+  if(!drag)return;const {k,rs,o,f}=drag,dx=(e.clientX-drag.x)*f,dy=(e.clientY-drag.y)*f,t=obj(k);
+  if(!rs){t.x=o.x+dx;t.y=o.y+dy;if(k!=='er'&&S.qr){ // hít vào giữa mã hoặc giữa ảnh
+      for(const g of [k!=='qr'?S.qr.x:cv.width/2,cv.width/2])if(Math.abs(t.x-g)<cv.width*.012){t.x=g;break}}}
+  else if(k==='er'){t.w=Math.max(20,o.w+dx);t.h=Math.max(20,o.h+dy)}
+  else if(k==='qr')t.s=Math.max(60,o.s+(dx+dy));
+  else t.s=Math.max(8,o.s*Math.max(.2,1+2*dx/o.w));
+  draw();
+});
+const drop=()=>{if(!drag)return;if(drag.k==='er')rebuild();drag=null;draw();fields();keep()};
+$('obs').addEventListener('pointerup',drop);$('obs').addEventListener('pointercancel',drop);
+$('obs').addEventListener('focusin',e=>{const b=e.target.closest('.ob');if(b){sel=b.dataset.k;place()}});
+$('obs').addEventListener('keydown',e=>{
+  const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],b=e.target.closest('.ob');if(!d||!b)return;
+  e.preventDefault();const t=obj(b.dataset.k),s=cv.width/300;t.x+=d[0]*s;t.y+=d[1]*s;if(b.dataset.k==='er')rebuild();draw();keep()});
+$('edit').onclick=()=>{const on=$('wrap').classList.toggle('show');$('edit').setAttribute('aria-pressed',on);$('edit').textContent=on?'Xong chỉnh vị trí':'Chỉnh vị trí'};
+
+/* ---------- bố cục tự động ---------- */
+const fitSize=(cap,b)=>{cx.font=`${b?700:400} 100px "${S.font}",sans-serif`;return cap*100/(cx.measureText('H').actualBoundingBoxAscent||72)};
+function auto(){
+  old=scan(bg);let found=[];S.L={};S.er=null;S.erase=false;
+  const W=bg.width,H=bg.height;
+  if(old){
+    const s=(Math.hypot(old.tr.x-old.tl.x,old.tr.y-old.tl.y)+Math.hypot(old.bl.x-old.tl.x,old.bl.y-old.tl.y))/2;
+    S.qr={x:(old.tl.x+old.br.x)/2,y:(old.tl.y+old.br.y)/2,s,a:Math.atan2(old.tr.y-old.tl.y,old.tr.x-old.tl.x)};S.pad=0;
+    [S.dark,S.light]=qrColors(old);
+    found=findLines(old,false);if(!found.length)found=findLines(old,true);
+  }else{S.qr={x:W/2,y:H*.45,s:Math.min(W,H)*.45,a:0};S.pad=8;S.dark='#000000';S.light='#ffffff'}
+  const q=S.qr;
+  if(found.length){
+    const g=Math.max(...found.map(f=>f.cap))*.7,x=Math.min(...found.map(f=>f.x0))-g*1.5,y=Math.min(...found.map(f=>f.y0))-g;
+    S.er={x,y,w:Math.max(...found.map(f=>f.x1))+g*1.5-x,h:Math.max(...found.map(f=>f.y1))+g-y,cols:[...new Set(found.map(f=>f.col))]};S.erase=true;
+  }
+  const roles=[[],['acct'],['name','acct'],['bank','name','acct'],['bank','name','acct','memo']][found.length];
+  roles.forEach((k,i)=>{const f=found[i],b=k==='bank'||k==='name';S.L[k]={x:Math.abs((f.x0+f.x1)/2-q.x)<q.s*.03?q.x:(f.x0+f.x1)/2,y:f.base,s:fitSize(f.cap,b),b,c:f.col}});
+  if(!found.length){
+    const s=q.s*.085,y=Math.min(q.y+q.s*(.5+S.pad/100)+s*1.7,H-s*3.6),g=mk(1,1).getContext('2d');
+    g.drawImage(bg,q.x-q.s/2,y-s,q.s,s*4,0,0,1,1);const c=lum(g.getImageData(0,0,1,1).data,0)>140?'#000000':'#ffffff';
+    ['bank','name','acct'].forEach((k,i)=>S.L[k]={x:q.x,y:y+i*s*1.45,s:i===1?s*1.15:s,b:i<2,c});
+  }
+  more();
+  return {old:!!old,n:found.length};
+}
+function more(){ // chỗ cho dòng nội dung và dòng thêm, ngay dưới số tài khoản
+  const a=S.L.acct,z=a.s*.9;
+  if(!S.L.memo){S.L.memo={...a,y:a.y+a.s*1.4,s:z,b:false};if(!S.extra)delete S.L.extra}
+  if(!S.L.amt){S.L.amt={...S.L.memo,y:S.L.memo.y+S.L.memo.s*1.35};if(!S.extra)delete S.L.extra}
+  if(!S.L.extra)S.L.extra={...S.L.amt,y:S.L.amt.y+S.L.amt.s*1.35};
+}
+function setPayload(t){
+  const v=readViet(t);
+  if(v){Object.assign(S,v);S.mode='bank';raw=t;return true} // nội dung, số tiền luôn lấy đúng theo mã
+  const o=t.startsWith('000201')&&parse(t);S.mode='text';S.free=t;S.name=(o&&o['59'])||'';raw='';return false;
+}
+async function loadBg(blob,remember){
+  let im;try{im=await createImageBitmap(blob,{imageOrientation:'from-image'})}catch(e){
+    im=await new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(blob)})}
+  const w=im.width,h=im.height,k=Math.min(1,4000/Math.max(w,h),Math.sqrt(12e6/(w*h)));
+  bg=mk(w*k,h*k);bg.getContext('2d').drawImage(im,0,0,bg.width,bg.height);cv.width=bg.width;cv.height=bg.height;
+  if(remember)idb('put',blob);
+}
+$('fbg').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;say('Đang tìm mã QR trong ảnh');
+  await new Promise(r=>setTimeout(r,30));
+  try{await loadBg(f,true)}catch(x){return say('Không mở được ảnh này. Hãy thử ảnh JPG hoặc PNG.',1)}
+  const was=sample;own=true;sample=false;await fonts();const r=auto();
+  if(was){S.name='';S.acct='';if(old)setPayload(old.data)} // điền sẵn từ mã cũ, sửa lại phần cần thay
+  $('samp').textContent=r.old?`Đã tìm thấy mã cũ${r.n?` và ${r.n} dòng chữ`:'. Không thấy dòng chữ nào, hãy bấm Chỉnh vị trí để đặt chữ'}. Ảnh này đã được nhớ làm nền, giờ chỉ cần quét mã QR.`:'Ảnh không có mã QR đọc được. Bấm Chỉnh vị trí để kéo mã đến chỗ bạn muốn.';
+  all();
+};
+const HO=new Set('NGUYEN TRAN LE PHAM HUYNH HOANG PHAN VU VO DANG BUI DO HO NGO DUONG LY LI DINH TRINH DAO LAM MAI TRUONG DOAN HA TA CAO LUONG LUU CHU CHAU TO TANG THAI QUACH KIEU LA KHUC VUONG BACH TONG NGHIEM DIEP THACH SON DANH KIM DAM PHUNG LAI MAC TU QUAN NONG HUA THIEU AU ONG MA BE CU TRIEU CAM BANH KHONG THAN GIANG UNG TIEU VAN NINH LO VI LUC HAU DIEU SAM KHUU TRUNG THI NHAM NGUY BIEN HAN MANH PHI PHO TIET VIEN'.split(' '));
+const BIZ=/^(CONG TY|CTY|CT TNHH|HO KINH DOANH|HKD|DNTN|DOANH NGHIEP|CUA HANG|SHOP|HOP TAC XA|TRUONG |TRUNG TAM|QUY |CHI NHANH|BAN QUAN)/;
+const HARD=/BANK|TMCP|TAI KHOAN|VIETQR|VIET QR|NAPAS|NGAN HANG|CHUYEN (TIEN|KHOAN)|QUET MA|\bMA QR|\bQR\b/;
+const SOFT=/^THANH TOAN|NHAN TIEN|SO TIEN|NOI DUNG|LOI NHAN|TAI ANH|TAI VE|LUU ANH|LUU MA|CHIA SE|HO TRO|VIET NAM|SCAN|\bPAY\b|DAU TU|PHAT TRIEN|KY THUONG|QUAN DOI|MEMBER|DIGITAL|SMART|NGOAI THUONG|CONG THUONG|TIEN DEN|^SO |^MA |^TEN |^CHU (TK|THE)/;
+const LAB=/(CHU ?(TK|TAI KHOAN|THE)|TEN|NGUOI (NHAN|THU HUONG)|HO VA TEN|ACCOUNT NAME|NAME)/;
+const SYL=/^(NGH|NG|NH|CH|GH|GI|KH|PH|QU|TH|TR|[BCDGHKLMNPRSTVX])?(?!AA|EE|II)(U?Y[EA]?U?|OA[IOY]?|OE|OO|O?[AEO]?[IUY]?|I[EA]?U?|U[OAE]?[IUY]?|A[IOUY]?|E[OU]?|O[IA]?)(NG|NH|CH|[CMNPT])?$|^(TNHH|TMDV|CTY|DNTN|HKD|TM|DV|SX|XNK|MTV|CP)$/;
+const flat=s=>ascii(s).toUpperCase().replace(/[^A-Z ]/g,' ').replace(/\s+/g,' ').trim();
+// tên tiếng Việt không có chữ lặp liền nhau, trừ OO và UU; tên công ty chỉ gộp khi lặp từ ba lần
+const dedup=n=>BIZ.test(n)?n.replace(/([A-Z])\1{2,}/g,'$1'):n.replace(/([A-NP-TV-Z])\1+/g,'$1').replace(/U{3,}/g,'UU');
+function names(ls,acct,memo){ // chấm điểm từng dòng: họ, nhãn, độ rõ, khoảng cách tới số tài khoản
+  const dg=acct.replace(/\D/g,''),key=dg.slice(-7),isA=l=>key.length>3&&l.text.replace(/\D/g,'').includes(key),at=ls.find(isA),out=[];
+  ls.forEach((l,i)=>{
+    let t=l.text,lab=0;const c=t.indexOf(':');
+    if(c>0){const h=flat(t.slice(0,c));if(LAB.test(h)&&!/NGAN HANG/.test(h))lab=1;else return;t=t.slice(c+1)}
+    t=t.replace(/[\d][\d .\-]{3,}.*$/,'').replace(/[|()\[\]{}"“”*•©®]/g,' ').trim();
+    const w=t.split(/\s+/).filter(x=>/\p{L}/u.test(x)),n=dedup(flat(w.join(' '))),W=n.split(' ');
+    if(W.length<2||W.length>14||n.replace(/ /g,'').length<3||/\d{2}/.test(t))return;
+    if(w.some(x=>/^\p{Ll}/u.test(x)))return; // câu chữ thường, không phải tên
+    const biz=BIZ.test(n),ho=HO.has(W[0])&&W.length<8;
+    if(biz?/VIETQR|NAPAS|TMCP/.test(n):HARD.test(n)||SOFT.test(n))return;
+    if(memo&&n===flat(memo))return;
+    if(!biz&&!ho&&!lab&&W.some(x=>!/[AEIOUY]/.test(x)))return;
+    const h=l.bbox.y1-l.bbox.y0,d=at?Math.max(0,Math.max(at.bbox.y0-l.bbox.y1,l.bbox.y0-at.bbox.y1))/h:9;
+    const p=ls[i-1]&&flat(ls[i-1].text),up=t===t.toUpperCase();
+    let sc=l.confidence/10+(ho||biz?12:0)+lab*12+(p&&/(CHU TAI KHOAN|CHU TK|CHU THE|NGUOI NHAN|NGUOI THU HUONG|^TEN)$/.test(p)?8:0)+(l===at?8:d<2.5?10:d<5?5:0)+(up?4:0);
+    if(l.confidence<45)sc-=12;
+    let full=n,bb={...l.bbox};const q=ls[i+1]; // tên công ty xuống dòng
+    if(biz&&q&&q!==at&&q.confidence>65&&q.bbox.y0-l.bbox.y1<h&&Math.abs(q.bbox.y1-q.bbox.y0-h)<h*.3&&q.text===q.text.toUpperCase()&&!/\d{3}/.test(q.text)&&!HARD.test(flat(q.text))&&!SOFT.test(flat(q.text))){full+=' '+flat(q.text);bb={x0:Math.min(bb.x0,q.bbox.x0),x1:Math.max(bb.x1,q.bbox.x1),y0:bb.y0,y1:q.bbox.y1}}
+    out.push({n:full,sc,bb});
+  });
+  return out;
+}
+let ocr=null;
+const getOcr=()=>ocr||(ocr=(async()=>{
+  const cdn='https://cdn.jsdelivr.net/npm/',[b64]=await(await fetch('ocr-vie.json')).json();
+  // worker tự cấp dữ liệu ngôn ngữ đã tải kèm trang, không gọi ra máy chủ khác
+  const src=`const un=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0)),D="${b64}";self.fetch=async u=>{u=String(u);const d=u.startsWith("data:");return new Response(un(d?u.slice(u.indexOf(",")+1):D),{headers:{"content-type":d?"application/wasm":"application/octet-stream"}})};importScripts("${cdn}tesseract.js@5.1.1/dist/worker.min.js")`;
+  return Tesseract.createWorker('vie',1,{workerPath:URL.createObjectURL(new Blob([src],{type:'text/javascript'})),workerBlobURL:false,corePath:cdn+'tesseract.js-core@5.1.1/tesseract-core-lstm.wasm.js',langPath:'https://local',cacheMethod:'none'});
+})().catch(e=>{ocr=null;throw e}));
+// nhớ tên theo số tài khoản, chỉ lưu tên đã được người dùng nhập hoặc chọn
+const nk=()=>S.bank+':'+S.acct,known=()=>(ls.get('qr-names')||{})[nk()]||'';
+const learn=()=>{if(S.mode!=='bank'||!S.acct||!S.name.trim()||sample)return;const m=ls.get('qr-names')||{};m[nk()]=S.name.trim();ls.set('qr-names',m)};
+$('askn').oninput=()=>{S.name=$('askn').value;$('name').value=S.name;draw();keep()};
+$('askn').onkeydown=e=>{if(e.key==='Enter')$('askb').click()};
+$('askb').onclick=()=>{if(!S.name.trim())return $('askn').focus();learn();$('ask').hidden=true;hint('');fields();draw()};
+const hint=t=>{$('nh').hidden=!t;$('nh').textContent=t||'';$('nc').hidden=true;$('alt').innerHTML=''};
+function evidence(res,used){ // cho xem đúng chỗ trên ảnh đã đọc tên, và các dòng khác để chọn
+  const {src,list}=res,b=list[0];
+  if(used&&b){const p=(b.bb.y1-b.bb.y0)*.5,x=Math.max(0,b.bb.x0-p),y=Math.max(0,b.bb.y0-p),w=Math.min(src.width-x,b.bb.x1-b.bb.x0+p*2),h=Math.min(src.height-y,b.bb.y1-b.bb.y0+p*2);
+    const c=$('nc');c.width=w;c.height=h;c.getContext('2d').drawImage(src,x,y,w,h,0,0,w,h);c.hidden=false}
+  for(const q of list.slice(used?1:0,used?3:4)){const u=document.createElement('button');u.type='button';u.textContent=q.n;u.onclick=()=>{S.name=q.n;learn();$('ask').hidden=true;hint('');$('name').value=q.n;fields();draw();keep()};$('alt').append(u)}
+}
+let turn=0;
+async function readName(im,r){
+  const k=Math.min(2.5,1500/im.width),c=mk(im.width*k,im.height*k),g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);
+  const src=mk(c.width,c.height);src.getContext('2d').drawImage(c,0,0);
+  g.beginPath();for(const p of [r.tl,r.tr,r.br,r.bl])g.lineTo(p.x*k,p.y*k);g.fill();
+  const w=await getOcr(),all=new Map;
+  const go=async()=>{const d=(await w.recognize(c)).data;for(const q of names((d.lines||[]).filter(l=>l.text.trim()),S.acct,S.memo)){const o=all.get(q.n);if(!o)all.set(q.n,q);else o.sc=Math.max(o.sc,q.sc)+2}};
+  const list=()=>[...all.values()].sort((x,y)=>y.sc-x.sc);
+  await go();
+  if(!list().length||list()[0].sc<34){g.globalCompositeOperation='difference';g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);await go()} // chữ sáng trên nền tối
+  // đọc lại riêng dòng tên ở cỡ lớn; hai lần khác nhau thì ưu tiên chữ đúng vần tiếng Việt
+  const b=list()[0];
+  if(b){
+    const H=b.bb.y1-b.bb.y0,p=H*.35,z=Math.min(4,72/H),x=Math.max(0,b.bb.x0-p),y=Math.max(0,b.bb.y0-p),W=b.bb.x1-b.bb.x0+p*2,c2=mk(W*z,(H+p*2)*z),g2=c2.getContext('2d');
+    g2.imageSmoothingQuality='high';g2.drawImage(c,x,y,W,H+p*2,0,0,c2.width,c2.height);
+    const d=(await w.recognize(c2)).data,n=dedup(flat((d.text||'').replace(/^[^:\n]{0,24}:/,'').replace(/\d[\d .\-]{3,}/g,' '))),A=b.n.split(' '),B=n.split(' ');
+    if(n&&n!==b.n&&Math.abs(n.length-b.n.length)<4){
+      const bad=v=>v.filter(q=>!SYL.test(q)).length;
+      if(A.length===B.length){const m=A.map((q,i)=>SYL.test(q)||!SYL.test(B[i])?q:B[i]).join(' ');b.alt=m===n?b.n:n;b.n=m}
+      else if(bad(B)<bad(A)){b.alt=b.n;b.n=n}else b.alt=n;
+      if(b.alt!==b.n)all.set('~',{...b,n:b.alt,sc:b.sc-.1});
+    }
+  }
+  return {src,list:list().filter((q,i,l)=>l.findIndex(o=>o.n===q.n)===i)};
+}
+async function fromFile(e){
+  const f=e.target.files[0];e.target.value='';if(!f)return;stopCam();say('Đang đọc mã QR');await new Promise(r=>setTimeout(r,30));
+  let im;try{im=await createImageBitmap(f)}catch(x){return say('Không mở được ảnh này. Hãy thử ảnh JPG hoặc PNG.',1)}
+  const r=scan(im);if(!r)return say('Không đọc được mã. Hãy chụp gần, thẳng và đủ sáng rồi thử lại.',1);
+  return apply(im,r);
+}
+$('fqr').onchange=$('shot').onchange=fromFile;
+async function apply(im,r){
+  const me=++turn;if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  sample=false;const bank=setPayload(r.data);if(!own)$('samp').textContent='Đã gắn mã vào khung. Kiểm tra thông tin bên dưới rồi tải ảnh.';else $('samp').textContent='Đã thay mã trên ảnh nền của bạn. Kiểm tra thông tin rồi tải ảnh.';
+  const kn=bank&&known();if(kn)S.name=kn;
+  $('ask').hidden=true;$('askn').value='';hint(kn?'Tên bạn đã nhập trước đây cho số tài khoản này.':'');fields();draw();keep();
+  if(!bank||S.name)return;
+  hint('Đang đọc tên in trên ảnh, lần đầu có thể mất vài giây');
+  let res={list:[]};try{res=await Promise.race([readName(im,r),new Promise((_,no)=>setTimeout(no,45000))])}catch(x){}
+  if(me!==turn)return;
+  if(S.name)return hint('');
+  const top=res.list[0],sure=!!top&&top.sc>=24;
+  S.name=sure?top.n:'';
+  hint(sure?'Tên được đọc từ dòng này trên ảnh. Hãy so lại, nếu sai thì sửa hoặc chọn dòng khác.':res.list.length?'Không chắc đâu là tên. Hãy chọn đúng dòng hoặc tự nhập.':'Mã QR không chứa tên và không đọc được tên trên ảnh, hãy nhập tên.');
+  if(res.list.length)evidence(res,sure);
+  $('ask').hidden=sure||!!res.list.length;
+  fields();draw();keep();
+}
+/* quét trực tiếp; nơi không cho dùng camera thì chuyển sang chụp ảnh */
+let stream=null,noLive=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia),run=0;
+function stopCam(){run++;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('vid').srcObject=null;if($('cam').open)$('cam').close()}
+$('camx').onclick=stopCam;$('cam').addEventListener('cancel',e=>{e.preventDefault();stopCam()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)stopCam()});
+$('camb').onclick=async()=>{
+  if(noLive)return $('shot').click();
+  const me=++run,v=$('vid');$('live').hidden=false;$('shotl').hidden=true;$('camt').textContent='Đang mở camera';$('cam').showModal();
+  let st;try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}})}catch(e){
+    if(me!==run)return;noLive=true;$('live').hidden=true;$('shotl').hidden=false;
+    $('camt').textContent='Không quét trực tiếp được ở đây. Hãy chụp ảnh mã QR, ứng dụng sẽ tự đọc.';return}
+  if(me!==run)return st.getTracks().forEach(t=>t.stop());
+  stream=st;v.srcObject=st;try{await v.play()}catch(e){}
+  $('camt').textContent='Đưa mã QR vào khung, giữ cả tên và số tài khoản trong hình';
+  let seen='',hits=0;
+  const tick=()=>{
+    if(me!==run)return;
+    if(v.videoWidth){
+      const c=mk(v.videoWidth,v.videoHeight);c.getContext('2d').drawImage(v,0,0);const r=scan(c,[800]);
+      if(r&&r.data){hits=r.data===seen?hits+1:1;seen=r.data;if(hits>1){stopCam();say('Đã quét mã');return apply(c,r)}} // đọc giống nhau hai lần mới nhận
+    }
+    setTimeout(tick,120);
+  };tick();
+};
+$('redo').onclick=()=>{if(own)auto();else demo();all()};
+
+/* ---------- ô nhập ---------- */
+function fields(){
+  for(const k of ['bank','acct','name','amt','memo','free','dark','light','pad','font'])if(document.activeElement!==$(k)||k==='bank')$(k).value=S[k];
+  $('showLg').checked=S.showLg;pv();$('showAmt').checked=S.showAmt;$('erase').checked=S.erase;$('erase').disabled=!S.er&&!bg;
+  for(const b of $('mode').children)b.setAttribute('aria-pressed',b.dataset.m===S.mode);
+  $('mbank').hidden=S.mode!=='bank';$('mtext').hidden=S.mode==='bank';
+  const vis=S.mode==='bank'?LN:LN.filter(l=>l[0]!=='bank'&&l[0]!=='memo'&&l[0]!=='amt');
+  $('lines').innerHTML=vis.map(([k,n])=>{const l=S.L[k];if(!l)return'';
+    const ed=(k==='acct'&&S.mode==='bank')||k==='memo'||k==='amt'||k==='extra'||(k==='name'&&S.mode==='text');
+    return `<div class="ln"><div class="lt"><label class="f">${n}${k==='acct'&&S.mode==='bank'?', chữ đứng trước số':k==='memo'||k==='amt'?', chữ đứng trước':''}<input id="t-${k}" ${ed?'':'readonly'} autocomplete="off"></label><label class="f">Màu<input type="color" id="c-${k}" aria-label="Màu ${n}"></label><label class="ck"><input type="checkbox" id="b-${k}">Đậm</label></div><label class="f">Cỡ chữ<input type="range" id="s-${k}" min="8" step="0.5"></label></div>`}).join('');
+  for(const [k] of vis){const l=S.L[k];if(!l)continue;
+    $('t-'+k).value=k==='acct'&&S.mode==='bank'?S.prefix:k==='memo'?S.mp:k==='amt'?S.ap:k==='extra'?S.extra:lineText(k);$('c-'+k).value=l.c;$('b-'+k).checked=l.b;
+    $('s-'+k).max=Math.max(40,Math.round(cv.width/8));$('s-'+k).value=l.s;}
+}
+$('lines').addEventListener('input',e=>{
+  const [t,k]=e.target.id.split('-'),l=S.L[k],v=e.target.value;
+  if(t==='t'){if(k==='acct')S.prefix=v;else if(k==='memo')S.mp=v;else if(k==='amt')S.ap=v;else if(k==='extra')S.extra=v;else S.name=v}
+  if(t==='c')l.c=v;if(t==='b')l.b=e.target.checked;if(t==='s')l.s=+v;draw();keep()});
+for(const k of ['bank','acct','name','amt','memo','free'])$(k).addEventListener('input',()=>{
+  let v=$(k).value;if(k==='acct'){v=v.replace(/[^0-9a-z]/gi,'').slice(0,19)}if(k==='amt')v=v.replace(/\D/g,'').slice(0,13);
+  if(v!==$(k).value)$(k).value=v;S[k]=v;if(k==='name')hint('');if(k!=='name'&&k!=='free')raw='';
+  if(k==='bank')pv();const t=$('t-'+k);if(t&&(k==='bank'||k==='name'))t.value=lineText(k);draw();keep()});
+for(const k of ['dark','light','pad'])$(k).addEventListener('input',()=>{S[k]=k==='pad'?+$(k).value:$(k).value;if(k==='light')rebuild();draw();keep()});
+$('showAmt').onchange=()=>{S.showAmt=$('showAmt').checked;draw();keep()};
+$('font').onchange=async()=>{S.font=$('font').value;await fonts();draw();keep()};
+$('erase').onchange=()=>{S.erase=$('erase').checked;
+  if(S.erase&&!S.er){const q=S.qr;S.er={x:q.x-q.s*.6,y:q.y+q.s*.65,w:q.s*1.2,h:q.s*.4};if(!$('wrap').classList.contains('show'))$('edit').click()}
+  rebuild();draw();keep()};
+$('name').addEventListener('change',()=>{learn();if(S.name.trim())$('ask').hidden=true});
+$('mode').onclick=e=>{$('ask').hidden=true;const m=e.target.dataset.m;if(m){S.mode=m;fields();draw();keep()}};
+function all(){rebuild();fields();draw();keep()}
+
+/* ---------- lưu trong trình duyệt ---------- */
+const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+function idb(op,val){return new Promise(ok=>{try{
+  const r=indexedDB.open('qrbg',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onerror=()=>ok(null);
+  r.onsuccess=()=>{const t=r.result.transaction('f','readwrite').objectStore('f'),q=op==='put'?t.put(val,'bg'):op==='get'?t.get('bg'):t.delete('bg');q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)}
+}catch(e){ok(null)}})}
+let kt=0;const keep=()=>{if(sample)return;clearTimeout(kt);kt=setTimeout(()=>ls.set('qr-draft',{S,old,raw,own}),300)};
+let recs=ls.get('qr-recs')||[];
+function list(){$('recs').innerHTML='';recs.forEach((r,i)=>{
+  const li=document.createElement('li'),u=document.createElement('button'),d=document.createElement('button');u.type=d.type='button';
+  u.className='use';u.textContent=r.mode==='text'?(r.name||r.free).slice(0,60):`${r.name||'Chưa có tên'}, ${bankName(r.bank)} ${r.acct}`;
+  u.onclick=()=>{turn++;hint('');$('ask').hidden=true;sample=false;const {raw:w,...x}=r;Object.assign(S,x);raw=w||'';fields();draw();keep()};
+  d.className='del';d.textContent='Xoá';d.setAttribute('aria-label','Xoá '+u.textContent);d.onclick=()=>{recs.splice(i,1);ls.set('qr-recs',recs);list()};
+  li.append(u,d);$('recs').append(li)})}
+$('save').onclick=()=>{
+  if(!payload())return say('Chưa có gì để lưu',1);
+  const r={mode:S.mode,bank:S.bank,acct:S.acct,name:S.name,amt:S.amt,memo:S.memo,free:S.free,raw},j=JSON.stringify(r);
+  if(!recs.some(q=>JSON.stringify(q)===j))recs.unshift(r);
+  say(ls.set('qr-recs',recs)?'Đã lưu vào danh sách':'Trình duyệt không cho lưu, danh sách sẽ mất khi đóng trang');list()};
+$('wipe').onclick=async()=>{
+  const b=$('wipe');if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Bấm lần nữa để xoá hết';setTimeout(()=>{delete b.dataset.ok;b.textContent='Xoá mọi dữ liệu đã lưu'},4000);return}
+  clearTimeout(kt);try{localStorage.removeItem('qr-draft');localStorage.removeItem('qr-recs');localStorage.removeItem('qr-names');localStorage.removeItem('qr-logos');logos={};pv();draw()}catch(e){}await idb('del');recs=[];list();say('Đã xoá dữ liệu đã lưu')};
+
+/* ---------- tải về ---------- */
+let dls=null;if(window.claude&&claude.use)claude.use('downloads').then(d=>dls=d).catch(()=>{});
+let url='';
+$('dl').onclick=()=>cv.toBlob(async b=>{
+  if(!b)return say('Không tạo được ảnh, hãy thử ảnh nền nhỏ hơn',1);
+  const fn=(ascii(S.name).trim().replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'')||'anh')+'-QR.png';
+  if(dls)try{await dls.save({filename:fn,data:b});return say('Đã gửi ảnh để lưu')}catch(e){if(e&&e.code==='declined')return;if(e&&e.code==='rate_limited')return say('Đang có một lượt tải khác, thử lại sau giây lát',1)}
+  if(url)URL.revokeObjectURL(url);$('out').src=url=URL.createObjectURL(b);$('dlg').showModal();
+},'image/png');
+$('cls').onclick=()=>$('dlg').close();
+
+/* ---------- khởi động ---------- */
+const fonts=()=>Promise.race([Promise.all([400,700].map(w=>document.fonts.load(`${w} 40px "${S.font}"`,'NGUYỄN Văn Ạ 0123'))).catch(()=>{}),new Promise(r=>setTimeout(r,3000))]);
+function demo(){ // nền có sẵn: khung trắng cho mã, khung mờ cho chữ
+  const W=977,H=1569;bg=mk(W,H);cv.width=W;cv.height=H;const g=bg.getContext('2d');
+  let f=g.createLinearGradient(0,H,W*.8,0);f.addColorStop(0,'#00b8ba');f.addColorStop(.35,'#04706f');f.addColorStop(.7,'#04303f');f.addColorStop(1,'#073a63');g.fillStyle=f;g.fillRect(0,0,W,H);
+  g.lineWidth=2;for(let i=-14;i<70;i++){g.strokeStyle=`rgba(190,255,245,${.05+.07*Math.abs(Math.sin(i*.35))})`;g.beginPath();for(let x=0;x<=W;x+=12){const y=i*24+70*Math.sin(x/170+i*.05)+34*Math.sin(x/67-i*.11);x?g.lineTo(x,y):g.moveTo(x,y)}g.stroke()}
+  g.fillStyle='#fff';g.textAlign='center';g.font='700 62px "Be Vietnam Pro",sans-serif';g.fillText('Quét mã để',W/2,215);g.fillText('chuyển khoản',W/2,292);
+  g.fillStyle='#fff';g.beginPath();g.roundRect(228,400,520,520,28);g.fill();
+  g.fillStyle='rgba(2,32,42,.72)';g.beginPath();g.roundRect(108,948,760,323,26);g.fill();g.strokeStyle='rgba(255,255,255,.25)';g.stroke();
+  S.qr={x:488,y:660,s:410,a:0};S.pad=0;S.dark='#000000';S.light='#ffffff';old=null;S.er=null;S.erase=false;
+  S.L={bank:{x:488,y:1010,s:38,b:true,c:'#a4e6df'},name:{x:488,y:1076,s:52,b:true,c:'#ffffff'},acct:{x:488,y:1136,s:42,b:false,c:'#ffffff'},memo:{x:488,y:1196,s:38,b:false,c:'#ffffff'},amt:{x:488,y:1248,s:38,b:false,c:'#ffffff'},extra:{x:488,y:1318,s:34,b:false,c:'#ffffff'}};
+}
+(async()=>{
+  list();await fonts();
+  const d=ls.get('qr-draft'),ok=d&&d.S&&d.S.qr;demo();
+  const take=()=>{S={...S,...d.S};more();old=d.old;raw=d.raw||'';sample=false;$('samp').textContent='Đã mở lại ảnh lần trước. Quét mã QR khác để thay.'};
+  if(ok&&d.own===false)take();
+  else if(ok){const b=await idb('get');if(b)try{await loadBg(b);own=true;take()}catch(e){demo()}}
+  await fonts();
+  all();go();
+})();
+/* mở thẳng từng phần khi vào từ widget Màn hình chính */
+function go(){
+  const h=location.hash.slice(1),to={'danh-sach':'recs','thong-tin':'mode','anh-nen':'fbgl'}[h];
+  if(h==='camera'&&!noLive)$('camb').click(); // mở từ nút quét ở trang quản trị
+  else if(h==='quet'||h==='camera'){ // trình duyệt chỉ cho mở camera sau một lần chạm trong trang
+    $('live').hidden=true;$('shotl').hidden=false;$('camt').textContent='Chụp ảnh mã QR, ứng dụng sẽ tự gắn vào ảnh nền.';if(!$('cam').open)$('cam').showModal();
+  }else if(to){stopCam();const e=$(to),y=e.getBoundingClientRect().top+scrollY-(innerWidth<860?document.querySelector('.stage').offsetHeight+70:80);scrollTo(0,Math.max(0,y))}
+}
+addEventListener('hashchange',go);
+}
+</script>
+</body>
+</html>

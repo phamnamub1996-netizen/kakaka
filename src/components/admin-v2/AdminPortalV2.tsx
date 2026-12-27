@@ -36,6 +36,7 @@ import {
 } from './PropertyCards';
 import { PropertyDetailSheet } from './PropertyDetailSheet';
 import { PropertyFormSheet } from './PropertyFormSheet';
+import { QrScanSection } from './QrScanSection';
 import { QuickMenuSheet, type QuickBlueChecksState } from './QuickMenuSheet';
 import { SettingsView } from './SettingsView';
 import type {
@@ -1243,6 +1244,9 @@ export default function AdminPortalV2({
               </button>
             </div>
           </header>
+
+          {/* QR scan section, opens the bundled QR studio */}
+          {activeTab === 'home' && <QrScanSection language={language} />}
 
           {/* Live Admin KPI Strip */}
           {activeTab === 'home' && (
