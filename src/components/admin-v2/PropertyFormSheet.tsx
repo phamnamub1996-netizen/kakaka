@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Loader2 } from 'lucide-react';
+import { AlertCircle, Cloud, CloudOff, ImagePlus, Loader2 } from 'lucide-react';
 import { compressProjectImage } from '../../lib/imageCompress';
 import type { InvestmentProjectInput } from '../../types';
 import type { AppLanguage, PropertyItem, PropertyType } from './types';
 import { COPY, PROPERTY_IMAGE_PRESETS } from './i18n';
-import { propertyTypeToBrand } from './vinclubAdapter';
+import { formatCompactVnd, propertyTypeToBrand } from './vinclubAdapter';
 import { BottomSheet } from './BottomSheet';
 
 interface PropertyFormSheetProps {
@@ -15,7 +15,57 @@ interface PropertyFormSheetProps {
     payload: InvestmentProjectInput,
     options: { existingId?: string; featured: boolean },
   ) => Promise<void> | void;
+  isFirebaseAdmin?: boolean;
+  onConnectGoogleAdmin?: () => Promise<void> | void;
   language: AppLanguage;
+}
+
+function parseVndDigits(raw: string): number {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return 0;
+  const parsed = Number(digits);
+  return Number.isFinite(parsed) ? Math.min(1_000_000_000_000, Math.round(parsed)) : 0;
+}
+
+function formatVndInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 13);
+  if (!digits) return '';
+  const num = Number(digits);
+  if (!Number.isFinite(num)) return '';
+  return num.toLocaleString('vi-VN');
+}
+
+function parseDecimalInput(raw: string): number {
+  const normalized = raw.trim().replace(',', '.').replace(/[^0-9.]/g, '');
+  if (!normalized) return NaN;
+  const parts = normalized.split('.');
+  const clean = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : normalized;
+  return parseFloat(clean);
+}
+
+function formatRateInput(val: number): string {
+  const rounded = Math.round(val * 100) / 100;
+  return String(rounded).replace('.', ',');
+}
+
+function sanitizeDecimalTyping(raw: string): string {
+  const filtered = raw.replace(/[^0-9.,]/g, '');
+  let hasSep = false;
+  let out = '';
+  for (const ch of filtered) {
+    if (ch === '.' || ch === ',') {
+      if (hasSep) continue;
+      hasSep = true;
+      out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return out.slice(0, 8);
+}
+
+function sanitizeIntTyping(raw: string, maxLen: number): string {
+  return raw.replace(/\D/g, '').slice(0, maxLen);
 }
 
 export function PropertyFormSheet({
@@ -23,6 +73,8 @@ export function PropertyFormSheet({
   initialProperty,
   onClose,
   onSave,
+  isFirebaseAdmin = true,
+  onConnectGoogleAdmin,
   language,
 }: PropertyFormSheetProps) {
   const t = COPY[language];
@@ -32,19 +84,25 @@ export function PropertyFormSheet({
   const [category, setCategory] = useState<PropertyType>('house');
   const [address, setAddress] = useState('');
   const [scaleText, setScaleText] = useState('');
-  const [minInvestmentRaw, setMinInvestmentRaw] = useState(10_000_000);
-  const [maxInvestmentRaw, setMaxInvestmentRaw] = useState(1_000_000_000);
-  const [profitRateNum, setProfitRateNum] = useState(18);
-  const [durationMinutes, setDurationMinutes] = useState(10);
-  const [progressPercent, setProgressPercent] = useState(45);
+  const [minInvestmentText, setMinInvestmentText] = useState('10.000.000');
+  const [maxInvestmentText, setMaxInvestmentText] = useState('1.000.000.000');
+  const [profitRateText, setProfitRateText] = useState('18');
+  const [durationMinutesText, setDurationMinutesText] = useState('10');
+  const [progressPercentText, setProgressPercentText] = useState('45');
   const [isOpen, setIsOpen] = useState(true);
   const [featured, setFeatured] = useState(true);
   const [imageUrl, setImageUrl] = useState(PROPERTY_IMAGE_PRESETS[0].url);
   const [notes, setNotes] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const imageUploadRef = useRef<HTMLInputElement>(null);
+  const errorBoxRef = useRef<HTMLDivElement>(null);
+
+  const parsedMinVnd = parseVndDigits(minInvestmentText);
+  const parsedMaxVnd = parseVndDigits(maxInvestmentText);
+  const parsedProgress = Math.max(1, Math.min(100, Number(progressPercentText) || 1));
 
   const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -73,15 +131,21 @@ export function PropertyFormSheet({
     setErrorMsg(null);
     if (initialProperty) {
       const vc = initialProperty.vinclub;
+      const minVal = vc?.minInvestmentRaw ?? initialProperty.price;
+      const maxVal = vc?.maxInvestmentRaw ?? Math.max(minVal * 100, 100_000_000);
+      const rateVal = vc?.profitRateNum ?? initialProperty.beds ?? 15;
+      const durVal = vc?.durationMinutes ?? initialProperty.sqft ?? 10;
+      const progVal = vc?.progressPercent ?? initialProperty.baths ?? 45;
+
       setTitle(initialProperty.title);
       setCategory(initialProperty.category);
       setAddress(initialProperty.address);
       setScaleText(vc?.scaleText || 'Quy mô chuẩn hệ sinh thái VinGroup');
-      setMinInvestmentRaw(vc?.minInvestmentRaw ?? initialProperty.price);
-      setMaxInvestmentRaw(vc?.maxInvestmentRaw ?? Math.max(initialProperty.price * 100, 100_000_000));
-      setProfitRateNum(vc?.profitRateNum ?? initialProperty.beds ?? 15);
-      setDurationMinutes(vc?.durationMinutes ?? initialProperty.sqft ?? 10);
-      setProgressPercent(vc?.progressPercent ?? initialProperty.baths ?? 45);
+      setMinInvestmentText(Math.max(0, Math.round(minVal)).toLocaleString('vi-VN'));
+      setMaxInvestmentText(Math.max(0, Math.round(maxVal)).toLocaleString('vi-VN'));
+      setProfitRateText(formatRateInput(rateVal));
+      setDurationMinutesText(String(Math.max(1, Math.round(durVal))));
+      setProgressPercentText(String(Math.max(1, Math.min(100, Math.round(progVal)))));
       setIsOpen(vc ? vc.isOpen : initialProperty.status === 'active');
       setFeatured(initialProperty.featured);
       setImageUrl(initialProperty.imageUrl);
@@ -91,11 +155,11 @@ export function PropertyFormSheet({
       setCategory('house');
       setAddress('TP. Hồ Chí Minh / Hà Nội');
       setScaleText('Gói đầu tư sinh lời ưu đãi VinClub');
-      setMinInvestmentRaw(10_000_000);
-      setMaxInvestmentRaw(1_000_000_000);
-      setProfitRateNum(18);
-      setDurationMinutes(10);
-      setProgressPercent(35);
+      setMinInvestmentText((10_000_000).toLocaleString('vi-VN'));
+      setMaxInvestmentText((1_000_000_000).toLocaleString('vi-VN'));
+      setProfitRateText('18');
+      setDurationMinutesText('10');
+      setProgressPercentText('35');
       setIsOpen(true);
       setFeatured(true);
       setImageUrl(PROPERTY_IMAGE_PRESETS[0].url);
@@ -103,44 +167,88 @@ export function PropertyFormSheet({
     }
   }, [open, initialProperty]);
 
+  useEffect(() => {
+    if (errorMsg && errorBoxRef.current) {
+      errorBoxRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [errorMsg]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || uploadingImage) return;
     const cleanTitle = title.trim();
     const cleanAddress = address.trim() || 'Hệ sinh thái VinGroup';
     const cleanScale = scaleText.trim() || 'Gói đầu tư ưu đãi VinClub';
-    const cleanMin = Math.max(100_000, Math.round(Number(minInvestmentRaw) || 0));
-    const cleanMax = Math.max(cleanMin, Math.round(Number(maxInvestmentRaw) || cleanMin * 100));
-    const cleanRate = Number(profitRateNum);
-    const cleanMinutes = Math.max(1, Math.round(Number(durationMinutes) || 10));
+    const cleanRate = parseDecimalInput(profitRateText);
+    const cleanMinutes = Number(durationMinutesText.replace(/\D/g, ''));
+    const cleanProgress = Number(progressPercentText.replace(/\D/g, ''));
+    const cleanMin = parseVndDigits(minInvestmentText);
+    const cleanMax = parseVndDigits(maxInvestmentText);
 
     if (!cleanTitle) {
-      setErrorMsg(isVi ? 'Vui lòng nhập tên dự án.' : 'Please enter project title.');
+      setErrorMsg(isVi ? 'Vui lòng nhập tên gói dự án.' : 'Please enter project title.');
       return;
     }
-    if (!Number.isFinite(cleanRate) || cleanRate <= 0) {
-      setErrorMsg(isVi ? 'Tỷ lệ lợi nhuận (%) phải lớn hơn 0.' : 'Profit rate must be > 0.');
+    if (!Number.isFinite(cleanRate) || cleanRate <= 0 || cleanRate > 1000) {
+      setErrorMsg(
+        isVi
+          ? 'Tỷ lệ lợi nhuận (%) phải lớn hơn 0 và không quá 1.000%.'
+          : 'Profit rate must be between 0.01 and 1000%.',
+      );
+      return;
+    }
+    if (!Number.isFinite(cleanMinutes) || cleanMinutes < 1 || cleanMinutes > 525_600) {
+      setErrorMsg(
+        isVi
+          ? 'Kỳ hạn (phút) phải là số nguyên từ 1 đến 525.600 phút.'
+          : 'Duration (minutes) must be between 1 and 525,600.',
+      );
+      return;
+    }
+    if (!Number.isFinite(cleanProgress) || cleanProgress < 1 || cleanProgress > 100) {
+      setErrorMsg(
+        isVi ? 'Tiến độ (%) phải từ 1 đến 100.' : 'Progress (%) must be between 1 and 100.',
+      );
+      return;
+    }
+    if (!Number.isFinite(cleanMin) || cleanMin <= 0) {
+      setErrorMsg(
+        isVi
+          ? 'Vốn tối thiểu (VNĐ) phải lớn hơn 0.'
+          : 'Minimum investment (VND) must be greater than 0.',
+      );
+      return;
+    }
+    const resolvedMax = cleanMax > 0 ? cleanMax : Math.max(cleanMin * 100, cleanMin);
+    if (resolvedMax < cleanMin) {
+      setErrorMsg(
+        isVi
+          ? 'Vốn tối đa (VNĐ) phải lớn hơn hoặc bằng vốn tối thiểu.'
+          : 'Maximum investment must be greater than or equal to minimum investment.',
+      );
       return;
     }
 
     setErrorMsg(null);
     setSubmitting(true);
     try {
+      const roundedRate = Math.round(cleanRate * 100) / 100;
+      const roundedMinutes = Math.round(cleanMinutes);
       await onSave(
         {
           brand: propertyTypeToBrand(category),
           name: cleanTitle,
           location: cleanAddress,
           scaleText: cleanScale,
-          profitRateNum: cleanRate,
-          durationMinutes: cleanMinutes,
-          durationDays: cleanMinutes,
+          profitRateNum: roundedRate,
+          durationMinutes: roundedMinutes,
+          durationDays: roundedMinutes,
           minInvestmentRaw: cleanMin,
-          maxInvestmentRaw: cleanMax,
+          maxInvestmentRaw: resolvedMax,
           isOpen,
           description: notes.trim() || `${cleanTitle} — gói đầu tư ưu đãi dành cho hội viên VinClub.`,
           image: imageUrl,
-          progressPercent: Math.max(1, Math.min(100, Math.round(progressPercent || 35))),
+          progressPercent: Math.max(1, Math.min(100, Math.round(cleanProgress))),
         },
         {
           existingId: initialProperty?.id,
@@ -163,16 +271,56 @@ export function PropertyFormSheet({
       onClose={onClose}
       title={initialProperty ? t.editProperty : t.addProperty}
       subtitle={
-        isVi
-          ? 'Lưu trực tiếp vào Firestore & đồng bộ ngay tới ứng dụng hội viên'
-          : 'Saves live to Firestore and syncs immediately to member app'
+        isFirebaseAdmin
+          ? isVi
+            ? 'Lưu trực tiếp vào Firestore & đồng bộ ngay tới ứng dụng hội viên'
+            : 'Saves live to Firestore and syncs immediately to member app'
+          : isVi
+            ? 'Đang ở chế độ nội bộ — kết nối Google Admin để đồng bộ mọi máy'
+            : 'Local admin mode — connect Google Admin to sync across devices'
       }
       maxWidthClass="md:max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        {!isFirebaseAdmin && (
+          <div className="rounded-2xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <CloudOff className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <p className="text-[11.5px] leading-relaxed text-amber-100">
+                {isVi
+                  ? 'Chưa kết nối Google Admin: thay đổi chỉ lưu trên trình duyệt này. Kết nối Google Admin để đồng bộ trực tiếp tới tất cả điện thoại hội viên.'
+                  : 'Google Admin not connected: edits only save locally. Connect Google Admin to sync to all member devices.'}
+              </p>
+            </div>
+            {onConnectGoogleAdmin && (
+              <button
+                type="button"
+                disabled={connectingGoogle}
+                onClick={async () => {
+                  setConnectingGoogle(true);
+                  try {
+                    await onConnectGoogleAdmin();
+                  } finally {
+                    setConnectingGoogle(false);
+                  }
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-[#1BB97D] hover:bg-[#22CE8C] text-[#0E1726] text-[11.5px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>{connectingGoogle ? 'Đang kết nối...' : 'Kết nối Google Admin'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {errorMsg && (
-          <div className="rounded-2xl bg-[#F46B5B]/15 border border-[#F46B5B]/40 px-4 py-2.5 text-xs text-[#FFD1CB]">
-            {errorMsg}
+          <div
+            ref={errorBoxRef}
+            role="alert"
+            className="flex items-start gap-2 rounded-2xl bg-[#F46B5B]/15 border border-[#F46B5B]/45 px-4 py-3 text-xs text-[#FFD1CB]"
+          >
+            <AlertCircle className="w-4 h-4 text-[#F46B5B] shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
           </div>
         )}
 
@@ -270,9 +418,11 @@ export function PropertyFormSheet({
             </label>
             <input
               type="text"
-              required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (errorMsg) setErrorMsg(null);
+              }}
               placeholder={isVi ? 'VD: Vinhomes Ocean Park 3...' : 'Project title...'}
               className="w-full min-h-[46px] px-4 rounded-2xl bg-[#272846] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
             />
@@ -284,7 +434,6 @@ export function PropertyFormSheet({
             </label>
             <input
               type="text"
-              required
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               placeholder="TP. Thủ Đức, TP. Hồ Chí Minh"
@@ -313,13 +462,15 @@ export function PropertyFormSheet({
               {isVi ? 'Lợi nhuận (%)' : 'Profit (%)'}
             </label>
             <input
-              type="number"
-              min={0.1}
-              max={1000}
-              step={0.5}
-              value={profitRateNum}
-              onChange={(e) => setProfitRateNum(Number(e.target.value))}
-              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
+              type="text"
+              inputMode="decimal"
+              value={profitRateText}
+              onChange={(e) => {
+                setProfitRateText(sanitizeDecimalTyping(e.target.value));
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="6,8"
+              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
             />
           </div>
           <div>
@@ -327,13 +478,15 @@ export function PropertyFormSheet({
               {isVi ? 'Kỳ hạn (phút)' : 'Duration (min)'}
             </label>
             <input
-              type="number"
-              min={1}
-              max={525600}
-              step={1}
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(Number(e.target.value))}
-              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
+              type="text"
+              inputMode="numeric"
+              value={durationMinutesText}
+              onChange={(e) => {
+                setDurationMinutesText(sanitizeIntTyping(e.target.value, 6));
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="12"
+              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
             />
           </div>
           <div>
@@ -341,43 +494,90 @@ export function PropertyFormSheet({
               {isVi ? 'Tiến độ (%)' : 'Progress (%)'}
             </label>
             <input
-              type="number"
-              min={1}
-              max={100}
-              step={1}
-              value={progressPercent}
-              onChange={(e) => setProgressPercent(Number(e.target.value))}
-              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
+              type="text"
+              inputMode="numeric"
+              value={progressPercentText}
+              onChange={(e) => {
+                const digits = sanitizeIntTyping(e.target.value, 3);
+                if (!digits) {
+                  setProgressPercentText('');
+                } else {
+                  setProgressPercentText(String(Math.min(100, Number(digits))));
+                }
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="42"
+              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
             />
           </div>
+        </div>
+
+        {/* Quick Progress Slider */}
+        <div className="rounded-2xl bg-[#272846]/70 px-4 py-2.5">
+          <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1.5">
+            <span>{isVi ? 'Thanh kéo tiến độ nhanh' : 'Quick progress slider'}</span>
+            <span className="font-mono font-bold text-[#38BDF8] tabular-nums">
+              {parsedProgress}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={1}
+            max={100}
+            step={1}
+            value={parsedProgress}
+            onChange={(e) => setProgressPercentText(e.target.value)}
+            aria-label={isVi ? 'Thanh kéo tiến độ dự án' : 'Project progress slider'}
+            className="w-full accent-[#584CF4] cursor-pointer"
+          />
         </div>
 
         {/* Min & Max Investment (VND) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              {isVi ? 'Vốn tối thiểu (VNĐ)' : 'Min Investment (VND)'}
-            </label>
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-300">
+                {isVi ? 'Vốn tối thiểu (VNĐ)' : 'Min Investment (VND)'}
+              </label>
+              {parsedMinVnd > 0 && (
+                <span className="text-[11px] font-mono font-semibold text-[#1BB97D] tabular-nums">
+                  {formatCompactVnd(parsedMinVnd)}
+                </span>
+              )}
+            </div>
             <input
-              type="number"
-              min={100000}
-              step={1000000}
-              value={minInvestmentRaw}
-              onChange={(e) => setMinInvestmentRaw(Number(e.target.value))}
-              className="w-full min-h-[46px] px-4 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
+              type="text"
+              inputMode="numeric"
+              value={minInvestmentText}
+              onChange={(e) => {
+                setMinInvestmentText(formatVndInput(e.target.value));
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="100.000.000"
+              className="w-full min-h-[46px] px-4 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              {isVi ? 'Vốn tối đa (VNĐ)' : 'Max Investment (VND)'}
-            </label>
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-300">
+                {isVi ? 'Vốn tối đa (VNĐ)' : 'Max Investment (VND)'}
+              </label>
+              {parsedMaxVnd > 0 && (
+                <span className="text-[11px] font-mono font-semibold text-[#7D74FF] tabular-nums">
+                  {formatCompactVnd(parsedMaxVnd)}
+                </span>
+              )}
+            </div>
             <input
-              type="number"
-              min={100000}
-              step={5000000}
-              value={maxInvestmentRaw}
-              onChange={(e) => setMaxInvestmentRaw(Number(e.target.value))}
-              className="w-full min-h-[46px] px-4 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
+              type="text"
+              inputMode="numeric"
+              value={maxInvestmentText}
+              onChange={(e) => {
+                setMaxInvestmentText(formatVndInput(e.target.value));
+                if (errorMsg) setErrorMsg(null);
+              }}
+              placeholder="10.000.000.000"
+              className="w-full min-h-[46px] px-4 rounded-2xl bg-[#272846] text-sm font-mono tabular-nums text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4]"
             />
           </div>
         </div>
@@ -455,23 +655,26 @@ export function PropertyFormSheet({
           />
         </div>
 
-        <button
-          type="submit"
-          disabled={submitting || uploadingImage}
-          className="w-full min-h-[48px] rounded-2xl bg-[#584CF4] hover:bg-[#665BFF] disabled:opacity-60 active:scale-[0.99] text-white text-sm font-bold shadow-lg shadow-[#584CF4]/25 cursor-pointer touch-manipulation"
-        >
-          {submitting
-            ? isVi
-              ? 'Đang lưu & đồng bộ...'
-              : 'Saving...'
-            : initialProperty
+        {/* Sticky Submit Bar so Save is always reachable on mobile */}
+        <div className="sticky bottom-0 -mx-5 px-5 pt-3 pb-2 bg-gradient-to-t from-[#21223B] via-[#21223B] to-[#21223B]/80 backdrop-blur-xs">
+          <button
+            type="submit"
+            disabled={submitting || uploadingImage}
+            className="w-full min-h-[48px] rounded-2xl bg-[#584CF4] hover:bg-[#665BFF] disabled:opacity-60 active:scale-[0.99] text-white text-sm font-bold shadow-lg shadow-[#584CF4]/25 cursor-pointer touch-manipulation"
+          >
+            {submitting
               ? isVi
-                ? 'Lưu thay đổi gói dự án'
-                : 'Save Changes'
-              : isVi
-                ? 'Tạo & mở gói dự án mới'
-                : 'Publish Project'}
-        </button>
+                ? 'Đang lưu & đồng bộ...'
+                : 'Saving...'
+              : initialProperty
+                ? isVi
+                  ? 'Lưu thay đổi gói dự án'
+                  : 'Save Changes'
+                : isVi
+                  ? 'Tạo & mở gói dự án mới'
+                  : 'Publish Project'}
+          </button>
+        </div>
       </form>
     </BottomSheet>
   );

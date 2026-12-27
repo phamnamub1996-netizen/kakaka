@@ -1289,7 +1289,7 @@ export function buildProjectFirestorePayload(
     name: clampStr(project.name.trim(), 200, 'Gói dự án VinClub'),
     location: clampStr(project.location.trim(), 120, 'Việt Nam'),
     scaleText: clampStr(project.scaleText.trim(), 120, 'Đang cập nhật'),
-    image: sanitizeProjectImage(project.image, brand),
+    image: sanitizeProjectImage(project.image, brand, cleanId),
     badge: clampStr(
       project.badge?.trim() || (isOpen ? `ĐANG MỞ ĐẦU TƯ • ${brand.toUpperCase()}` : `TẠM ĐÓNG • ${brand.toUpperCase()}`),
       120,
@@ -1528,6 +1528,11 @@ export async function updateProjectDoc(project: InvestmentProject): Promise<void
       await updateDoc(ref, updatePayload);
     }
     await markProjectsSeedInitialized();
+    try {
+      await upsertProjectStatusDoc(cleanId, project.isOpen !== false);
+    } catch {
+      // Non-fatal: legacy status mirror
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

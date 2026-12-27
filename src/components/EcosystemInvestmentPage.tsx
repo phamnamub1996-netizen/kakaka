@@ -687,7 +687,7 @@ export default function EcosystemInvestmentPage({
                     type="text"
                     inputMode="numeric"
                     value={investAmount > 0 ? investAmount.toLocaleString('vi-VN') : ''}
-                    onChange={(e) => setRawAmount(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                    onChange={(e) => setRawAmount(e.target.value.replace(/\D/g, '').slice(0, 13))}
                     placeholder="0"
                     className="h-13 min-w-0 flex-1 bg-transparent text-[22px] font-bold text-brand-deep tabular-nums outline-none"
                   />
@@ -698,6 +698,14 @@ export default function EcosystemInvestmentPage({
                   {[1, 2, 5, 10].map((mult) => {
                     const preset = selectedProject.minInvestmentRaw * mult;
                     const active = investAmount === preset;
+                    const presetLabel =
+                      preset >= 1_000_000_000
+                        ? `${Number((preset / 1_000_000_000).toFixed(2)).toLocaleString('vi-VN')} Tỷ`
+                        : preset >= 1_000_000
+                          ? `${Number((preset / 1_000_000).toFixed(2)).toLocaleString('vi-VN')} Tr`
+                          : preset >= 1_000
+                            ? `${Math.round(preset / 1_000).toLocaleString('vi-VN')}k`
+                            : `${preset.toLocaleString('vi-VN')} đ`;
                     return (
                       <button
                         key={mult}
@@ -709,7 +717,7 @@ export default function EcosystemInvestmentPage({
                             : 'border border-brand/15 bg-canvas/70 text-brand-deep hover:border-aqua/60'
                         }`}
                       >
-                        {(preset / 1_000_000).toLocaleString('vi-VN')} Tr
+                        {presetLabel}
                       </button>
                     );
                   })}

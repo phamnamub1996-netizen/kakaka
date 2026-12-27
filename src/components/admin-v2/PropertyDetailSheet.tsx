@@ -140,29 +140,44 @@ export function PropertyDetailSheet({
           </div>
         </div>
 
-        {/* Key VinClub Investment Metrics */}
+        {/* Key VinClub Investment Metrics — tap to edit directly */}
         <div className="grid grid-cols-4 gap-2.5">
-          <div className="rounded-2xl bg-[#272846] p-3 text-center">
+          <button
+            type="button"
+            onClick={() => onEdit(property)}
+            title={isVi ? 'Chạm để sửa lợi nhuận' : 'Tap to edit profit'}
+            className="rounded-2xl bg-[#272846] hover:bg-[#31335A] active:scale-[0.98] p-3 text-center transition-colors cursor-pointer touch-manipulation"
+          >
             <TrendingUp className="w-4 h-4 text-[#1BB97D] mx-auto mb-1" />
             <p className="text-sm font-bold text-white font-mono tabular-nums">
               {profitRate}
             </p>
             <p className="text-[11px] text-slate-400">{t.bed}</p>
-          </div>
-          <div className="rounded-2xl bg-[#272846] p-3 text-center">
+          </button>
+          <button
+            type="button"
+            onClick={() => onEdit(property)}
+            title={isVi ? 'Chạm để sửa kỳ hạn' : 'Tap to edit duration'}
+            className="rounded-2xl bg-[#272846] hover:bg-[#31335A] active:scale-[0.98] p-3 text-center transition-colors cursor-pointer touch-manipulation"
+          >
             <Clock className="w-4 h-4 text-[#F46B5B] mx-auto mb-1" />
             <p className="text-sm font-bold text-white font-mono tabular-nums">
               {durationMinutes}
             </p>
             <p className="text-[11px] text-slate-400">{t.sqftUnit}</p>
-          </div>
-          <div className="rounded-2xl bg-[#272846] p-3 text-center">
+          </button>
+          <button
+            type="button"
+            onClick={() => onEdit(property)}
+            title={isVi ? 'Chạm để sửa tiến độ' : 'Tap to edit progress'}
+            className="rounded-2xl bg-[#272846] hover:bg-[#31335A] active:scale-[0.98] p-3 text-center transition-colors cursor-pointer touch-manipulation"
+          >
             <Percent className="w-4 h-4 text-[#FFA56B] mx-auto mb-1" />
             <p className="text-sm font-bold text-white font-mono tabular-nums">
               {property.baths}%
             </p>
             <p className="text-[11px] text-slate-400">{t.bath}</p>
-          </div>
+          </button>
           <div className="rounded-2xl bg-[#272846] p-3 text-center">
             <FileCheck2 className="w-4 h-4 text-[#38BDF8] mx-auto mb-1" />
             <p className="text-sm font-bold text-white font-mono tabular-nums">

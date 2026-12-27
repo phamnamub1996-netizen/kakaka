@@ -3,6 +3,7 @@ import { parseProfitRateNum } from '../../data/projects';
 import { BOOTSTRAP_ADMIN_UID } from '../../firebase';
 import { formatVnd } from '../../lib/format';
 import { isReservedAdminUsername } from '../../lib/passwordAuth';
+import { getEffectiveProjectTiming } from '../../lib/projectSchedule';
 import { computeLockedProjectBalance, DAILY_INTEREST_TIER_LABELS } from '../../services/dailyInterestService';
 import type {
   AdminAuditLogRecord,
@@ -156,11 +157,12 @@ export function mapProjectToPropertyItem(
   );
 
   const now = Date.now();
-  const isOpen = project.isOpen !== false;
+  const timing = getEffectiveProjectTiming(project, now);
+  const isOpen = timing.isEffectivelyOpen;
   let status: PropertyStatus = 'draft';
   if (isOpen) {
     status = project.progressPercent >= 100 ? 'rented' : 'active';
-  } else if (project.scheduledOpenAt && project.scheduledOpenAt > now) {
+  } else if (timing.isPendingScheduledOpen) {
     status = 'pending';
   } else {
     status = 'draft';

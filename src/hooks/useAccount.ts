@@ -4487,6 +4487,32 @@ export function useAccount() {
           };
         }
 
+        const nowMs = Date.now();
+        const wasEffectivelyClosed =
+          existing.isOpen === false ||
+          (typeof existing.autoCloseAt === 'number' &&
+            existing.autoCloseAt > 0 &&
+            existing.autoCloseAt <= nowMs);
+        const prevMinutes = Math.max(
+          1,
+          Math.round(existing.durationMinutes ?? existing.durationDays ?? 10),
+        );
+        const syncedPaymentTerms = input.paymentTerms?.trim()
+          ? input.paymentTerms.trim()
+          : prevMinutes !== durationMinutes && existing.paymentTerms
+            ? existing.paymentTerms.replace(
+                new RegExp(`\\b${prevMinutes}\\s*phút\\b`, 'gi'),
+                `${durationMinutes} phút`,
+              )
+            : existing.paymentTerms;
+        const resolvedBadge = input.badge?.trim()
+          ? input.badge.trim()
+          : existing.badge
+            ? input.isOpen
+              ? existing.badge.replace(/^TẠM ĐÓNG\b/i, 'ĐANG MỞ ĐẦU TƯ')
+              : existing.badge.replace(/^ĐANG MỞ ĐẦU TƯ\b/i, 'TẠM ĐÓNG')
+            : `${input.isOpen ? 'ĐANG MỞ ĐẦU TƯ' : 'TẠM ĐÓNG'} • ${input.brand.toUpperCase()}`;
+
         const updated: InvestmentProject = {
           ...existing,
           brand: input.brand,
@@ -4494,11 +4520,11 @@ export function useAccount() {
           location,
           scaleText,
           image: input.image?.trim() || existing.image || getDefaultImageForBrand(input.brand),
-          panoramaImage: input.panoramaImage?.trim() || undefined,
-          badge:
-            input.badge?.trim() ||
-            existing.badge ||
-            `${input.isOpen ? 'ĐANG MỞ ĐẦU TƯ' : 'TẠM ĐÓNG'} • ${input.brand.toUpperCase()}`,
+          panoramaImage:
+            input.panoramaImage !== undefined
+              ? input.panoramaImage.trim() || undefined
+              : existing.panoramaImage,
+          badge: resolvedBadge,
           profitRate: formatProfitRateStr(profitRateNum),
           profitRateNum: Math.round(profitRateNum * 100) / 100,
           durationText: `${durationMinutes} phút`,
@@ -4508,7 +4534,7 @@ export function useAccount() {
           minInvestmentRaw,
           maxInvestmentRaw,
           projectValuation: input.projectValuation?.trim() || existing.projectValuation,
-          paymentTerms: input.paymentTerms?.trim() || existing.paymentTerms,
+          paymentTerms: syncedPaymentTerms,
           description: input.description.trim(),
           progressPercent: Math.max(
             1,
@@ -4516,10 +4542,10 @@ export function useAccount() {
           ),
           isOpen: Boolean(input.isOpen),
           openedAt:
-            input.isOpen && existing.isOpen === false ? Date.now() : existing.openedAt ?? null,
+            input.isOpen && wasEffectivelyClosed ? nowMs : existing.openedAt ?? null,
           autoCloseAt:
-            input.isOpen && existing.isOpen === false
-              ? Date.now() + AUTO_CLOSE_DURATION_MS
+            input.isOpen && wasEffectivelyClosed
+              ? nowMs + AUTO_CLOSE_DURATION_MS
               : input.isOpen
                 ? existing.autoCloseAt ?? null
                 : null,

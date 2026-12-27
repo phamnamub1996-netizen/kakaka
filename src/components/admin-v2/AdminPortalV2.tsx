@@ -694,11 +694,11 @@ export default function AdminPortalV2({
     onNotify(
       options.existingId
         ? res.synced
-          ? 'Đã cập nhật gói dự án & đồng bộ Firestore'
-          : 'Đã cập nhật gói dự án thành công'
+          ? 'Đã lưu số liệu dự án & đồng bộ trực tiếp tới ứng dụng hội viên'
+          : 'Đã lưu cục bộ (kết nối Google Admin để đồng bộ lên máy hội viên)'
         : res.synced
-          ? 'Đã tạo gói dự án mới & đồng bộ Firestore'
-          : 'Đã tạo gói dự án mới thành công',
+          ? 'Đã tạo gói dự án mới & đồng bộ trực tiếp tới ứng dụng hội viên'
+          : 'Đã tạo gói dự án cục bộ (kết nối Google Admin để đồng bộ lên máy hội viên)',
     );
   };
 
@@ -1608,6 +1608,8 @@ export default function AdminPortalV2({
         initialProperty={editingProperty}
         onClose={() => setFormSheetOpen(false)}
         onSave={handleSaveProperty}
+        isFirebaseAdmin={account.isFirebaseAdmin}
+        onConnectGoogleAdmin={handleConnectGoogleAdmin}
         language={language}
       />
 
