@@ -5,6 +5,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   query,
@@ -16,6 +17,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { dispatchServerWebPush } from './pwaPush';
 import {
   formatMinInvestmentText,
   formatProfitRateStr,
@@ -328,9 +330,22 @@ export async function ensureFirebaseUserProfile(params: {
     const path = `users/${params.uid}`;
     const ref = doc(db, 'users', params.uid);
     try {
-      const snap = await getDoc(ref);
-      if (snap.exists()) {
-        return false;
+      // Kiểm tra trực tiếp từ máy chủ để tránh đọc cache âm tính cũ khiến setDoc biến thành update trái phép
+      try {
+        const serverSnap = await getDocFromServer(ref);
+        if (serverSnap.exists()) {
+          return false;
+        }
+      } catch (readErr) {
+        const code = (readErr as { code?: string })?.code ?? '';
+        const msg = readErr instanceof Error ? readErr.message.toLowerCase() : '';
+        if (code === 'unavailable' || msg.includes('offline') || msg.includes('network')) {
+          return false;
+        }
+        const cachedSnap = await getDoc(ref);
+        if (cachedSnap.exists()) {
+          return false;
+        }
       }
 
       const rawEmail = clampStr(params.email ?? '', 160);
@@ -352,6 +367,7 @@ export async function ensureFirebaseUserProfile(params: {
         'HỘI VIÊN VINCLUB',
       );
       const memberCode = sanitizeId(`VC-${params.uid.slice(0, 8).toUpperCase()}`, 'VC-USER').slice(0, 32);
+      const registeredAt = clampStr(params.registeredAt, 40) || new Date().toISOString().slice(0, 10);
 
       const corePayload: Record<string, unknown> = {
         uid: params.uid,
@@ -360,7 +376,7 @@ export async function ensureFirebaseUserProfile(params: {
         email: storedEmail,
         phone: cleanPhone,
         memberCode,
-        registeredAt: clampStr(params.registeredAt, 40),
+        registeredAt,
         points: 0,
         info: sanitizePersonalInfo({ email: storedEmail, phone: cleanPhone }),
         infoLocked: false,
@@ -392,9 +408,31 @@ export async function ensureFirebaseUserProfile(params: {
         if (!isPermissionDeniedError(firstErr)) {
           throw firstErr;
         }
-        // Fallback tương thích với bộ Firestore Rules chỉ chấp nhận 17 trường cốt lõi khi tạo mới
-        await setDoc(ref, corePayload);
-        return true;
+        // Kiểm tra lại trên máy chủ phòng trường hợp tab/luồng khác vừa tạo hồ sơ song song
+        try {
+          const recheckSnap = await getDocFromServer(ref);
+          if (recheckSnap.exists()) {
+            return false;
+          }
+        } catch {
+          // Tiếp tục thử payload cốt lõi nếu máy chủ không phản hồi
+        }
+        try {
+          await setDoc(ref, corePayload);
+          return true;
+        } catch (secondErr) {
+          if (isPermissionDeniedError(secondErr)) {
+            try {
+              const finalSnap = await getDocFromServer(ref);
+              if (finalSnap.exists()) {
+                return false;
+              }
+            } catch {
+              // Bỏ qua và ném lỗi chuẩn bên dưới
+            }
+          }
+          throw secondErr;
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -1267,7 +1305,7 @@ export function firestoreDocToProject(
         ? Math.round(data.autoCloseAt)
         : null,
     autoNotifyOnToggle:
-      typeof data.autoNotifyOnToggle === 'boolean' ? data.autoNotifyOnToggle : true,
+      typeof data.autoNotifyOnToggle === 'boolean' ? data.autoNotifyOnToggle : false,
     lastAutoEventKey:
       typeof data.lastAutoEventKey === 'string' && data.lastAutoEventKey.length > 0
         ? clampStr(data.lastAutoEventKey, 80)
@@ -1876,4 +1914,105 @@ export function firestoreDocToAdminAuditLog(
         : timestampToMillis(data.createdAt),
   };
 }
+
+export type NotificationType = 'in' | 'out' | 'project' | 'system';
+
+export interface CreateRealtimeNotificationInput {
+  id?: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  content: string;
+  amount?: string;
+  balance?: string;
+  account?: string;
+  imageUrl?: string;
+  projectName?: string;
+  badgeText?: string;
+  interestRate?: string;
+  minInvest?: string;
+  actionUrl?: string;
+}
+
+export async function createRealtimeNotificationDoc(
+  input: CreateRealtimeNotificationInput,
+): Promise<string> {
+  const id = sanitizeId(input.id ?? '', 'ntf');
+  const cleanUserId = (input.userId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!cleanUserId) {
+    throw new Error('userId không hợp lệ khi tạo thông báo.');
+  }
+  const optStr = (val: string | undefined, max: number): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    return trimmed ? trimmed.slice(0, max) : undefined;
+  };
+  const title = optStr(input.title, 160) || 'Thông báo VinClub';
+  const content = optStr(input.content, 2000) || title;
+
+  const payload: Record<string, unknown> = {
+    id,
+    userId: cleanUserId,
+    type: input.type,
+    title,
+    content,
+    isRead: false,
+    createdAt: serverTimestamp(),
+  };
+
+  if (cleanUserId === 'all') {
+    payload.readByUserIds = [];
+  }
+
+  const amount = optStr(input.amount, 64);
+  if (amount) payload.amount = amount;
+  const balance = optStr(input.balance, 64);
+  if (balance) payload.balance = balance;
+  const account = optStr(input.account, 64);
+  if (account) payload.account = account;
+  const imageUrl = optStr(input.imageUrl, 320000);
+  if (imageUrl) payload.imageUrl = imageUrl;
+  const projectName = optStr(input.projectName, 200);
+  if (projectName) payload.projectName = projectName;
+  const badgeText = optStr(input.badgeText, 40);
+  if (badgeText) payload.badgeText = badgeText;
+  const interestRate = optStr(input.interestRate, 40);
+  if (interestRate) payload.interestRate = interestRate;
+  const minInvest = optStr(input.minInvest, 64);
+  if (minInvest) payload.minInvest = minInvest;
+  const actionUrl = optStr(input.actionUrl, 300);
+  if (actionUrl) payload.actionUrl = actionUrl;
+
+  const path = `notifications/${id}`;
+  try {
+    await setDoc(doc(db, 'notifications', id), payload);
+
+    // Đẩy ngay Web Push mã hóa ra màn hình khóa của hội viên (không cần mở app)
+    const pushTitle =
+      input.type === 'in' || input.type === 'out'
+        ? 'VinClub · Thông báo biến động số dư'
+        : input.type === 'project'
+          ? 'VinClub · Thông báo dự án'
+          : `VinClub · ${title}`;
+    const pushBody =
+      input.type === 'project'
+        ? [input.projectName || title, content].filter(Boolean).join(' — ').slice(0, 420)
+        : content;
+    void dispatchServerWebPush({
+      targetUserId: cleanUserId,
+      title: pushTitle,
+      body: pushBody,
+      tag: `vinclub-${id}`,
+      action: 'notifications',
+      url: '/?open=notifications',
+      image: imageUrl,
+    });
+
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
 

@@ -1,11 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import {
-  ArrowDownLeft,
-  ArrowRight,
-  ArrowUpRight,
   Headset,
-  Landmark,
   Lock,
   LogOut,
   RefreshCw,
@@ -26,7 +22,6 @@ import ExclusiveOffersPage from './components/ExclusiveOffersPage';
 import LuckyWheelPage from './components/LuckyWheelPage';
 import FundPage from './components/FundPage';
 import CardPrivilegesBookPage from './components/CardPrivilegesBookPage';
-import NotificationsPage from './components/NotificationsPage';
 import InboxPage from './components/InboxPage';
 import TopUpPage from './components/profile/TopUpPage';
 import WithdrawPage from './components/profile/WithdrawPage';
@@ -36,9 +31,14 @@ import AdminAppPage from './pages/AdminAppPage';
 import AuthPortal from './components/AuthPortal';
 import HomeSearchBar from './components/HomeSearchBar';
 import CrystalHeartModal from './components/CrystalHeartModal';
+import {
+  NotificationDropdown,
+  NotificationToast,
+} from './components/VinClubNotifications';
 import { useAccount } from './hooks/useAccount';
 import { useLiveAppSync } from './hooks/useLiveAppSync';
 import { useMemberSyncBridge } from './hooks/useMemberSyncBridge';
+import { useVinClubNotifications } from './hooks/useVinClubNotifications';
 import {
   getCurrentAppRoute,
   isAdminMemberPreviewEnabled,
@@ -48,27 +48,18 @@ import {
   setAdminMemberPreviewEnabled,
   subscribeAppRoute,
 } from './lib/appRoute';
-import { formatVnd } from './lib/format';
-import { initPwaInstallCapture, sendSystemPushNotification } from './lib/pwaPush';
+import {
+  clearAppBadge,
+  initPwaInstallCapture,
+  sendSystemPushNotification,
+  syncExistingPushSubscription,
+} from './lib/pwaPush';
 import { playSoftNotificationChime } from './lib/soundAlert';
 import { buildProfitHistorySummary } from './services/profitHistoryService';
 import { features, heroSlides, news } from './data/content.js';
 
-function isBalanceFluctuationNotice(msg) {
-  if (!msg || msg.kind !== 'notification') return false;
-  return (
-    msg.id.startsWith('dm-adj-') ||
-    msg.id.startsWith('dm-approve-') ||
-    msg.id.startsWith('dm-reject-') ||
-    msg.id.startsWith('dm-int-') ||
-    msg.title.startsWith('Biến động số dư') ||
-    (msg.sender && msg.sender.includes('Biến động số dư'))
-  );
-}
-
 export default function App() {
   const [toast, setToast] = useState(null);
-  const [bankAlert, setBankAlert] = useState(null);
   const liveSync = useLiveAppSync();
   const account = useAccount();
   const { member } = account;
@@ -83,18 +74,47 @@ export default function App() {
   const [card3dOpen, setCard3dOpen] = useState(false);
   const [crystalHeartOpen, setCrystalHeartOpen] = useState(false);
   const [policyNoticeOpen, setPolicyNoticeOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [routeMode, setRouteMode] = useState(() => getCurrentAppRoute());
   const isAdminRoute = routeMode === 'admin';
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   useMemberSyncBridge(account, isAdminRoute);
 
+  const notificationsState = useVinClubNotifications({
+    currentUserId: account.activeUserId,
+    enabled: account.isAuthenticated && !isAdminRoute,
+    isFirebaseAuthenticated: account.isFirebaseSyncedUser,
+    legacyDirectMessages: account.directMessages,
+    onMarkLegacyRead: account.markDirectMessageRead,
+    onMarkAllLegacyRead: () => account.markAllDirectMessagesRead('notification'),
+  });
+
+  const handleSelectNotificationProject = useCallback(
+    (item) => {
+      setNotifOpen(false);
+      notificationsState.dismissToast();
+      const targetId = item?.actionUrl || '';
+      const matched = account.projects.find((p) => p.id === targetId);
+      setTab('home');
+      if (matched) {
+        if (matched.brand === 'Vinhomes') setHomeView('vinhomes');
+        else if (matched.brand === 'VinFast') setHomeView('vinfast');
+        else if (matched.brand === 'Quỹ VinGroup') setHomeView('fund');
+        else setHomeView('vinpearl');
+        return;
+      }
+      const lowerName = `${item?.projectName || ''} ${item?.title || ''}`.toLowerCase();
+      if (lowerName.includes('vinhomes')) setHomeView('vinhomes');
+      else if (lowerName.includes('vinfast')) setHomeView('vinfast');
+      else if (lowerName.includes('quỹ')) setHomeView('fund');
+      else setHomeView('vinpearl');
+    },
+    [account.projects, notificationsState.dismissToast],
+  );
+
   const prevKycStatusRef = useRef(account.kyc.status);
   const seenAdminMsgIdsRef = useRef(new Set());
   const cskhInitUidRef = useRef(null);
-  const seenBalanceMsgIdsRef = useRef(new Set());
-  const balanceInitUidRef = useRef(null);
-  const prevBalanceValRef = useRef(account.availableBalance);
-  const lastBalanceAlertAtRef = useRef(0);
   const policyShownForUidRef = useRef(null);
 
   // Đồng bộ đường dẫn riêng biệt /admin với lịch sử trình duyệt và tự động chuyển luồng khi đăng nhập tài khoản Quản trị viên.
@@ -121,16 +141,58 @@ export default function App() {
     const onSwMessage = (event) => {
       const payload = event.data;
       if (!payload || payload.type !== 'NOTIFICATION_CLICK') return;
+      clearAppBadge();
       if (payload.action === 'cskh') {
         setChatOpen(true);
       } else if (payload.action === 'notifications') {
-        setTab('home');
-        setHomeView('notifications');
+        setNotifOpen(true);
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
   }, []);
+
+  // Tự động đồng bộ đăng ký Web Push nền & mở thẳng ngăn kéo thông báo khi bấm từ màn hình khóa
+  useEffect(() => {
+    if (!account.isAuthenticated || isAdminRoute) return undefined;
+    if (account.isFirebaseSyncedUser) {
+      void syncExistingPushSubscription();
+    }
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const openTarget = params.get('open');
+      if (openTarget === 'notifications') {
+        setNotifOpen(true);
+        clearAppBadge();
+        params.delete('open');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      } else if (openTarget === 'cskh') {
+        setChatOpen(true);
+        clearAppBadge();
+        params.delete('open');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && account.isFirebaseSyncedUser) {
+        void syncExistingPushSubscription();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [account.isAuthenticated, account.isFirebaseSyncedUser, account.activeUserId, isAdminRoute]);
+
+  useEffect(() => {
+    if (notifOpen) {
+      clearAppBadge();
+    }
+  }, [notifOpen]);
 
   useEffect(() => {
     if (cskhInitUidRef.current !== account.activeUserId) {
@@ -170,100 +232,6 @@ export default function App() {
     playSoftNotificationChime();
     setToast({ id: Date.now(), text: `CSKH VinClub: ${preview}` });
   }, [account.cskhMessages, account.activeUserId, account.isAuthenticated, chatOpen, isAdminRoute]);
-
-  // Theo dõi thông báo biến động số dư kiểu ngân hàng theo thời gian thực + đẩy PWA Notification
-  useEffect(() => {
-    if (balanceInitUidRef.current !== account.activeUserId) {
-      balanceInitUidRef.current = account.activeUserId;
-      prevBalanceValRef.current = account.availableBalance;
-      seenBalanceMsgIdsRef.current = new Set(
-        account.directMessages.filter(isBalanceFluctuationNotice).map((m) => m.id),
-      );
-      return;
-    }
-
-    const balanceNotices = account.directMessages.filter(isBalanceFluctuationNotice);
-    const freshNotices = balanceNotices.filter((m) => !seenBalanceMsgIdsRef.current.has(m.id));
-    if (freshNotices.length > 0) {
-      freshNotices.forEach((m) => seenBalanceMsgIdsRef.current.add(m.id));
-      prevBalanceValRef.current = account.availableBalance;
-      if (isAdminRoute || !account.isAuthenticated) return;
-      const latest = freshNotices[0];
-      const isDebit =
-        latest.title.includes('-') ||
-        latest.body.includes('Biến động: -') ||
-        latest.title.includes('khấu trừ');
-      const lines = latest.body.split('\n').map((s) => s.trim()).filter(Boolean);
-      const balanceLine = lines.find((l) => l.startsWith('Số dư hiện tại:'));
-      const contentLine = lines.find((l) => l.startsWith('Nội dung:'));
-      const balanceText = balanceLine
-        ? balanceLine.replace('Số dư hiện tại:', '').trim()
-        : formatVnd(account.availableBalance);
-      const detail = contentLine ? contentLine.replace('Nội dung:', '').trim() : latest.body;
-      lastBalanceAlertAtRef.current = Date.now();
-      playSoftNotificationChime();
-      setBankAlert({
-        id: latest.id,
-        isDebit,
-        title: latest.title,
-        balanceText,
-        detail,
-        time: `${latest.time} · ${latest.date}`,
-      });
-      void sendSystemPushNotification({
-        title: `VinClub Banking · ${latest.title}`,
-        body: `Số dư hiện tại: ${balanceText}. ${detail}`,
-        tag: `vinclub-bal-${latest.id}`,
-        action: 'notifications',
-      });
-      return;
-    }
-
-    // Dự phòng: nếu số dư khả dụng đổi trực tiếp từ Firestore trước khi tin nhắn về kịp
-    const prevVal = prevBalanceValRef.current;
-    const nextVal = account.availableBalance;
-    if (prevVal !== nextVal) {
-      prevBalanceValRef.current = nextVal;
-      if (isAdminRoute || !account.isAuthenticated) return;
-      if (Date.now() - lastBalanceAlertAtRef.current < 1500) return;
-      const diff = nextVal - prevVal;
-      const isDebit = diff < 0;
-      const sign = isDebit ? '-' : '+';
-      const title = `Biến động số dư: ${sign}${formatVnd(Math.abs(diff))}`;
-      const balanceText = formatVnd(nextVal);
-      const detail = isDebit
-        ? 'Số dư tài khoản VinClub vừa được cập nhật khấu trừ.'
-        : 'Số dư tài khoản VinClub vừa được cộng thêm.';
-      lastBalanceAlertAtRef.current = Date.now();
-      playSoftNotificationChime();
-      setBankAlert({
-        id: `bal-${Date.now()}`,
-        isDebit,
-        title,
-        balanceText,
-        detail,
-        time: 'Vừa xong',
-      });
-      void sendSystemPushNotification({
-        title: `VinClub Banking · ${title}`,
-        body: `Số dư hiện tại: ${balanceText}. ${detail}`,
-        tag: `vinclub-bal-${Date.now()}`,
-        action: 'notifications',
-      });
-    }
-  }, [
-    account.directMessages,
-    account.availableBalance,
-    account.activeUserId,
-    account.isAuthenticated,
-    isAdminRoute,
-  ]);
-
-  useEffect(() => {
-    if (!bankAlert) return undefined;
-    const timer = setTimeout(() => setBankAlert(null), 8000);
-    return () => clearTimeout(timer);
-  }, [bankAlert]);
 
   useEffect(() => {
     if (chatOpen) {
@@ -484,12 +452,12 @@ export default function App() {
             <main inert={homeView !== null} className="no-scrollbar isolate h-full overflow-x-hidden overflow-y-auto scroll-smooth pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
               <HeroBanner
                 slides={heroSlides}
-                unread={account.unreadNotificationCount > 0 ? String(account.unreadNotificationCount) : '0'}
+                unreadCount={notificationsState.unreadCount}
                 unreadMail={account.unreadInboxCount > 0 ? String(account.unreadInboxCount) : '0'}
                 isRealtimeOnline={account.isRealtimeOnline}
                 onAction={(label) => {
                   if (label === 'Thông báo') {
-                    setHomeView('notifications');
+                    setNotifOpen(true);
                   } else if (label === 'Hộp thư' || label === 'Hòm thư') {
                     setHomeView('inbox');
                   }
@@ -517,7 +485,7 @@ export default function App() {
                   else if (label === 'Vinpearl') setHomeView('vinpearl');
                   else if (label === 'Nạp tiền') setHomeView('topup');
                   else if (label === 'Rút tiền') setHomeView('withdraw');
-                  else if (label === 'Thông báo') setHomeView('notifications');
+                  else if (label === 'Thông báo') setNotifOpen(true);
                   else if (label === 'Hộp thư') setHomeView('inbox');
                 }}
                 onOpenCrystalHeart={() => setCrystalHeartOpen(true)}
@@ -556,6 +524,8 @@ export default function App() {
               onInspectCard={() => setCard3dOpen(true)}
               onOpenAdmin={() => navigateToAdminRoute()}
               onLogout={handleLogout}
+              unreadNotifications={notificationsState.unreadCount}
+              onOpenNotifications={() => setNotifOpen(true)}
             />
           )}
           {((tab === 'home' && homeView === null) || (tab === 'profile' && profileView === null)) && (
@@ -721,19 +691,6 @@ export default function App() {
               }}
             />
           )}
-          {tab === 'home' && homeView === 'notifications' && (
-            <NotificationsPage
-              activeUserId={account.activeUserId}
-              messages={account.directMessages}
-              onMarkRead={account.markDirectMessageRead}
-              onMarkAllRead={() => {
-                account.markAllDirectMessagesRead('notification');
-                notify('Đã đánh dấu đọc tất cả thông báo');
-              }}
-              onOpenProject={(pid) => navigateToProjectById(pid)}
-              onBack={() => setHomeView(null)}
-            />
-          )}
           {tab === 'home' && homeView === 'inbox' && (
             <InboxPage
               activeUserId={account.activeUserId}
@@ -842,70 +799,39 @@ export default function App() {
           </div>
         )}
 
-        {/* Banner thông báo biến động số dư kiểu Ngân hàng (trượt từ đỉnh màn hình) */}
-        {bankAlert && account.isAuthenticated && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            className="pointer-events-none fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-[92] flex justify-center sm:inset-x-6"
-          >
-            <div
-              onClick={() => {
-                if (!bankAlert.id.startsWith('bal-')) {
-                  account.markDirectMessageRead(bankAlert.id);
-                }
-                setBankAlert(null);
-                setTab('home');
-                setHomeView('notifications');
-              }}
-              className={`pointer-events-auto flex w-full max-w-md cursor-pointer items-start gap-3 overflow-hidden rounded-2xl border bg-white/97 p-3.5 shadow-2xl backdrop-blur-md transition active:scale-[0.99] ${
-                bankAlert.isDebit ? 'border-rose-200' : 'border-emerald-200'
-              }`}
-            >
-              <span
-                className={`grid size-10 shrink-0 place-items-center rounded-xl ${
-                  bankAlert.isDebit
-                    ? 'bg-rose-50 text-rose-600 ring-1 ring-rose-200'
-                    : 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200'
-                }`}
-              >
-                {bankAlert.isDebit ? <ArrowUpRight size={20} /> : <ArrowDownLeft size={20} />}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                  <span className="inline-flex items-center gap-1 font-bold text-[#083a56]">
-                    <Landmark size={12} className="text-[#077d8e]" />
-                    <span>VinClub Banking</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums">{bankAlert.time}</span>
-                </div>
-                <p
-                  className={`mt-0.5 text-[14.5px] leading-snug font-extrabold tabular-nums ${
-                    bankAlert.isDebit ? 'text-rose-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {bankAlert.title}
-                </p>
-                <p className="mt-0.5 text-[12px] font-semibold text-slate-800 tabular-nums">
-                  Số dư hiện tại: <span className="text-[#077d8e]">{bankAlert.balanceText}</span>
-                </p>
-                <p className="mt-0.5 line-clamp-1 text-[11.5px] text-slate-500">
-                  {bankAlert.detail}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Đóng thông báo biến động số dư"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setBankAlert(null);
-                }}
-                className="grid size-7 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          </div>
+        {/* Toast Banner thả từ trên xuống real-time khi có thông báo mới */}
+        {account.isAuthenticated && !isAdminRoute && (
+          <NotificationToast
+            notification={notificationsState.activeToast}
+            projects={account.projects}
+            onDismiss={notificationsState.dismissToast}
+            onOpen={(item) => {
+              void notificationsState.markAsRead(item.id);
+              notificationsState.dismissToast();
+              if (item.type === 'project') {
+                handleSelectNotificationProject(item);
+              } else {
+                setNotifOpen(true);
+              }
+            }}
+          />
+        )}
+
+        {/* Bảng Trung tâm Thông báo kính mờ đục trong thả từ trên xuống */}
+        {account.isAuthenticated && !isAdminRoute && (
+          <NotificationDropdown
+            open={notifOpen}
+            onClose={() => setNotifOpen(false)}
+            currentUserId={account.activeUserId}
+            notifications={notificationsState.notifications}
+            unreadCount={notificationsState.unreadCount}
+            loading={notificationsState.loading}
+            projects={account.projects}
+            onMarkAsRead={notificationsState.markAsRead}
+            onMarkAllAsRead={notificationsState.markAllAsRead}
+            onSelectProject={handleSelectNotificationProject}
+            onNotify={notify}
+          />
         )}
 
         <div role="status" className="pointer-events-none absolute inset-x-6 bottom-32 z-[90] flex justify-center">

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Bell, Mail } from 'lucide-react';
+import { Mail } from 'lucide-react';
+import { NotificationBell } from './VinClubNotifications';
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export default function HeroBanner({
   slides,
   interval = 5000,
-  unread = '9+',
+  unreadCount = 0,
   unreadMail = '0',
   isRealtimeOnline = true,
   onAction,
@@ -52,7 +53,7 @@ export default function HeroBanner({
               className="h-[clamp(2.85rem,12vw,4rem)] w-auto max-w-[54vw] object-contain brightness-105 contrast-105 drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] drop-shadow-[0_0_16px_rgba(255,255,255,0.28)] select-none"
             />
           </div>
-          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <span
               title={
                 isRealtimeOnline
@@ -68,24 +69,15 @@ export default function HeroBanner({
               />
               <span>{isRealtimeOnline ? 'Đồng bộ trực tuyến' : 'Ngoại tuyến'}</span>
             </span>
-            <button
-              type="button"
-              aria-label={unread && unread !== '0' ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'}
+            <NotificationBell
+              unreadCount={unreadCount}
               onClick={() => onAction('Thông báo')}
-              className="relative grid size-10 shrink-0 place-items-center rounded-full transition active:scale-95 active:bg-white/15 sm:size-11"
-            >
-              <Bell size={22} strokeWidth={1.75} className="sm:size-6" />
-              {unread && unread !== '0' && (
-                <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[10.5px] leading-[16px] font-semibold tabular-nums">
-                  {unread}
-                </span>
-              )}
-            </button>
+            />
             <button
               type="button"
               aria-label={unreadMail && unreadMail !== '0' ? `Hộp thư, ${unreadMail} chưa đọc` : 'Hộp thư'}
               onClick={() => onAction('Hộp thư')}
-              className="relative grid size-10 shrink-0 place-items-center rounded-full transition active:scale-95 active:bg-white/15 sm:size-11"
+              className="relative grid size-10 shrink-0 place-items-center rounded-full border border-white/15 bg-black/30 backdrop-blur-md transition active:scale-95 active:bg-white/15 sm:size-11"
             >
               <Mail size={22} strokeWidth={1.75} className="sm:size-6" />
               {unreadMail && unreadMail !== '0' && (

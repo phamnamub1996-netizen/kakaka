@@ -759,6 +759,98 @@
         }
       },
       "required": ["id", "initialized", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Real-time Dark-Mode Luxury Notification Center item supporting balance fluctuations (in/out), investment project launches (project), and system alerts (system).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["in", "out", "project", "system"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "amount": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "balance": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 320000
+        },
+        "projectName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "badgeText": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "interestRate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "minInvest": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "actionUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "readByUserIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "type",
+        "title",
+        "content",
+        "isRead",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -801,6 +893,10 @@
     "/directMessages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
       "description": "One-way admin notifications and inbox letters targeted to all members or a specific member."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Real-time notifications collection supporting balance fluctuations (in/out), project launches with banners (project), and system updates (system), scoped to userId or 'all'."
     }
   }
 }

@@ -1,11 +1,15 @@
 node_modules
 dist
 
+# Thư mục nội bộ & dữ liệu runtime
+.aistudio/
+.data/
+
 # File xem thử, tạo lại từ bản build
 vinclub-preview.html
 tiers-preview.png
 
-# Cấu hình riêng của máy
+# Cấu hình bí mật riêng của máy
 .env
 .env.*
 !.env.example

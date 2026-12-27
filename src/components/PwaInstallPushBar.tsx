@@ -5,23 +5,26 @@ import {
   CheckCircle2,
   Download,
   PlusSquare,
+  Send,
   Share,
   Smartphone,
   X,
 } from 'lucide-react';
 import {
   clearDeferredInstallPrompt,
+  getBackgroundPushStatus,
   getDeferredInstallPrompt,
-  getNotificationPermission,
   initPwaInstallCapture,
   isIosDevice,
   isStandaloneMode,
   registerAppServiceWorker,
-  requestPushPermission,
   sendSystemPushNotification,
+  sendTestBackgroundPush,
+  subscribeDeviceToWebPush,
+  subscribePushStatusChange,
   subscribePwaInstallState,
+  type BackgroundPushStatus,
   type BeforeInstallPromptEvent,
-  type PushPermissionState,
 } from '../lib/pwaPush';
 
 interface PwaInstallPushBarProps {
@@ -41,11 +44,10 @@ export default function PwaInstallPushBar({
   );
   const [installed, setInstalled] = useState(() => isStandaloneMode());
   const [ios] = useState(() => isIosDevice());
-  const [pushPermission, setPushPermission] = useState<PushPermissionState>(() =>
-    getNotificationPermission(),
-  );
+  const [pushStatus, setPushStatus] = useState<BackgroundPushStatus>('default');
   const [guideOpen, setGuideOpen] = useState(false);
   const [requestingPush, setRequestingPush] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
   const [dismissed, setDismissed] = useState(() => {
     if (isSettings) return false;
     try {
@@ -65,28 +67,32 @@ export default function PwaInstallPushBar({
       setInstalled(isStandaloneMode());
     };
 
+    const syncPushState = () => {
+      setInstalled(isStandaloneMode());
+      void getBackgroundPushStatus().then(setPushStatus);
+    };
+
     const unsubscribeInstall = subscribePwaInstallState(syncInstallState);
+    const unsubscribePush = subscribePushStatusChange(syncPushState);
 
     const onAppInstalled = () => {
       setInstalled(true);
       clearDeferredInstallPrompt();
       setGuideOpen(false);
+      syncPushState();
       onNotify?.('Đã cài ứng dụng VinClub lên màn hình chính thành công!');
     };
 
-    const syncPermission = () => {
-      setPushPermission(getNotificationPermission());
-      setInstalled(isStandaloneMode());
-    };
-
     syncInstallState();
+    syncPushState();
     window.addEventListener('appinstalled', onAppInstalled);
-    document.addEventListener('visibilitychange', syncPermission);
+    document.addEventListener('visibilitychange', syncPushState);
 
     return () => {
       unsubscribeInstall();
+      unsubscribePush();
       window.removeEventListener('appinstalled', onAppInstalled);
-      document.removeEventListener('visibilitychange', syncPermission);
+      document.removeEventListener('visibilitychange', syncPushState);
     };
   }, [onNotify]);
 
@@ -110,34 +116,53 @@ export default function PwaInstallPushBar({
   };
 
   const handleEnablePush = async () => {
-    if (ios && !installed && pushPermission === 'unsupported') {
+    if (pushStatus === 'ios-needs-install') {
       setGuideOpen(true);
-      onNotify?.('Trên iPhone/iPad, hãy thêm VinClub vào màn hình chính để bật thông báo đẩy.');
+      onNotify?.('Trên iPhone/iPad, hãy thêm VinClub vào màn hình chính trước để nhận thông báo ra màn hình khóa.');
       return;
     }
 
     setRequestingPush(true);
     try {
-      const result = await requestPushPermission();
-      setPushPermission(result);
-      if (result === 'granted') {
+      const result = await subscribeDeviceToWebPush();
+      setPushStatus(result.status);
+      if (result.ok && result.status === 'subscribed') {
         await sendSystemPushNotification({
-          title: 'VinClub · Đã bật thông báo đẩy',
-          body: 'Bạn sẽ nhận ngay thông báo biến động số dư và tin nhắn CSKH mới kể cả khi tắt màn hình.',
+          title: 'VinClub · Đã bật thông báo màn hình khóa',
+          body: 'Thông báo biến động số dư, dự án mới và CSKH sẽ tự động gửi ra điện thoại ngay cả khi tắt app.',
           tag: 'vinclub-push-welcome',
           action: 'notifications',
+          url: '/?open=notifications',
         });
-        onNotify?.('Đã bật thông báo đẩy thành công!');
-      } else if (result === 'denied') {
-        onNotify?.(
-          'Trình duyệt đang chặn thông báo. Vui lòng bật lại quyền Thông báo trong Cài đặt trình duyệt.',
-        );
-      } else if (result === 'unsupported') {
+        onNotify?.('Đã bật thông báo đẩy nền thành công!');
+      } else if (result.status === 'ios-needs-install') {
         setGuideOpen(true);
-        onNotify?.('Hãy thêm VinClub vào màn hình chính để thiết bị hỗ trợ thông báo đẩy.');
+        onNotify?.(
+          result.error ||
+            'Trên iPhone/iPad, hãy thêm VinClub vào màn hình chính trước để bật thông báo đẩy.',
+        );
+      } else if (result.error) {
+        onNotify?.(result.error);
       }
     } finally {
       setRequestingPush(false);
+    }
+  };
+
+  const handleTestBackgroundPush = async () => {
+    if (testingPush) return;
+    setTestingPush(true);
+    try {
+      const res = await sendTestBackgroundPush(5);
+      if (res.ok) {
+        onNotify?.(
+          'Sẽ gửi thông báo sau 5 giây — hãy thoát ứng dụng hoặc khóa màn hình để kiểm tra!',
+        );
+      } else {
+        onNotify?.(res.error || 'Chưa thể gửi thử thông báo nền.');
+      }
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -150,7 +175,7 @@ export default function PwaInstallPushBar({
     }
   };
 
-  const pushEnabled = pushPermission === 'granted';
+  const pushEnabled = pushStatus === 'subscribed';
   if (!isSettings && (dismissed || (installed && pushEnabled))) {
     return null;
   }
@@ -172,10 +197,10 @@ export default function PwaInstallPushBar({
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[clamp(0.82rem,3.6vw,0.9rem)] font-bold text-brand-deep">
-                Trải nghiệm VinClub như ứng dụng gốc
+                Thông báo tự động ra màn hình điện thoại
               </p>
               <p className="mt-0.5 text-[clamp(0.72rem,3.1vw,0.78rem)] leading-snug text-muted">
-                Nhận thông báo biến động số dư &amp; tin nhắn CSKH ngay cả khi tắt màn hình.
+                Nhận ngay biến động số dư, dự án sắp mở &amp; tin nhắn CSKH mà không cần mở ứng dụng.
               </p>
             </div>
           </div>
@@ -212,17 +237,30 @@ export default function PwaInstallPushBar({
             <button
               type="button"
               disabled={requestingPush}
-              onClick={handleEnablePush}
+              onClick={() => void handleEnablePush()}
               className="inline-flex min-h-[40px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl border border-brand/25 bg-white px-3 py-2 text-center text-[clamp(0.76rem,3.3vw,0.82rem)] font-semibold text-brand-deep transition hover:bg-mint/40 active:scale-[0.98] disabled:opacity-60 sm:w-auto sm:flex-1"
             >
               <BellRing size={14} strokeWidth={2.1} className="shrink-0 text-brand" />
-              <span className="truncate">{requestingPush ? 'Đang kích hoạt...' : 'Bật thông báo đẩy'}</span>
+              <span className="truncate">
+                {requestingPush ? 'Đang kích hoạt...' : 'Bật thông báo màn hình khóa'}
+              </span>
             </button>
           ) : (
-            <span className="inline-flex min-h-[40px] w-full min-w-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[clamp(0.76rem,3.3vw,0.82rem)] font-semibold text-emerald-700 ring-1 ring-emerald-200 sm:w-auto sm:flex-1">
-              <CheckCircle2 size={14} className="shrink-0" />
-              <span className="truncate">Đã bật thông báo đẩy</span>
-            </span>
+            <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1">
+              <span className="inline-flex min-h-[40px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-[clamp(0.74rem,3.2vw,0.8rem)] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                <CheckCircle2 size={14} className="shrink-0" />
+                <span className="truncate">Đã bật thông báo nền</span>
+              </span>
+              <button
+                type="button"
+                disabled={testingPush}
+                onClick={() => void handleTestBackgroundPush()}
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-brand/25 bg-white px-3 py-2 text-[12.5px] font-semibold text-brand-deep transition hover:bg-mint/40 active:scale-[0.98] disabled:opacity-60"
+              >
+                <Send size={13} className="shrink-0 text-brand" />
+                <span>{testingPush ? 'Đang hẹn...' : 'Thử (5s)'}</span>
+              </button>
+            </div>
           )}
         </div>
       </section>
@@ -299,10 +337,11 @@ export default function PwaInstallPushBar({
                   </span>
                   <div className="min-w-0">
                     <p className="font-semibold text-emerald-900">
-                      Mở biểu tượng VinClub &amp; bật Thông báo đẩy <Bell size={13} className="mb-0.5 inline" />
+                      Mở biểu tượng VinClub &amp; bật Thông báo màn hình khóa{' '}
+                      <Bell size={13} className="mb-0.5 inline" />
                     </p>
                     <p className="mt-0.5 text-[12px] text-emerald-800/80">
-                      iOS sẽ gửi thông báo biến động số dư và tin nhắn CSKH trực tiếp ra màn hình khóa.
+                      iOS sẽ tự động đẩy thông báo biến động số dư, dự án mới và CSKH trực tiếp ra màn hình khóa kể cả khi tắt app.
                     </p>
                   </div>
                 </li>

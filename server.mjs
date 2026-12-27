@@ -3,13 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const IS_DEV = process.argv.includes('--dev') || process.env.NODE_ENV === 'development';
 const DIST_DIR = path.join(__dirname, 'dist');
 const INDEX_FILE = path.join(DIST_DIR, 'index.html');
 const SW_FILE = path.join(DIST_DIR, 'sw.js');
 const FIREBASE_CONFIG_FILE = path.join(__dirname, 'firebase-applet-config.json');
-const PORT = Number(process.env.PORT) || 8080;
+const PORT = Number(process.env.PORT) || (IS_DEV ? 3000 : 8080);
 const HOST = '0.0.0.0';
 const CANONICAL_ORIGIN = 'https://coronaphuquocresort.com';
 
@@ -59,6 +64,7 @@ let firebaseConfig = {
   firestoreDatabaseId:
     process.env.FIRESTORE_DATABASE_ID ||
     'ai-studio-remixgiaodienmob-a608df29-c964-4ea6-a13b-ee982f71bc87',
+  apiKey: process.env.VITE_FIREBASE_API_KEY || '',
 };
 try {
   const rawCfg = fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf8');
@@ -67,8 +73,366 @@ try {
   if (parsedCfg?.firestoreDatabaseId) {
     firebaseConfig.firestoreDatabaseId = parsedCfg.firestoreDatabaseId;
   }
+  if (parsedCfg?.apiKey) {
+    firebaseConfig.apiKey = parsedCfg.apiKey;
+  }
 } catch {
   // Dùng cấu hình mặc định nếu không tìm thấy file
+}
+
+/* ============================================================================
+ * WEB PUSH (RFC 8030 / VAPID) — GỬI THÔNG BÁO ĐẨY RA MÀN HÌNH KHÓA KHI TẮT APP
+ * ============================================================================ */
+
+const BOOTSTRAP_ADMIN_UID = 'vLb30CBb7bMTLsYgBCjZCgBc3c53';
+const BOOTSTRAP_ADMIN_EMAIL = 'phamnamub1996@gmail.com';
+const MAX_JSON_BODY_BYTES = 16 * 1024;
+const MAX_SUBSCRIPTIONS_PER_USER = 20;
+const MAX_TOTAL_SUBSCRIPTIONS = 5000;
+
+function initVapidConfig() {
+  const envPublic = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPrivate = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const rawSubject = (process.env.VAPID_SUBJECT || '').trim();
+  const subject =
+    rawSubject && (rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://'))
+      ? rawSubject
+      : 'mailto:support@vinclub.app';
+
+  if (envPublic && envPrivate) {
+    webpush.setVapidDetails(subject, envPublic, envPrivate);
+    return { publicKey: envPublic, subject, configuredFromEnv: true };
+  }
+
+  // Dự phòng in-memory khi chưa cấu hình biến môi trường VAPID (không lưu khóa riêng ra file)
+  const generated = webpush.generateVAPIDKeys();
+  webpush.setVapidDetails(subject, generated.publicKey, generated.privateKey);
+  return { publicKey: generated.publicKey, subject, configuredFromEnv: false };
+}
+
+const VAPID_CONFIG = initVapidConfig();
+
+/** @type {Map<string, { endpoint: string, userId: string, subscription: { endpoint: string, keys: { p256dh: string, auth: string } }, platform: string, updatedAt: number }>} */
+const pushSubscriptionsByEndpoint = new Map();
+/** @type {Map<string, { uid: string, email: string, emailVerified: boolean, isAdmin: boolean, expiresAt: number }>} */
+const verifiedTokenCache = new Map();
+
+function isAllowedPushHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    return false;
+  }
+  // Từ chối địa chỉ IP trực tiếp (IPv4 / IPv6)
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
+    return false;
+  }
+  const exactAllowed = new Set([
+    'fcm.googleapis.com',
+    'android.googleapis.com',
+    'updates.push.services.mozilla.com',
+    'web.push.apple.com',
+  ]);
+  if (exactAllowed.has(host)) return true;
+  if (host.endsWith('.push.apple.com') || host.endsWith('.notify.windows.com')) {
+    return true;
+  }
+  return false;
+}
+
+function validateWebPushSubscription(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const endpoint = typeof raw.endpoint === 'string' ? raw.endpoint.trim() : '';
+  if (!endpoint || endpoint.length > 2048) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port && parsed.port !== '443') return null;
+  if (!isAllowedPushHost(parsed.hostname)) return null;
+
+  const keys = raw.keys;
+  if (!keys || typeof keys !== 'object') return null;
+  const p256dh = typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
+  const auth = typeof keys.auth === 'string' ? keys.auth.trim() : '';
+  const b64UrlRe = /^[A-Za-z0-9\-_=+/.]{16,256}$/;
+  if (!b64UrlRe.test(p256dh) || !b64UrlRe.test(auth)) return null;
+
+  return {
+    endpoint,
+    keys: { p256dh, auth },
+  };
+}
+
+function sanitizeSafeRelativeUrl(rawUrl, fallback = '/?open=notifications') {
+  if (typeof rawUrl !== 'string') return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//')) return fallback;
+  return trimmed.slice(0, 200);
+}
+
+function sanitizePushImageUrl(rawImage) {
+  if (typeof rawImage !== 'string') return undefined;
+  const trimmed = rawImage.trim();
+  if (!trimmed || trimmed.length > 500) return undefined;
+  if (trimmed.startsWith('data:')) return undefined;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function sanitizePushPayload(raw) {
+  const title =
+    typeof raw?.title === 'string' && raw.title.trim()
+      ? raw.title.trim().slice(0, 140)
+      : 'VinClub';
+  const body =
+    typeof raw?.body === 'string' && raw.body.trim()
+      ? raw.body.trim().slice(0, 500)
+      : 'Bạn có thông báo mới từ VinClub.';
+  const tag =
+    typeof raw?.tag === 'string' && raw.tag.trim()
+      ? raw.tag.trim().replace(/[^a-zA-Z0-9._:-]/g, '').slice(0, 80)
+      : `vinclub-${Date.now()}`;
+  const action =
+    raw?.action === 'cskh' || raw?.action === 'notifications' || raw?.action === 'open'
+      ? raw.action
+      : 'notifications';
+  const defaultUrl = action === 'cskh' ? '/?open=cskh' : '/?open=notifications';
+  const url = sanitizeSafeRelativeUrl(raw?.url, defaultUrl);
+  const image = sanitizePushImageUrl(raw?.image);
+  const unreadCount =
+    typeof raw?.unreadCount === 'number' && Number.isFinite(raw.unreadCount)
+      ? Math.max(0, Math.min(99, Math.floor(raw.unreadCount)))
+      : undefined;
+
+  return {
+    title,
+    body,
+    tag,
+    action,
+    url,
+    ...(image ? { image } : {}),
+    ...(typeof unreadCount === 'number' ? { unreadCount } : {}),
+    sentAt: Date.now(),
+  };
+}
+
+function countUserPushDevices(uid) {
+  let count = 0;
+  for (const entry of pushSubscriptionsByEndpoint.values()) {
+    if (entry.userId === uid) count += 1;
+  }
+  return count;
+}
+
+function upsertPushSubscription(userId, subscription, platform = 'web') {
+  // Giới hạn tổng số thiết bị đăng ký để tránh đầy bộ nhớ
+  if (
+    !pushSubscriptionsByEndpoint.has(subscription.endpoint) &&
+    pushSubscriptionsByEndpoint.size >= MAX_TOTAL_SUBSCRIPTIONS
+  ) {
+    let oldestKey = null;
+    let oldestAt = Infinity;
+    for (const [k, v] of pushSubscriptionsByEndpoint.entries()) {
+      if (v.updatedAt < oldestAt) {
+        oldestAt = v.updatedAt;
+        oldestKey = k;
+      }
+    }
+    if (oldestKey) pushSubscriptionsByEndpoint.delete(oldestKey);
+  }
+
+  // Giới hạn tối đa số thiết bị mỗi user
+  const userEntries = [];
+  for (const entry of pushSubscriptionsByEndpoint.values()) {
+    if (entry.userId === userId && entry.endpoint !== subscription.endpoint) {
+      userEntries.push(entry);
+    }
+  }
+  if (userEntries.length >= MAX_SUBSCRIPTIONS_PER_USER) {
+    userEntries.sort((a, b) => a.updatedAt - b.updatedAt);
+    const toDrop = userEntries.length - MAX_SUBSCRIPTIONS_PER_USER + 1;
+    for (let i = 0; i < toDrop; i += 1) {
+      pushSubscriptionsByEndpoint.delete(userEntries[i].endpoint);
+    }
+  }
+
+  const safePlatform = typeof platform === 'string' ? platform.trim().slice(0, 40) : 'web';
+  pushSubscriptionsByEndpoint.set(subscription.endpoint, {
+    endpoint: subscription.endpoint,
+    userId,
+    subscription,
+    platform: safePlatform || 'web',
+    updatedAt: Date.now(),
+  });
+  return countUserPushDevices(userId);
+}
+
+async function dispatchPushToTargets(targetUserId, rawPayload) {
+  const cleanTarget = String(targetUserId || '').trim();
+  if (!cleanTarget) {
+    return { delivered: 0, failed: 0, pruned: 0, totalTargets: 0 };
+  }
+  const payload = sanitizePushPayload(rawPayload);
+  const serialized = JSON.stringify(payload);
+
+  const targets = [];
+  for (const entry of pushSubscriptionsByEndpoint.values()) {
+    if (cleanTarget === 'all' || entry.userId === cleanTarget) {
+      targets.push(entry);
+    }
+  }
+
+  if (targets.length === 0) {
+    return { delivered: 0, failed: 0, pruned: 0, totalTargets: 0 };
+  }
+
+  let delivered = 0;
+  let failed = 0;
+  let pruned = 0;
+
+  await Promise.allSettled(
+    targets.map(async (entry) => {
+      try {
+        await webpush.sendNotification(entry.subscription, serialized, {
+          TTL: 86400,
+          urgency: 'high',
+        });
+        delivered += 1;
+      } catch (err) {
+        const statusCode = Number(err?.statusCode || 0);
+        if (statusCode === 404 || statusCode === 410) {
+          pushSubscriptionsByEndpoint.delete(entry.endpoint);
+          pruned += 1;
+        } else {
+          failed += 1;
+        }
+      }
+    }),
+  );
+
+  return { delivered, failed, pruned, totalTargets: targets.length };
+}
+
+function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new Error('INVALID_JSON'));
+          return;
+        }
+        resolve(parsed);
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('STREAM_ERROR'));
+    });
+  });
+}
+
+async function verifyFirebaseCaller(req) {
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096 || !firebaseConfig.apiKey) return null;
+
+  const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
+  const cached = verifiedTokenCache.get(tokenHash);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      },
+    );
+    if (!lookupRes.ok) return null;
+    const data = await lookupRes.json();
+    const user = Array.isArray(data?.users) ? data.users[0] : null;
+    if (!user?.localId) return null;
+
+    const uid = String(user.localId);
+    const email = String(user.email || '').toLowerCase();
+    const emailVerified = Boolean(user.emailVerified);
+    let isAdmin =
+      uid === BOOTSTRAP_ADMIN_UID ||
+      (emailVerified && email === BOOTSTRAP_ADMIN_EMAIL);
+
+    if (!isAdmin) {
+      try {
+        const adminDocUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/admins/${encodeURIComponent(uid)}`;
+        const adminRes = await fetch(adminDocUrl, {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (adminRes.ok) {
+          isAdmin = true;
+        }
+      } catch {
+        // Không phải admin
+      }
+    }
+
+    const record = {
+      uid,
+      email,
+      emailVerified,
+      isAdmin,
+      expiresAt: Date.now() + 60_000,
+    };
+
+    if (verifiedTokenCache.size > 500) {
+      verifiedTokenCache.clear();
+    }
+    verifiedTokenCache.set(tokenHash, record);
+    return record;
+  } catch {
+    return null;
+  }
 }
 
 let cachedIndexHtml = '';
@@ -352,8 +716,42 @@ async function settleUserInterestOnServer(accessToken, docItem, dateKey) {
     },
   ];
 
+  let dailySmsBody = '';
   if (calc.amount > 0) {
     const tierLabel = DAILY_INTEREST_TIER_LABELS[calc.tier] || 'Member';
+    const rawPhone = String(decodeFsValue(fields.phone) || '').replace(/\D/g, '');
+    const rawCode = String(decodeFsValue(fields.memberCode) || uid);
+    const rawCards = decodeFsValue(fields.cards);
+    let accDigits = '';
+    if (Array.isArray(rawCards) && rawCards.length > 0 && rawCards[0]) {
+      accDigits = String(rawCards[0].accountNumber || rawCards[0].number || '').replace(/\D/g, '');
+    }
+    if (accDigits.length < 6 && rawPhone.length >= 9) {
+      accDigits = rawPhone.slice(-10).padStart(10, '1');
+    }
+    if (accDigits.length < 6) {
+      let h = 2166136261;
+      for (let i = 0; i < rawCode.length; i++) {
+        h ^= rawCode.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      accDigits = `18${String(Math.abs(h) % 1_000_000).padStart(6, '0')}`;
+    }
+    const maskedAcc =
+      accDigits.length >= 5
+        ? `${accDigits.slice(0, 2)}xxx${accDigits.slice(-3)}`
+        : accDigits || '18xxx018';
+    const [yyyy, mm, dd] = dateKey.split('-');
+    const yy = (yyyy || '2026').slice(-2);
+    const tsStr = `${dd || '01'}/${mm || '01'}/${yy} 09:00`;
+    const commaFmt = (n) => String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const deltaFmt = `+${commaFmt(calc.amount)}VND`;
+    const balFmt = `${commaFmt(Math.max(0, nextAvailableBalance))}VND`;
+    dailySmsBody = `TK ${maskedAcc}|GD: ${deltaFmt} | ${tsStr} |SD:${balFmt}|ND: VINCLUB cong tien thanh cong`;
+
+    const notifId = `ntf-int-${uid}-${dateKey}`;
+    const notifPath = `${dbPrefix}/notifications/${notifId}`;
+
     writes.push(
       {
         update: {
@@ -386,16 +784,30 @@ async function settleUserInterestOnServer(accessToken, docItem, dateKey) {
             id: fsString(dmId),
             kind: fsString('notification'),
             targetUserId: fsString(uid),
-            sender: fsString('Hệ thống Biến động số dư'),
-            title: fsString(`Biến động số dư: +${formatVndServer(calc.amount)}`),
-            body: fsString(
-              `Biến động: +${formatVndServer(calc.amount)}\n` +
-                `Số dư hiện tại: ${formatVndServer(nextAvailableBalance)}\n` +
-                `Nội dung: Tự động cộng lãi 09:00 (${tierLabel} ${calc.rate}%/ngày trên số dư khả dụng ${formatVndServer(calc.baseBalance)}).`,
-            ),
+            sender: fsString('VinClub · Biến động số dư'),
+            title: fsString('Thông báo biến động số dư'),
+            body: fsString(dailySmsBody),
             date: fsString(dateKey),
             time: fsString('09:00'),
             readByUserIds: fsArrayStrings([]),
+            createdAt: { timestampValue: nowIso },
+          },
+        },
+        currentDocument: { exists: false },
+      },
+      {
+        update: {
+          name: notifPath,
+          fields: {
+            id: fsString(notifId),
+            userId: fsString(uid),
+            type: fsString('in'),
+            title: fsString('Thông báo biến động số dư'),
+            content: fsString(dailySmsBody),
+            amount: fsString(deltaFmt),
+            balance: fsString(balFmt),
+            account: fsString(`TK ${maskedAcc}`),
+            isRead: { booleanValue: false },
             createdAt: { timestampValue: nowIso },
           },
         },
@@ -421,6 +833,18 @@ async function settleUserInterestOnServer(accessToken, docItem, dateKey) {
   if (!commitRes.ok) {
     return { status: 'failed', amount: 0 };
   }
+
+  // Gửi ngay Web Push ra màn hình khóa của hội viên nếu đã bật thông báo đẩy
+  if (calc.amount > 0 && dailySmsBody) {
+    void dispatchPushToTargets(uid, {
+      title: 'VinClub · Thông báo biến động số dư',
+      body: dailySmsBody,
+      tag: `vinclub-int-${dateKey}`,
+      action: 'notifications',
+      url: '/?open=notifications',
+    }).catch(() => undefined);
+  }
+
   return { status: logStatus, amount: calc.amount };
 }
 
@@ -605,6 +1029,181 @@ function sendIndexHtml(req, res, isHead, pathname = '/') {
   res.end(buf);
 }
 
+async function handlePushApiRoutes(req, res, pathname, method) {
+  if (pathname === '/api/push/public-key' && (method === 'GET' || method === 'HEAD')) {
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        publicKey: VAPID_CONFIG.publicKey,
+        configuredFromEnv: VAPID_CONFIG.configuredFromEnv,
+      },
+      method === 'HEAD',
+    );
+    return true;
+  }
+
+  if (pathname === '/api/push/status' && method === 'GET') {
+    const caller = await verifyFirebaseCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { ok: false, error: 'Vui lòng đăng nhập để kiểm tra thông báo đẩy.' });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      deviceCount: countUserPushDevices(caller.uid),
+      publicKey: VAPID_CONFIG.publicKey,
+    });
+    return true;
+  }
+
+  if (pathname === '/api/push/subscribe' && method === 'POST') {
+    const caller = await verifyFirebaseCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { ok: false, error: 'Xác thực tài khoản không hợp lệ.' });
+      return true;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      const code = err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+      sendJson(res, code, { ok: false, error: 'Dữ liệu đăng ký thông báo không hợp lệ.' });
+      return true;
+    }
+    const validSub = validateWebPushSubscription(body.subscription);
+    if (!validSub) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'Thông tin đăng ký thiết bị Push không hợp lệ hoặc không được hỗ trợ.',
+      });
+      return true;
+    }
+    const deviceCount = upsertPushSubscription(caller.uid, validSub, body.platform);
+    sendJson(res, 200, {
+      ok: true,
+      deviceCount,
+    });
+    return true;
+  }
+
+  if (pathname === '/api/push/unsubscribe' && method === 'POST') {
+    const caller = await verifyFirebaseCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { ok: false, error: 'Xác thực tài khoản không hợp lệ.' });
+      return true;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Dữ liệu hủy đăng ký không hợp lệ.' });
+      return true;
+    }
+    const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+    const existing = endpoint ? pushSubscriptionsByEndpoint.get(endpoint) : null;
+    let removed = false;
+    if (existing && (existing.userId === caller.uid || caller.isAdmin)) {
+      pushSubscriptionsByEndpoint.delete(endpoint);
+      removed = true;
+    }
+    sendJson(res, 200, { ok: true, removed, deviceCount: countUserPushDevices(caller.uid) });
+    return true;
+  }
+
+  if (pathname === '/api/push/send' && method === 'POST') {
+    const caller = await verifyFirebaseCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { ok: false, error: 'Xác thực tài khoản không hợp lệ.' });
+      return true;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      const code = err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+      sendJson(res, code, { ok: false, error: 'Dữ liệu gửi thông báo không hợp lệ.' });
+      return true;
+    }
+    const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+    if (!targetUserId || targetUserId.length > 128) {
+      sendJson(res, 400, { ok: false, error: 'Thiếu mã người nhận thông báo.' });
+      return true;
+    }
+    const isSelf = targetUserId === caller.uid;
+    if (!isSelf && !caller.isAdmin) {
+      sendJson(res, 403, { ok: false, error: 'Chỉ Quản trị viên mới có quyền gửi thông báo tới hội viên khác.' });
+      return true;
+    }
+    const result = await dispatchPushToTargets(targetUserId, body);
+    sendJson(res, 200, { ok: true, ...result });
+    return true;
+  }
+
+  if (pathname === '/api/push/test' && method === 'POST') {
+    const caller = await verifyFirebaseCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { ok: false, error: 'Xác thực tài khoản không hợp lệ.' });
+      return true;
+    }
+    let body = {};
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      body = {};
+    }
+    const rawDelay = Number(body.delaySeconds ?? 0);
+    const delaySeconds = Number.isFinite(rawDelay)
+      ? Math.max(0, Math.min(15, Math.floor(rawDelay)))
+      : 0;
+
+    const testPayload = {
+      title:
+        typeof body.title === 'string' && body.title.trim()
+          ? body.title.trim().slice(0, 140)
+          : 'VinClub · Thông báo biến động số dư',
+      body:
+        typeof body.body === 'string' && body.body.trim()
+          ? body.body.trim().slice(0, 400)
+          : 'Thông báo thử nghiệm đã gửi thành công ra màn hình điện thoại ngay cả khi không mở ứng dụng VinClub.',
+      tag: `vinclub-push-test-${Date.now()}`,
+      action: 'notifications',
+      url: '/?open=notifications',
+    };
+
+    const deviceCount = countUserPushDevices(caller.uid);
+    if (deviceCount === 0) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'Thiết bị chưa đăng ký nhận thông báo nền. Vui lòng bật thông báo đẩy trước.',
+      });
+      return true;
+    }
+
+    if (delaySeconds > 0) {
+      setTimeout(() => {
+        void dispatchPushToTargets(caller.uid, testPayload).catch(() => undefined);
+      }, delaySeconds * 1000);
+      sendJson(res, 200, {
+        ok: true,
+        scheduled: true,
+        delaySeconds,
+        deviceCount,
+      });
+      return true;
+    }
+
+    const result = await dispatchPushToTargets(caller.uid, testPayload);
+    sendJson(res, 200, { ok: true, scheduled: false, ...result });
+    return true;
+  }
+
+  return false;
+}
+
+let viteServer = null;
+
 const server = http.createServer((req, res) => {
   const method = req.method || 'GET';
 
@@ -620,6 +1219,22 @@ const server = http.createServer((req, res) => {
 
   // Kích hoạt kiểm tra tự động chốt lãi 09:00 (GMT+7) không chặn luồng nếu phiên bản Cloud Run vừa khởi động lại.
   maybeTriggerScheduledDailyInterest();
+
+  if (pathname.startsWith('/api/push/')) {
+    handlePushApiRoutes(req, res, pathname, method)
+      .then((handled) => {
+        if (!handled) {
+          sendJson(res, 404, { ok: false, error: 'Not Found' });
+        }
+      })
+      .catch((err) => {
+        sendJson(res, 500, {
+          ok: false,
+          error: err?.message || 'Push API error',
+        });
+      });
+    return;
+  }
 
   if (pathname === '/api/version' && (method === 'GET' || method === 'HEAD')) {
     sendJson(
@@ -667,15 +1282,28 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (method !== 'GET' && method !== 'HEAD') {
-    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Method Not Allowed');
+  if (pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(method === 'HEAD' ? undefined : 'ok');
     return;
   }
 
-  if (pathname === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('ok');
+  // Chế độ phát triển (Vite middleware trên cổng 3000)
+  if (IS_DEV && viteServer) {
+    if (pathname === '/sw.js') {
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+    viteServer.middlewares(req, res, () => {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+    });
+    return;
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method Not Allowed');
     return;
   }
 
@@ -712,9 +1340,26 @@ const server = http.createServer((req, res) => {
   sendIndexHtml(req, res, method === 'HEAD', pathname);
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`VinClub server v${APP_BUILD_VERSION} listening on http://${HOST}:${PORT}`);
-  maybeTriggerScheduledDailyInterest();
-  const timer = setInterval(maybeTriggerScheduledDailyInterest, 60_000);
-  timer.unref?.();
-});
+async function startServer() {
+  if (IS_DEV) {
+    const { createServer: createViteServer } = await import('vite');
+    viteServer = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
+      appType: 'spa',
+    });
+  }
+
+  server.listen(PORT, HOST, () => {
+    console.log(
+      `VinClub server v${APP_BUILD_VERSION} (${IS_DEV ? 'dev' : 'prod'}) listening on http://${HOST}:${PORT}`,
+    );
+    maybeTriggerScheduledDailyInterest();
+    const timer = setInterval(maybeTriggerScheduledDailyInterest, 60_000);
+    timer.unref?.();
+  });
+}
+
+void startServer();

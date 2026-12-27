@@ -1,4 +1,4 @@
-const SW_CACHE_NAME = 'vinclub-pwa-shell-v2';
+const SW_CACHE_NAME = 'vinclub-pwa-shell-v3';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
@@ -37,7 +37,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Luôn đi thẳng mạng cho API phiên bản/cron và tài liệu HTML để tự động nhận bản cập nhật mới nhất.
+  // Luôn đi thẳng mạng cho API và tài liệu HTML để tự động nhận bản cập nhật mới nhất.
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname === '/sw.js' ||
@@ -82,83 +82,141 @@ self.addEventListener('message', (event) => {
     return;
   }
 
+  if (payload.type === 'CLEAR_APP_BADGE') {
+    if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+      event.waitUntil(self.navigator.clearAppBadge().catch(() => undefined));
+    }
+    return;
+  }
+
   if (payload.type === 'SHOW_NOTIFICATION') {
     const title = typeof payload.title === 'string' && payload.title ? payload.title : 'VinClub';
     const body = typeof payload.body === 'string' ? payload.body : '';
     const tag = typeof payload.tag === 'string' ? payload.tag : `vinclub-${Date.now()}`;
-    const url = typeof payload.url === 'string' ? payload.url : '/';
+    const action = typeof payload.action === 'string' ? payload.action : 'notifications';
+    const url =
+      typeof payload.url === 'string' && payload.url.startsWith('/')
+        ? payload.url
+        : action === 'cskh'
+          ? '/?open=cskh'
+          : '/?open=notifications';
 
-    event.waitUntil(
-      self.registration.showNotification(title, {
-        body,
-        icon: '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
-        tag,
-        renotify: true,
-        vibrate: [140, 60, 140],
-        data: { url, action: payload.action || 'open' },
-      }),
-    );
-  }
-});
-
-self.addEventListener('push', (event) => {
-  let title = 'VinClub · Thông báo mới';
-  let body = 'Bạn có cập nhật mới trong tài khoản VinClub.';
-  let url = '/';
-  let tag = `vinclub-push-${Date.now()}`;
-
-  if (event.data) {
-    try {
-      const data = event.data.json();
-      if (typeof data.title === 'string' && data.title) title = data.title;
-      if (typeof data.body === 'string' && data.body) body = data.body;
-      if (typeof data.url === 'string' && data.url) url = data.url;
-      if (typeof data.tag === 'string' && data.tag) tag = data.tag;
-    } catch {
-      const text = event.data.text();
-      if (text) body = text;
-    }
-  }
-
-  event.waitUntil(
-    self.registration.showNotification(title, {
+    const options = {
       body,
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
       tag,
       renotify: true,
       vibrate: [140, 60, 140],
-      data: { url },
-    }),
-  );
+      data: { url, action },
+    };
+    if (typeof payload.image === 'string' && (payload.image.startsWith('/') || payload.image.startsWith('https://'))) {
+      options.image = payload.image;
+    }
+
+    event.waitUntil(self.registration.showNotification(title, options));
+  }
+});
+
+// Nhận Web Push từ máy chủ ngay cả khi người dùng đã đóng app / tắt màn hình điện thoại
+self.addEventListener('push', (event) => {
+  let title = 'VinClub · Thông báo mới';
+  let body = 'Bạn có cập nhật mới trong tài khoản VinClub.';
+  let url = '/?open=notifications';
+  let action = 'notifications';
+  let tag = `vinclub-push-${Date.now()}`;
+  let image;
+  let unreadCount;
+
+  if (event.data) {
+    try {
+      const data = event.data.json();
+      if (typeof data.title === 'string' && data.title) title = data.title;
+      if (typeof data.body === 'string' && data.body) body = data.body;
+      if (typeof data.action === 'string' && data.action) action = data.action;
+      if (typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) {
+        url = data.url;
+      } else {
+        url = action === 'cskh' ? '/?open=cskh' : '/?open=notifications';
+      }
+      if (typeof data.tag === 'string' && data.tag) tag = data.tag;
+      if (typeof data.image === 'string' && (data.image.startsWith('/') || data.image.startsWith('https://'))) {
+        image = data.image;
+      }
+      if (typeof data.unreadCount === 'number' && Number.isFinite(data.unreadCount)) {
+        unreadCount = data.unreadCount;
+      }
+    } catch {
+      const text = event.data.text();
+      if (text) body = text;
+    }
+  }
+
+  const options = {
+    body,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag,
+    renotify: true,
+    vibrate: [150, 60, 150],
+    timestamp: Date.now(),
+    data: { url, action },
+  };
+  if (image) {
+    options.image = image;
+  }
+
+  const tasks = [self.registration.showNotification(title, options)];
+  if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+    tasks.push(
+      (typeof unreadCount === 'number' && unreadCount > 0
+        ? self.navigator.setAppBadge(unreadCount)
+        : self.navigator.setAppBadge()
+      ).catch(() => undefined),
+    );
+  }
+
+  event.waitUntil(Promise.all(tasks));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const data = event.notification.data || {};
+  const action = typeof data.action === 'string' ? data.action : 'notifications';
+  const rawUrl = typeof data.url === 'string' ? data.url : '';
   const targetUrl =
-    (event.notification.data && typeof event.notification.data.url === 'string'
-      ? event.notification.data.url
-      : '/') || '/';
+    rawUrl && rawUrl.startsWith('/') && !rawUrl.startsWith('//')
+      ? rawUrl
+      : action === 'cskh'
+        ? '/?open=cskh'
+        : '/?open=notifications';
+
+  const clearBadge =
+    self.navigator && typeof self.navigator.clearAppBadge === 'function'
+      ? self.navigator.clearAppBadge().catch(() => undefined)
+      : Promise.resolve();
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          if ('focus' in client) {
-            client.postMessage({
-              type: 'NOTIFICATION_CLICK',
-              action: event.notification.data?.action || 'open',
-              url: targetUrl,
-            });
-            return client.focus();
+    Promise.all([
+      clearBadge,
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            if ('focus' in client) {
+              client.postMessage({
+                type: 'NOTIFICATION_CLICK',
+                action,
+                url: targetUrl,
+              });
+              return client.focus();
+            }
           }
-        }
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
-        }
-        return undefined;
-      }),
+          if (self.clients.openWindow) {
+            return self.clients.openWindow(targetUrl);
+          }
+          return undefined;
+        }),
+    ]),
   );
 });

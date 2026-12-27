@@ -44,6 +44,11 @@ import {
 } from './QrStudioView';
 import { QuickMenuSheet, type QuickBlueChecksState } from './QuickMenuSheet';
 import { SettingsView } from './SettingsView';
+import {
+  UpcomingProjectNoticeModal,
+  type UpcomingProjectNoticePayload,
+} from './UpcomingProjectNoticeModal';
+import { createRealtimeNotificationDoc } from '../../lib/firestoreSync';
 import type {
   AdminNotification,
   AppLanguage,
@@ -227,6 +232,8 @@ export default function AdminPortalV2({
   const [formSheetOpen, setFormSheetOpen] = useState(false);
   const [layerStudioOpen, setLayerStudioOpen] = useState(false);
   const [studioProperty, setStudioProperty] = useState<PropertyItem | null>(null);
+  const [upcomingNoticeOpen, setUpcomingNoticeOpen] = useState(false);
+  const [upcomingNoticeProperty, setUpcomingNoticeProperty] = useState<PropertyItem | null>(null);
   const [interestBusy, setInterestBusy] = useState(false);
   const [qrActionRequest, setQrActionRequest] = useState<QrStudioActionRequest | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -724,7 +731,7 @@ export default function AdminPortalV2({
 
   const handleChangeStatus = async (id: string, status: PropertyStatus) => {
     const nextOpen = status === 'active' || status === 'rented';
-    const res = await admin.toggleProjectStatus(id, nextOpen, { autoNotify: nextOpen });
+    const res = await admin.toggleProjectStatus(id, nextOpen, { autoNotify: false });
     if (!res.ok) {
       onNotify(res.error || 'Không thể đổi trạng thái gói dự án.');
       return;
@@ -733,15 +740,11 @@ export default function AdminPortalV2({
     if (target) {
       userSyncBridge.emitCatalogItemUpserted({ ...target, status });
     }
-    onNotify(
-      nextOpen
-        ? 'Đã mở gói đầu tư & gửi thông báo tới hội viên'
-        : 'Đã tạm đóng gói đầu tư',
-    );
+    onNotify(nextOpen ? 'Đã mở gói đầu tư' : 'Đã tạm đóng gói đầu tư');
   };
 
   const handleScheduleOpen = async (id: string, scheduledEpochMs: number) => {
-    const res = await admin.scheduleProjectOpen(id, scheduledEpochMs, true);
+    const res = await admin.scheduleProjectOpen(id, scheduledEpochMs, false);
     if (!res.ok) {
       onNotify(res.error || 'Không thể lưu lịch hẹn mở dự án.');
       return;
@@ -758,24 +761,60 @@ export default function AdminPortalV2({
     onNotify('Đã hủy lịch hẹn mở dự án');
   };
 
-  const handleBroadcastProjectNotice = async (prop: PropertyItem) => {
-    const vc = prop.vinclub;
+  const handleOpenUpcomingNoticeModal = (prop: PropertyItem | null) => {
+    setUpcomingNoticeProperty(prop);
+    setUpcomingNoticeOpen(true);
+  };
+
+  const handleSendUpcomingProjectNotice = async (payload: UpcomingProjectNoticePayload) => {
+    const title = `${payload.headline} · ${payload.openTimeText}`.slice(0, 155);
+    const descParts = [
+      payload.subtitle,
+      `Lợi nhuận kỳ: ${payload.profitValue} · Kỳ hạn: ${payload.durationValue} · Tối thiểu: ${payload.minValue}`,
+      payload.extraNote,
+    ].filter(Boolean);
+    const body = descParts.join('\n');
+
     const res = await admin.sendOneWayMessage({
       kind: 'notification',
-      targetUserId: 'all',
+      idPrefix: 'dm-upcoming',
+      targetUserId: payload.targetUserId,
       eventType: 'project_open',
-      projectId: prop.id,
-      projectName: prop.title,
-      image: prop.imageUrl,
-      title: `Mở đầu tư gói ${prop.title}`,
-      body: `Gói ${prop.title} (${vc?.brand || 'VinClub'}) đang mở với lợi nhuận ${vc?.profitRate || `+${prop.beds}%`}, kỳ hạn ${vc?.durationMinutes ?? prop.sqft} phút, vốn từ ${formatVnd(prop.price)}.`,
-      sender: 'Ban Quản trị VinClub',
+      projectId: payload.projectId,
+      projectName: payload.projectName,
+      image: payload.bannerDataUrl,
+      title,
+      body,
+      sender: 'Ban Quản trị Dự án VinClub',
     });
+
     if (!res.ok) {
-      onNotify(res.error || 'Không thể gửi thông báo dự án.');
-      return;
+      throw new Error(res.error || 'Không thể gửi thông báo dự án sắp mở.');
     }
-    onNotify(`Đã gửi thông báo mở gói "${prop.title}" tới toàn bộ hội viên`);
+
+    // Đồng bộ trực tiếp vào collection `notifications` để bung LiveToastBanner + Rich Media Card tức thì
+    if (account.isFirebaseAdmin) {
+      const notifId = res.message?.id ? `ntf-${res.message.id}` : `ntf-proj-${Date.now()}`;
+      await createRealtimeNotificationDoc({
+        id: notifId,
+        userId: payload.targetUserId,
+        type: 'project',
+        title,
+        content: body,
+        imageUrl: payload.bannerDataUrl,
+        projectName: payload.projectName,
+        badgeText: payload.topBadge || 'SẮP MỞ NHẬN VỐN',
+        interestRate: payload.profitValue,
+        minInvest: payload.minValue,
+        actionUrl: payload.projectId,
+      }).catch(() => undefined);
+    }
+
+    onNotify(
+      payload.targetUserId === 'all'
+        ? `Đã gửi thông báo banner "${payload.headline}" tới toàn bộ hội viên`
+        : `Đã gửi thông báo banner "${payload.headline}" tới hội viên đã chọn`,
+    );
   };
 
   const handleDeleteProperty = async (id: string) => {
@@ -1558,6 +1597,7 @@ export default function AdminPortalV2({
               onOpenNewMemberChat={handleOpenNewMemberChat}
               onApproveTx={handleApproveTx}
               onRejectTx={handleRejectTx}
+              onOpenUpcomingNotice={() => handleOpenUpcomingNoticeModal(null)}
               onMarkAllRead={handleMarkAllNotificationsRead}
               onClearRead={handleClearReadNotifications}
               language={language}
@@ -1682,7 +1722,7 @@ export default function AdminPortalV2({
         onChangeStatus={(id, st) => void handleChangeStatus(id, st)}
         onScheduleOpen={(id, ms) => void handleScheduleOpen(id, ms)}
         onCancelSchedule={(id) => void handleCancelSchedule(id)}
-        onBroadcastProjectNotice={(p) => void handleBroadcastProjectNotice(p)}
+        onBroadcastProjectNotice={(p) => handleOpenUpcomingNoticeModal(p)}
         onOpenLayerStudio={(p) => openStudioFor(p)}
         language={language}
       />
@@ -1732,6 +1772,16 @@ export default function AdminPortalV2({
         open={layerStudioOpen}
         onClose={() => setLayerStudioOpen(false)}
         property={studioProperty}
+        language={language}
+      />
+
+      <UpcomingProjectNoticeModal
+        open={upcomingNoticeOpen}
+        initialProperty={upcomingNoticeProperty}
+        properties={properties}
+        conversations={conversations}
+        onClose={() => setUpcomingNoticeOpen(false)}
+        onSend={handleSendUpcomingProjectNotice}
         language={language}
       />
     </div>

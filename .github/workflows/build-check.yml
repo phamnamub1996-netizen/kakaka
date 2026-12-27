@@ -28,13 +28,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
 
       - name: TypeScript typecheck
         run: npm run typecheck
+
+      - name: Syntax check server entrypoint
+        run: node --check server.mjs
 
       - name: Lint Firestore security rules
         run: npx eslint firestore.rules
@@ -62,8 +69,12 @@ jobs:
             echo "::error::Build failed: dist/index.html is missing or empty."
             exit 1
           fi
+          if [ ! -s dist/sw.js ] || [ ! -s dist/manifest.webmanifest ]; then
+            echo "::error::Build failed: PWA assets (sw.js or manifest.webmanifest) are missing."
+            exit 1
+          fi
           if [ ! -f dist/assets/aistudio/IMG_1947_2786c707.png ]; then
             echo "::error::Build failed: VinClub logo asset is missing from dist/assets/aistudio/."
             exit 1
           fi
-          ls -lh dist/index.html
+          ls -lh dist/index.html dist/sw.js dist/manifest.webmanifest

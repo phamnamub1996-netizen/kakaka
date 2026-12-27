@@ -118,6 +118,9 @@ import {
   buildAutoProjectNotification,
 } from '../lib/projectSchedule';
 import { formatDate, formatVnd, todayIso } from '../lib/format';
+import { formatBalanceAlertMessage, parseBalanceAlertNotice } from '../lib/balanceAlert';
+import { createRealtimeNotificationDoc } from '../lib/firestoreSync';
+import { dispatchServerWebPush } from '../lib/pwaPush';
 import {
   calculateDailyInterestForAllUsers,
   calculateDailyInterestForUser,
@@ -341,7 +344,7 @@ function normalizeProjectRecord(project: InvestmentProject, index: number): Inve
         ? Math.round(project.autoCloseAt)
         : null,
     autoNotifyOnToggle:
-      typeof project.autoNotifyOnToggle === 'boolean' ? project.autoNotifyOnToggle : true,
+      typeof project.autoNotifyOnToggle === 'boolean' ? project.autoNotifyOnToggle : false,
     lastAutoEventKey:
       typeof project.lastAutoEventKey === 'string' && project.lastAutoEventKey.length > 0
         ? project.lastAutoEventKey
@@ -1515,38 +1518,6 @@ export function useAccount() {
 
       if (toOpen.length === 0 && toClose.length === 0) return;
 
-      const autoNotices: DirectInboxMessage[] = [];
-      const existingDmIds = new Set(sharedRef.current.directMessages.map((m) => m.id));
-
-      toOpen.forEach(({ project, openedAt, autoCloseAt, eventKey }) => {
-        if (project.autoNotifyOnToggle !== false && project.lastAutoEventKey !== eventKey) {
-          const notice = buildAutoProjectNotification({
-            project,
-            eventType: 'project_open',
-            eventEpochMs: openedAt,
-            autoCloseAt,
-          });
-          if (!existingDmIds.has(notice.id)) {
-            existingDmIds.add(notice.id);
-            autoNotices.push(notice);
-          }
-        }
-      });
-
-      toClose.forEach(({ project, closedAt, eventKey }) => {
-        if (project.autoNotifyOnToggle !== false && project.lastAutoEventKey !== eventKey) {
-          const notice = buildAutoProjectNotification({
-            project,
-            eventType: 'project_closed',
-            eventEpochMs: closedAt,
-          });
-          if (!existingDmIds.has(notice.id)) {
-            existingDmIds.add(notice.id);
-            autoNotices.push(notice);
-          }
-        }
-      });
-
       const openMap = new Map(toOpen.map((item) => [item.project.id, item]));
       const closeMap = new Map(toClose.map((item) => [item.project.id, item]));
 
@@ -1580,17 +1551,11 @@ export function useAccount() {
           return p;
         });
 
-        const mergedDms =
-          autoNotices.length > 0
-            ? [...autoNotices, ...prev.directMessages.filter((m) => !autoNotices.some((n) => n.id === m.id))]
-            : prev.directMessages;
-
         return {
           ...prev,
           projectsInitialized: true,
           projects: nextProjects,
           projectStatuses: nextStatuses,
-          directMessages: mergedDms,
         };
       });
 
@@ -1623,12 +1588,6 @@ export function useAccount() {
             },
             project,
           ).catch(() => {
-            // Bỏ qua lỗi mạng thoáng qua
-          });
-        });
-
-        autoNotices.forEach((notice) => {
-          void createDirectMessageDoc(notice).catch(() => {
             // Bỏ qua lỗi mạng thoáng qua
           });
         });
@@ -1918,14 +1877,26 @@ export function useAccount() {
               note: `Trả đúng hợp đồng (${inv.profitRateStr}): gốc ${formatVnd(schedule.principal)} + lãi ${formatVnd(schedule.expectedProfit)} = +${formatVnd(schedule.totalMaturityPayout)}`,
             });
 
+            const autoSms = formatBalanceAlertMessage({
+              fullName: u.fullName,
+              cards: u.cards,
+              phone: u.phone,
+              memberCode: u.memberCode,
+              userId: u.id,
+              deltaVnd: schedule.totalMaturityPayout,
+              newBalanceVnd: nextPoints,
+              date: now,
+              refAction: 'VINCLUB chuyen tien',
+              seedKey: inv.contractCode || inv.id,
+            });
             addedNotices.push({
               id: `dm-auto-${inv.id}`,
               kind: 'notification',
               targetUserId: u.id,
               targetUserName: u.fullName,
-              title: `Tự động trả gốc & lãi ${inv.contractCode} (+${formatVnd(schedule.totalMaturityPayout)})`,
-              body: `Hợp đồng đầu tư "${inv.projectName}" (${inv.brand}) đã đáo hạn lúc ${formatDate(inv.maturityDate)}. Hệ thống đã tự động hoàn trả gốc ${formatVnd(schedule.principal)} và lãi ${formatVnd(schedule.expectedProfit)} (${inv.profitRateStr}) vào số dư của bạn.`,
-              sender: 'Hệ thống Đối soát Hợp đồng VinClub',
+              title: autoSms.title,
+              body: autoSms.body,
+              sender: 'VinClub · Biến động số dư',
               createdAt: now.getTime(),
               date: vn.dateKey,
               time: vn.timeLabel,
@@ -3266,12 +3237,33 @@ export function useAccount() {
       });
       if (box.current && canSyncActiveToFirestore(uid)) {
         const payload = box.current;
+        const activeUser = sharedRef.current.users.find((u) => u.id === uid);
         runFirestoreAsync(async () => {
           await syncUserWalletFields(uid, {
             points: payload.points,
             preserveTier: payload.preserveTier,
           });
           await createPointTransactionDoc(uid, payload.entry);
+          const withdrawSms = formatBalanceAlertMessage({
+            fullName: activeUser?.fullName,
+            cards: activeUser?.cards,
+            phone: activeUser?.info.phone,
+            memberCode: activeUser?.memberCode,
+            userId: uid,
+            deltaVnd: -cleanAmount,
+            newBalanceVnd: payload.points,
+            refAction: 'RUT TIEN ve tai khoan ngan hang ca nhan',
+          });
+          await createRealtimeNotificationDoc({
+            id: `ntf-${payload.entry.id}`,
+            userId: uid,
+            type: 'out',
+            title: withdrawSms.title,
+            content: withdrawSms.body,
+            amount: withdrawSms.formattedDelta,
+            balance: withdrawSms.formattedBalance,
+            account: `TK ${withdrawSms.maskedAccount}`,
+          }).catch(() => undefined);
         });
       }
     },
@@ -3520,25 +3512,25 @@ export function useAccount() {
             };
           });
 
-          const sign = isDeposit ? '+' : '-';
+          const approveSms = formatBalanceAlertMessage({
+            fullName: targetUser.fullName,
+            cards: targetUser.cards,
+            phone: targetUser.phone,
+            memberCode: targetUser.memberCode,
+            userId: targetUser.id,
+            deltaVnd: isDeposit ? absAmount : -absAmount,
+            newBalanceVnd: nextPoints,
+            date: now,
+            refAction: isDeposit ? 'VINCLUB chuyen tien' : 'VINCLUB rut tien',
+            seedKey: txCode,
+          });
           const notice: DirectInboxMessage = {
             id: `dm-approve-${now.getTime()}`,
             kind: 'notification',
             targetUserId: userId,
             targetUserName: targetUser.fullName,
-            title: `Biến động số dư: ${sign}${formatVnd(absAmount)}`,
-            body: [
-              `Tài khoản: ${targetUser.memberCode}`,
-              `Biến động: ${sign}${formatVnd(absAmount)}`,
-              `Số dư hiện tại: ${formatVnd(nextPoints)}`,
-              `Mã GD: ${txCode}`,
-              `Thời gian: ${timeStr} · ${formatDate(dateStr)}`,
-              `Nội dung: ${
-                isDeposit
-                  ? 'Phê duyệt nạp tiền VNĐ vào tài khoản hội viên'
-                  : 'Phê duyệt rút tiền VNĐ về tài khoản ngân hàng liên kết'
-              }`,
-            ].join('\n'),
+            title: approveSms.title,
+            body: approveSms.body,
             sender: 'VinClub · Biến động số dư',
             createdAt: now.getTime(),
             date: dateStr,
@@ -3581,6 +3573,17 @@ export function useAccount() {
             }
             await updatePointTransactionStatusDoc(userId, entryId, 'completed', op.note);
             await createDirectMessageDoc(op.notice);
+            const parsed = parseBalanceAlertNotice(op.notice);
+            await createRealtimeNotificationDoc({
+              id: `ntf-${op.notice.id}`,
+              userId,
+              type: parsed.isDebit ? 'out' : 'in',
+              title: op.notice.title,
+              content: op.notice.body,
+              amount: parsed.deltaText ?? undefined,
+              balance: parsed.balanceText ?? undefined,
+              account: parsed.accountText ?? undefined,
+            }).catch(() => undefined);
           });
         }
       },
@@ -3625,24 +3628,30 @@ export function useAccount() {
             };
           });
 
+          const refundSms = isWithdraw
+            ? formatBalanceAlertMessage({
+                fullName: targetUser.fullName,
+                cards: targetUser.cards,
+                phone: targetUser.phone,
+                memberCode: targetUser.memberCode,
+                userId: targetUser.id,
+                deltaVnd: absAmount,
+                newBalanceVnd: nextPoints,
+                date: now,
+                refAction: 'VINCLUB hoan tien',
+                seedKey: txCode,
+              })
+            : null;
           const notice: DirectInboxMessage = {
             id: `dm-reject-${now.getTime()}`,
             kind: 'notification',
             targetUserId: userId,
             targetUserName: targetUser.fullName,
-            title: isWithdraw
-              ? `Biến động số dư: +${formatVnd(absAmount)} (Hoàn rút tiền)`
+            title: refundSms
+              ? refundSms.title
               : `Từ chối yêu cầu nạp ${formatVnd(absAmount)}`,
-            body: isWithdraw
-              ? [
-                  `Tài khoản: ${targetUser.memberCode}`,
-                  `Biến động: +${formatVnd(absAmount)}`,
-                  `Số dư trước: ${formatVnd(prevBalance)}`,
-                  `Số dư hiện tại: ${formatVnd(nextPoints)}`,
-                  `Mã GD: ${txCode}`,
-                  `Thời gian: ${timeStr} · ${formatDate(dateStr)}`,
-                  `Nội dung: Hoàn tiền do từ chối lệnh rút (${cleanReason})`,
-                ].join('\n')
+            body: refundSms
+              ? refundSms.body
               : `Yêu cầu nạp mã ${txCode} bị từ chối. Lý do: ${cleanReason}.`,
             sender: isWithdraw ? 'VinClub · Biến động số dư' : 'Phòng Đối soát VinClub',
             createdAt: now.getTime(),
@@ -3686,6 +3695,17 @@ export function useAccount() {
             }
             await updatePointTransactionStatusDoc(userId, entryId, 'failed', op.note);
             await createDirectMessageDoc(op.notice);
+            const parsed = parseBalanceAlertNotice(op.notice);
+            await createRealtimeNotificationDoc({
+              id: `ntf-${op.notice.id}`,
+              userId,
+              type: parsed.isBalance ? (parsed.isDebit ? 'out' : 'in') : 'system',
+              title: op.notice.title,
+              content: op.notice.body,
+              amount: parsed.deltaText ?? undefined,
+              balance: parsed.balanceText ?? undefined,
+              account: parsed.accountText ?? undefined,
+            }).catch(() => undefined);
           });
         }
       },
@@ -3755,21 +3775,25 @@ export function useAccount() {
             note: cleanReason,
           };
 
+          const adjSms = formatBalanceAlertMessage({
+            fullName: targetUser.fullName,
+            cards: targetUser.cards,
+            phone: targetUser.phone,
+            memberCode: targetUser.memberCode,
+            userId: targetUser.id,
+            deltaVnd: actualDelta,
+            newBalanceVnd: nextPoints,
+            date: now,
+            refAction: actualDelta > 0 ? 'VINCLUB chuyen tien' : 'VINCLUB khau tru',
+            seedKey: txCode,
+          });
           const notice: DirectInboxMessage = {
             id: `dm-adj-${now.getTime()}`,
             kind: 'notification',
             targetUserId: userId,
             targetUserName: targetUser.fullName,
-            title: `Biến động số dư: ${sign}${formatVnd(absAmount)}`,
-            body: [
-              `Tài khoản: ${targetUser.memberCode}`,
-              `Biến động: ${sign}${formatVnd(absAmount)}`,
-              `Số dư trước: ${formatVnd(prevBalance)}`,
-              `Số dư hiện tại: ${formatVnd(nextPoints)}`,
-              `Mã GD: ${txCode}`,
-              `Thời gian: ${timeStr} · ${formatDate(dateStr)}`,
-              `Nội dung: ${cleanReason}`,
-            ].join('\n'),
+            title: adjSms.title,
+            body: adjSms.body,
             sender: 'VinClub · Biến động số dư',
             createdAt: now.getTime(),
             date: dateStr,
@@ -3818,6 +3842,17 @@ export function useAccount() {
               createPointTransactionDoc(userId, op.entry),
               createDirectMessageDoc(op.notice),
             ]);
+            const parsed = parseBalanceAlertNotice(op.notice);
+            await createRealtimeNotificationDoc({
+              id: `ntf-${op.notice.id}`,
+              userId,
+              type: parsed.isDebit ? 'out' : 'in',
+              title: op.notice.title,
+              content: op.notice.body,
+              amount: parsed.deltaText ?? undefined,
+              balance: parsed.balanceText ?? undefined,
+              account: parsed.accountText ?? undefined,
+            }).catch(() => undefined);
             recordAdminAudit({
               action: 'adjust_balance',
               targetUserId: userId,
@@ -4068,14 +4103,26 @@ export function useAccount() {
             note: `Tất toán gốc ${formatVnd(targetInv.amount)} + lợi nhuận ${formatVnd(targetInv.expectedProfit)} -> +${formatVnd(creditVnd)}`,
           };
 
+          const settleSms = formatBalanceAlertMessage({
+            fullName: targetUser.fullName,
+            cards: targetUser.cards,
+            phone: targetUser.phone,
+            memberCode: targetUser.memberCode,
+            userId: targetUser.id,
+            deltaVnd: creditVnd,
+            newBalanceVnd: nextPoints,
+            date: now,
+            refAction: 'VINCLUB chuyen tien',
+            seedKey: targetInv.contractCode || targetInv.id,
+          });
           const notice: DirectInboxMessage = {
             id: `dm-settle-${now.getTime()}`,
             kind: 'notification',
             targetUserId: userId,
             targetUserName: targetUser.fullName,
-            title: `Đã tất toán hợp đồng ${targetInv.contractCode} (+${formatVnd(creditVnd)})`,
-            body: `Hợp đồng đầu tư "${targetInv.projectName}" (${targetInv.brand}) đã được Quản trị viên tất toán thành công. Tổng gốc và lợi nhuận +${formatVnd(creditVnd)} đã được cộng trực tiếp vào số dư tài khoản của bạn.`,
-            sender: 'Phòng Đối soát VinClub',
+            title: settleSms.title,
+            body: settleSms.body,
+            sender: 'VinClub · Biến động số dư',
             createdAt: now.getTime(),
             date: todayIso(),
             time: nowTimeStr(now),
@@ -4143,6 +4190,17 @@ export function useAccount() {
           }
           if (settledRes.status === 'settled') {
             await createDirectMessageDoc(op.notice);
+            const parsed = parseBalanceAlertNotice(op.notice);
+            await createRealtimeNotificationDoc({
+              id: `ntf-${op.notice.id}`,
+              userId,
+              type: 'in',
+              title: op.notice.title,
+              content: op.notice.body,
+              amount: parsed.deltaText ?? undefined,
+              balance: parsed.balanceText ?? undefined,
+              account: parsed.accountText ?? undefined,
+            }).catch(() => undefined);
           } else {
             // Đề phòng hợp đồng đã vừa được tự động tất toán trước đó đúng 1 nhịp
             await settleInvestmentContractDoc(userId, investmentId, settledAt).catch(() => undefined);
@@ -4233,17 +4291,8 @@ export function useAccount() {
           processedProjectEventsRef.current.add(eventKey);
         }
 
-        const shouldAutoNotify =
-          isOpen && (options?.autoNotify ?? target?.autoNotifyOnToggle ?? true) && Boolean(target);
-        const autoNotice =
-          shouldAutoNotify && target
-            ? buildAutoProjectNotification({
-                project: { ...target, isOpen: true, openedAt, autoCloseAt },
-                eventType: 'project_open',
-                eventEpochMs: nowMs,
-                autoCloseAt,
-              })
-            : null;
+        // Không tự động gửi thông báo khi mở/đóng dự án; Quản trị viên chủ động gửi thông báo dự án sắp mở theo mẫu banner.
+        void options;
 
         commitShared((prev) => ({
           ...prev,
@@ -4264,9 +4313,6 @@ export function useAccount() {
             ...prev.projectStatuses,
             [projectId]: isOpen,
           },
-          directMessages: autoNotice
-            ? [autoNotice, ...prev.directMessages.filter((m) => m.id !== autoNotice.id)]
-            : prev.directMessages,
         }));
 
         if (!isFirebaseAdmin) {
@@ -4279,9 +4325,6 @@ export function useAccount() {
             scheduledOpenAt: null,
             lastAutoEventKey: eventKey,
           });
-          if (autoNotice) {
-            await createDirectMessageDoc(autoNotice);
-          }
           return { ok: true, synced: true, autoCloseAt };
         } catch (error) {
           return {
@@ -4298,7 +4341,7 @@ export function useAccount() {
       scheduleProjectOpen: async (
         projectId: string,
         scheduledOpenAt: number,
-        autoNotifyOnToggle = true,
+        autoNotifyOnToggle = false,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
         const target = sharedRef.current.projects.find((p) => p.id === projectId);
         if (!target) {
@@ -4506,7 +4549,7 @@ export function useAccount() {
           openedAt: input.isOpen ? Date.now() : null,
           autoCloseAt: input.isOpen ? Date.now() + AUTO_CLOSE_DURATION_MS : null,
           scheduledOpenAt: null,
-          autoNotifyOnToggle: true,
+          autoNotifyOnToggle: false,
         };
 
         commitShared((prev) => ({
@@ -4779,6 +4822,17 @@ export function useAccount() {
         }));
         if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
           runFirestoreAsync(() => createCskhMessageDoc(userId, reply));
+          const preview = clean
+            ? clean.slice(0, 140) + (clean.length > 140 ? '…' : '')
+            : 'CSKH VinClub đã gửi hình ảnh mới.';
+          void dispatchServerWebPush({
+            targetUserId: userId,
+            title: 'CSKH VinClub · Tin nhắn mới',
+            body: preview,
+            tag: 'vinclub-cskh-msg',
+            action: 'cskh',
+            url: '/?open=cskh',
+          });
         }
       },
 
@@ -4933,6 +4987,7 @@ export function useAccount() {
         projectName?: string;
         requiresSignature?: boolean;
         contractCode?: string;
+        idPrefix?: string;
       }): Promise<{ ok: boolean; synced: boolean; error?: string; message?: DirectInboxMessage }> => {
         const now = new Date();
         const title = payload.title.trim();
@@ -4957,8 +5012,9 @@ export function useAccount() {
             payload.targetUserId === 'all'
               ? null
               : prev.users.find((u) => u.id === payload.targetUserId);
+          const cleanPrefix = (payload.idPrefix || 'dm').replace(/[^a-zA-Z0-9_-]/g, '') || 'dm';
           const msg: DirectInboxMessage = {
-            id: `dm-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: `${cleanPrefix}-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
             kind: payload.kind,
             targetUserId: payload.targetUserId,
             targetUserName: targetUser ? targetUser.fullName : 'Toàn bộ hội viên',

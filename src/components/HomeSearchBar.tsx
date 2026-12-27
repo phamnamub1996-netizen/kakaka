@@ -76,7 +76,7 @@ const HOME_SEARCH_SHORTCUTS: SearchShortcut[] = [
   {
     id: 'notifications',
     label: 'Thông báo',
-    subtitle: 'Biến động số dư & dự án mới mở',
+    subtitle: 'Biến động số dư & thông báo dự án',
     keywords: 'thong bao bien dong so du du an',
     action: 'Thông báo',
   },

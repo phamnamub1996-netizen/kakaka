@@ -17,6 +17,7 @@
 //   - cskhQuickReplies: { id, customerReplies[0..12], adminReplies[0..12], updatedAt } (signed-in get)
 // - adminAuditLogs/{logId}: Immutable admin audit trail (admin read/create only, no update/delete)
 // - directMessages/{messageId}: Admin notifications, inbox messages & one-time electronic contracts (scoped to targetUserId or 'all')
+// - notifications/{notifId}: Realtime Notification Center items (in/out balance alerts, project launches, system; scoped to userId or 'all')
 //
 // ===============================================================
 
@@ -42,12 +43,14 @@ service cloud.firestore {
           t.firebase.get('sign_in_provider', '') == 'password' &&
           'email' in t &&
           t.email is string &&
-          t.email.matches('^[a-z0-9._\\-]{4,32}@member\\.vinclub\\.app$')
+          t.email.size() >= 22 &&
+          t.email.size() <= 56 &&
+          t.email.matches('^[a-zA-Z0-9._-]+@member\\.vinclub\\.app$')
         );
     }
 
     function isAuthenticatedMember() {
-      return request.auth != null && isMemberToken(request.auth.token);
+      return request.auth != null && (isMemberToken(request.auth.token) || isAdmin());
     }
 
     function isOwner(userId) {
@@ -1127,6 +1130,102 @@ service cloud.firestore {
         (!('contractCode' in e) || ('contractCode' in d && d.contractCode == e.contractCode));
     }
 
+    function isValidNotification(d, notifId) {
+      return d.keys().hasAll([
+          'id',
+          'userId',
+          'type',
+          'title',
+          'content',
+          'isRead',
+          'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'id',
+          'userId',
+          'type',
+          'title',
+          'content',
+          'amount',
+          'balance',
+          'account',
+          'imageUrl',
+          'projectName',
+          'badgeText',
+          'interestRate',
+          'minInvest',
+          'actionUrl',
+          'isRead',
+          'readByUserIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        d.id == notifId &&
+        isValidId(d.userId) &&
+        d.type in ['in', 'out', 'project', 'system'] &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 160 &&
+        d.content is string && d.content.size() >= 1 && d.content.size() <= 2000 &&
+        (!('amount' in d) || (d.amount is string && d.amount.size() <= 64)) &&
+        (!('balance' in d) || (d.balance is string && d.balance.size() <= 64)) &&
+        (!('account' in d) || (d.account is string && d.account.size() <= 64)) &&
+        (!('imageUrl' in d) || (d.imageUrl is string && d.imageUrl.size() <= 320000)) &&
+        (!('projectName' in d) || (d.projectName is string && d.projectName.size() <= 200)) &&
+        (!('badgeText' in d) || (d.badgeText is string && d.badgeText.size() <= 40)) &&
+        (!('interestRate' in d) || (d.interestRate is string && d.interestRate.size() <= 40)) &&
+        (!('minInvest' in d) || (d.minInvest is string && d.minInvest.size() <= 64)) &&
+        (!('actionUrl' in d) || (d.actionUrl is string && d.actionUrl.size() <= 300)) &&
+        d.isRead is bool &&
+        (!('readByUserIds' in d) || (
+          d.readByUserIds is list &&
+          d.readByUserIds.size() <= 500 &&
+          (d.readByUserIds.size() == 0 || (d.readByUserIds[0] is string && d.readByUserIds[0].size() <= 128))
+        )) &&
+        d.createdAt is timestamp &&
+        (!('updatedAt' in d) || d.updatedAt == request.time);
+    }
+
+    function isValidNotificationReadReceiptAppend(d, e) {
+      let existingReads = 'readByUserIds' in e ? e.readByUserIds : [];
+      return 'readByUserIds' in d &&
+        d.readByUserIds is list &&
+        d.readByUserIds.size() <= 500 &&
+        d.readByUserIds.hasAll(existingReads) &&
+        d.readByUserIds.size() <= existingReads.size() + 1 &&
+        request.auth.uid in d.readByUserIds;
+    }
+
+    function isValidNotificationMemberReadUpdate() {
+      let d = request.resource.data;
+      let e = resource.data;
+      let ch = d.diff(e).affectedKeys();
+      return d.id == e.id &&
+        d.userId == e.userId &&
+        d.type == e.type &&
+        d.title == e.title &&
+        d.content == e.content &&
+        d.createdAt == e.createdAt &&
+        (
+          (
+            e.userId == request.auth.uid &&
+            (ch.hasOnly(['isRead']) || ch.hasOnly(['isRead', 'updatedAt'])) &&
+            d.isRead == true
+          ) ||
+          (
+            e.userId == 'all' &&
+            (ch.hasOnly(['readByUserIds']) || ch.hasOnly(['readByUserIds', 'updatedAt'])) &&
+            isValidNotificationReadReceiptAppend(d, e)
+          )
+        );
+    }
+
+    function isValidNotificationAdminUpdate() {
+      let d = request.resource.data;
+      let e = resource.data;
+      return d.id == e.id &&
+        d.userId == e.userId &&
+        d.createdAt == e.createdAt;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. Trusted Admin Roles (Client write strictly denied)
@@ -1383,6 +1482,41 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // 5. Real-Time Luxury Notification Center (Balance Fluctuations & Project Launches)
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        isAdmin() ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.userId == 'all'
+      );
+
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          resource.data.userId == 'all'
+        )
+      );
+
+      allow create: if isAuthenticatedMember() &&
+        isValidId(notifId) &&
+        request.resource.data.createdAt == request.time &&
+        isValidNotification(request.resource.data, notifId) &&
+        (
+          isAdmin() ||
+          request.resource.data.userId == request.auth.uid
+        );
+
+      allow update: if isAuthenticatedMember() &&
+        isValidId(notifId) &&
+        isValidNotification(request.resource.data, notifId) &&
+        (
+          (isAdmin() && isValidNotificationAdminUpdate()) ||
+          isValidNotificationMemberReadUpdate()
+        );
+
+      allow delete: if isAdmin() && isValidId(notifId);
     }
   }
 }

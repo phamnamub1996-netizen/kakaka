@@ -1,13 +1,24 @@
-# VinClub mobile UI
+# VinClub — Ứng dụng Hội viên & Cổng Quản trị
 
-`npm install`, rồi `npm run dev` để phát triển hoặc `npm run build` để tạo `dist/index.html` (một file, mở trực tiếp được).
+Ứng dụng mobile-first VinClub (React + TypeScript + Tailwind CSS + Vite + Node.js + Firebase Firestore) hỗ trợ quản lý hạng thẻ, ví số dư VNĐ, gói dự án Vinhomes/VinFast/Vinpearl/Quỹ VinGroup, CSKH 24/7 và thông báo đẩy nền (PWA Web Push).
 
-- Nội dung (tên, số dư, ảnh banner, chức năng, tin tức): `src/data/content.js`
-- Tài khoản và hạng: `member` trong `src/data/content.js`; màu và ảnh thẻ từng hạng: `src/data/tiers.js`
-- Trang Cá nhân: `src/components/ProfilePage.tsx`; các trang con: `src/components/profile/`
-- Dữ liệu mẫu của trang con: `src/data/account.ts`; trạng thái dùng chung: `src/hooks/useAccount.ts`
-- Màu và font: `@theme` trong `src/index.css`
-- Điều hướng: `handleAction` trong `src/App.jsx`
-- Chat thật: truyền `onSend(text) => Promise<string>` cho `ChatSheet`
+## Cài đặt & Chạy ứng dụng
 
-Khi chỉnh sửa: giữ nguyên bố cục, cấu trúc DOM và logic hiện có, chỉ thay đổi phần được yêu cầu.
+```bash
+npm install
+npm run dev        # Phát triển trên cổng 3000 (React + API Web Push)
+npm run typecheck  # Kiểm tra kiểu TypeScript
+npm run build      # Đóng gói production vào thư mục dist/
+npm start          # Chạy máy chủ production (server.mjs)
+```
+
+## Biến môi trường
+
+Sao chép `.env.example` thành `.env` và cấu hình các biến cần thiết khi triển khai production:
+
+- **Firebase & Maps (`VITE_*`)**: cấu hình kết nối Firebase Auth, Firestore và Google Maps.
+- **Web Push nền (server-side)**: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` để giữ cố định khóa đẩy thông báo ra màn hình khóa điện thoại sau mỗi lần khởi động lại máy chủ.
+
+## Kiểm tra tự động trên GitHub
+
+Workflow `.github/workflows/build-check.yml` tự động chạy trên nhánh `main` để kiểm tra `typecheck`, cú pháp `server.mjs`, kiểm duyệt `firestore.rules` và bản build production kèm tệp PWA (`sw.js`, `manifest.webmanifest`).

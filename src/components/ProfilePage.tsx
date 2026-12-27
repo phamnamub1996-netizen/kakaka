@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  BadgeCheck, Bell, Check, ChevronRight, Copy, CreditCard, Crown, FileBadge, FilePenLine, Gem, Headset, History,
+  BadgeCheck, Check, ChevronRight, Copy, CreditCard, Crown, FileBadge, FilePenLine, Gem, Headset, History,
   LogOut, Mail, Move3d, Settings, ShieldCheck, Ticket, UserRound, type LucideIcon,
 } from 'lucide-react';
 import { getTier } from '../data/tiers.js';
@@ -10,7 +10,7 @@ import { copyText } from '../lib/copyText.js';
 import TierBadge from './TierBadge.jsx';
 import { initials } from '../lib/format';
 import type { Account } from '../hooks/useAccount';
-import NotificationsPage from './NotificationsPage';
+import { NotificationBell } from './VinClubNotifications';
 import InboxPage from './InboxPage';
 import ContractsPage from './profile/ContractsPage';
 import HistoryPage from './profile/HistoryPage';
@@ -34,7 +34,6 @@ export type ProfileView =
   | 'withdraw'
   | 'signature'
   | 'contracts'
-  | 'notifications'
   | 'inbox'
   | 'settings'
   | 'privileges'
@@ -50,6 +49,8 @@ interface ProfilePageProps {
   onInspectCard?: () => void;
   onOpenAdmin?: () => void;
   onLogout?: () => void;
+  unreadNotifications?: number;
+  onOpenNotifications?: () => void;
 }
 
 interface MenuItem {
@@ -106,6 +107,8 @@ export default function ProfilePage({
   onInspectCard,
   onOpenAdmin,
   onLogout,
+  unreadNotifications = 0,
+  onOpenNotifications,
 }: ProfilePageProps) {
   const { member } = account;
   const tier = getTier(member.tier);
@@ -201,23 +204,13 @@ export default function ProfilePage({
               <button type="button" aria-label="Cài đặt" onClick={() => onViewChange('settings')} className={headerButton}>
                 <Settings size={22} strokeWidth={1.75} />
               </button>
-              <button
-                type="button"
-                aria-label={
-                  account.unreadNotificationCount > 0
-                    ? `Thông báo, ${account.unreadNotificationCount} chưa đọc`
-                    : 'Thông báo'
-                }
-                onClick={() => onViewChange('notifications')}
-                className={headerButton}
-              >
-                <Bell size={22} strokeWidth={1.75} />
-                {account.unreadNotificationCount > 0 && (
-                  <span className="absolute top-0.5 right-0 rounded-full bg-red-600 px-1.5 text-[10.5px] leading-[16px] font-semibold tabular-nums">
-                    {account.unreadNotificationCount}
-                  </span>
-                )}
-              </button>
+              {onOpenNotifications && (
+                <NotificationBell
+                  variant="header"
+                  unreadCount={unreadNotifications}
+                  onClick={onOpenNotifications}
+                />
+              )}
             </div>
           </header>
 
@@ -434,18 +427,6 @@ export default function ProfilePage({
           onSign={account.signContract}
           onOpenSignature={() => onViewChange('signature')}
           onNotify={onNotify}
-          onBack={back}
-        />
-      )}
-      {view === 'notifications' && (
-        <NotificationsPage
-          activeUserId={account.activeUserId}
-          messages={account.directMessages}
-          onMarkRead={account.markDirectMessageRead}
-          onMarkAllRead={() => {
-            account.markAllDirectMessagesRead('notification');
-            onNotify('Đã đánh dấu đọc tất cả thông báo');
-          }}
           onBack={back}
         />
       )}

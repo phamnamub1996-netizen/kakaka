@@ -7,6 +7,7 @@ import {
   ChevronRight,
   History,
   MailOpen,
+  Megaphone,
   MessageCircle,
   Trash2,
   UserCheck,
@@ -24,6 +25,7 @@ interface NotificationsViewProps {
   onOpenNewMemberChat?: (userId: string, notifId: string) => void;
   onApproveTx?: (userId: string, entryId: string) => void;
   onRejectTx?: (userId: string, entryId: string) => void;
+  onOpenUpcomingNotice?: () => void;
   onMarkAllRead: () => void;
   onClearRead: () => void;
   language: AppLanguage;
@@ -105,6 +107,7 @@ export function NotificationsView({
   onOpenNewMemberChat,
   onApproveTx,
   onRejectTx,
+  onOpenUpcomingNotice,
   onMarkAllRead,
   onClearRead,
   language,
@@ -166,30 +169,38 @@ export function NotificationsView({
           </p>
         </div>
 
-        {(unreadCount > 0 || readCount > 0) && (
-          <div className="flex items-center gap-2.5">
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={onMarkAllRead}
-                className="min-h-[38px] px-3 rounded-xl bg-[#252642] hover:bg-[#303256] text-xs font-semibold text-[#7D75FF] hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
-              >
-                <CheckCheck className="w-3.5 h-3.5" />
-                <span>{isVi ? 'Đọc tất cả' : 'Mark all read'}</span>
-              </button>
-            )}
-            {readCount > 0 && (
-              <button
-                type="button"
-                onClick={onClearRead}
-                className="min-h-[38px] px-3 rounded-xl bg-[#252642] hover:bg-[#303256] text-xs font-medium text-slate-400 hover:text-[#F46B5B] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{isVi ? 'Xóa đã đọc' : 'Clear read'}</span>
-              </button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenUpcomingNotice && (
+            <button
+              type="button"
+              onClick={onOpenUpcomingNotice}
+              className="min-h-[38px] px-3.5 rounded-xl bg-gradient-to-r from-[#E8C56C] via-[#F59E0B] to-[#D97706] hover:brightness-110 text-xs font-extrabold text-[#0A0A0C] inline-flex items-center gap-1.5 shadow-md transition-all cursor-pointer whitespace-nowrap touch-manipulation"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>{isVi ? 'Thông báo dự án sắp mở' : 'Upcoming Project Notice'}</span>
+            </button>
+          )}
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="min-h-[38px] px-3 rounded-xl bg-[#252642] hover:bg-[#303256] text-xs font-semibold text-[#7D75FF] hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>{isVi ? 'Đọc tất cả' : 'Mark all read'}</span>
+            </button>
+          )}
+          {readCount > 0 && (
+            <button
+              type="button"
+              onClick={onClearRead}
+              className="min-h-[38px] px-3 rounded-xl bg-[#252642] hover:bg-[#303256] text-xs font-medium text-slate-400 hover:text-[#F46B5B] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap touch-manipulation"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{isVi ? 'Xóa đã đọc' : 'Clear read'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filter Segmented Control */}
