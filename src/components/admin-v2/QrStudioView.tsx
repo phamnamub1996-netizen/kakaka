@@ -567,14 +567,29 @@ export function QrStudioView({
           height: { ideal: 1080 },
         },
       });
-    } catch {
+    } catch (err) {
       if (runId !== cameraRunIdRef.current) return;
+      const reason = err instanceof Error ? err.name : '';
       setCameraLiveAvailable(false);
-      setCameraStatus(
-        isVi
-          ? 'Không mở được camera trực tiếp. Hãy bấm Chụp ảnh mã QR.'
-          : 'Could not open live camera. Use Take QR Photo below.',
-      );
+      if (reason === 'NotAllowedError') {
+        setCameraStatus(
+          isVi
+            ? 'Camera đang bị chặn. Hãy cho phép camera trong cài đặt trình duyệt rồi bấm Thử lại camera, hoặc chụp ảnh mã QR.'
+            : 'Camera is blocked. Allow it in your browser settings and retry, or take a photo.',
+        );
+      } else if (reason === 'NotReadableError') {
+        setCameraStatus(
+          isVi
+            ? 'Camera đang được ứng dụng khác dùng. Hãy đóng ứng dụng đó rồi bấm Thử lại camera.'
+            : 'Another app is using the camera. Close it, then retry.',
+        );
+      } else {
+        setCameraStatus(
+          isVi
+            ? 'Không mở được camera. Hãy bấm Thử lại camera, hoặc chụp ảnh mã QR.'
+            : 'Could not open the camera. Retry, or take a photo of the QR code.',
+        );
+      }
       return;
     }
 
@@ -600,6 +615,8 @@ export function QrStudioView({
 
     let lastSeen = '';
     let hits = 0;
+    // Alternate with a larger size so small or distant codes are readable too.
+    let useLargeScan = false;
 
     const tick = () => {
       if (runId !== cameraRunIdRef.current) return;
@@ -607,7 +624,8 @@ export function QrStudioView({
       if (v && v.videoWidth > 0 && v.videoHeight > 0) {
         const frame = makeCanvas(v.videoWidth, v.videoHeight);
         frame.getContext('2d')?.drawImage(v, 0, 0);
-        const found = scanQrFromSource(frame, [800]);
+        const found = scanQrFromSource(frame, [useLargeScan ? 1600 : 800]);
+        useLargeScan = !useLargeScan;
         if (found && found.data) {
           hits = found.data === lastSeen ? hits + 1 : 1;
           lastSeen = found.data;
@@ -2191,6 +2209,16 @@ export function QrStudioView({
             </p>
 
             <div className="relative z-10 grid grid-cols-2 gap-2 w-full max-w-md mx-auto px-4 pt-3 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] lg:max-w-none lg:p-0">
+              {!cameraLiveAvailable && Boolean(navigator.mediaDevices?.getUserMedia) && (
+                <button
+                  type="button"
+                  onClick={() => void openCameraScanner()}
+                  className="col-span-2 min-h-[48px] lg:min-h-[44px] px-3 rounded-xl border border-white/20 bg-transparent hover:bg-white/10 text-white text-sm lg:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                  <span>{isVi ? 'Thử lại camera' : 'Retry camera'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => cameraCaptureInputRef.current?.click()}
