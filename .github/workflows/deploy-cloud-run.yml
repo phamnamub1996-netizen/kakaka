@@ -118,8 +118,10 @@ jobs:
   deploy_cloud_run:
     name: Build Container & Deploy Cloud Run
     needs: verify_and_build
+    # Push: skip deploy until the GCP repository variables are set. Manual runs still fail loudly in the validate step.
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      vars.GCP_PROJECT_ID != '' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '') ||
       (github.event_name == 'workflow_dispatch' && inputs.deploy_cloud_run)
     runs-on: ubuntu-latest
     outputs:
