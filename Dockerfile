@@ -4,12 +4,12 @@ FROM node:24-slim AS base
 WORKDIR /app
 
 FROM base AS prod-deps
-COPY package.json ./
-RUN npm install --omit=dev --legacy-peer-deps && npm cache clean --force
+COPY package.json package-lock.json* ./
+RUN if [ -f package-lock.json ]; then npm ci --omit=dev --legacy-peer-deps; else npm install --omit=dev --legacy-peer-deps; fi && npm cache clean --force
 
 FROM base AS builder
-COPY package.json ./
-RUN npm install --legacy-peer-deps
+COPY package.json package-lock.json* ./
+RUN if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm install --legacy-peer-deps; fi
 COPY . .
 
 # Public build-time Firebase & Maps keys (injected by CI/CD or Cloud Build, never hardcoded)

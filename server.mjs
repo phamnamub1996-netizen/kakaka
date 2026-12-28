@@ -64,24 +64,29 @@ const MIME_TYPES = {
 };
 
 let firebaseConfig = {
-  projectId: process.env.GOOGLE_CLOUD_PROJECT || 'spherical-perigee-z3zd3',
-  firestoreDatabaseId:
-    process.env.FIRESTORE_DATABASE_ID ||
-    'ai-studio-remixgiaodienmob-a608df29-c964-4ea6-a13b-ee982f71bc87',
-  apiKey: process.env.VITE_FIREBASE_API_KEY || '',
+  projectId: (process.env.GOOGLE_CLOUD_PROJECT || '').trim(),
+  firestoreDatabaseId: (process.env.FIRESTORE_DATABASE_ID || '').trim(),
+  apiKey: (process.env.VITE_FIREBASE_API_KEY || '').trim(),
 };
 try {
   const rawCfg = fs.readFileSync(FIREBASE_CONFIG_FILE, 'utf8');
   const parsedCfg = JSON.parse(rawCfg);
-  if (parsedCfg?.projectId) firebaseConfig.projectId = parsedCfg.projectId;
-  if (parsedCfg?.firestoreDatabaseId) {
+  if (!firebaseConfig.projectId && parsedCfg?.projectId) {
+    firebaseConfig.projectId = parsedCfg.projectId;
+  }
+  if (!firebaseConfig.firestoreDatabaseId && parsedCfg?.firestoreDatabaseId) {
     firebaseConfig.firestoreDatabaseId = parsedCfg.firestoreDatabaseId;
   }
-  if (parsedCfg?.apiKey) {
+  if (!firebaseConfig.apiKey && parsedCfg?.apiKey) {
     firebaseConfig.apiKey = parsedCfg.apiKey;
   }
 } catch {
   // Dùng cấu hình mặc định nếu không tìm thấy file
+}
+if (!firebaseConfig.projectId) firebaseConfig.projectId = 'spherical-perigee-z3zd3';
+if (!firebaseConfig.firestoreDatabaseId) {
+  firebaseConfig.firestoreDatabaseId =
+    'ai-studio-remixgiaodienmob-a608df29-c964-4ea6-a13b-ee982f71bc87';
 }
 
 /* ============================================================================

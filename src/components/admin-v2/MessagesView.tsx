@@ -36,6 +36,8 @@ interface MessagesViewProps {
     conversationId: string,
     payload: { text?: string; imageUrl?: string },
   ) => void;
+  onDeleteMessage?: (conversationId: string, messageId: string) => Promise<void> | void;
+  onClearConversation?: (conversationId: string) => Promise<void> | void;
   quickTemplates: string[];
   onUpdateQuickTemplates: (next: string[]) => void;
   customerQuickTemplates: string[];
@@ -89,6 +91,8 @@ export function MessagesView({
   onSelectConversation,
   onBackToList,
   onSendMessage,
+  onDeleteMessage,
+  onClearConversation,
   quickTemplates,
   onUpdateQuickTemplates,
   customerQuickTemplates,
@@ -146,6 +150,11 @@ export function MessagesView({
   const [broadcastBusy, setBroadcastBusy] = useState(false);
   const [deleteTargetConv, setDeleteTargetConv] = useState<ChatConversation | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
+  const [confirmClearThread, setConfirmClearThread] = useState(false);
+  const [clearingThread, setClearingThread] = useState(false);
+  const [viewportBox, setViewportBox] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -222,9 +231,38 @@ export function MessagesView({
   }, [openProfileRequest, activeConversationId, onConsumeProfileRequest]);
 
   useEffect(() => {
+    setConfirmDeleteMsgId(null);
+    setConfirmClearThread(false);
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    if (!activeConversationId || viewingProfile) {
+      setViewportBox(null);
+      return undefined;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const syncViewport = () => {
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      setViewportBox({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.max(240, Math.round(vv.height)),
+        keyboardOpen,
+      });
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, [activeConversationId, viewingProfile]);
+
+  useEffect(() => {
     if (!activeConversation || viewingProfile) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeConversation?.id, activeConversation?.messages.length, viewingProfile]);
+    messagesEndRef.current?.scrollIntoView({ behavior: viewportBox?.keyboardOpen ? 'auto' : 'smooth' });
+  }, [activeConversation?.id, activeConversation?.messages.length, viewingProfile, viewportBox?.height]);
 
   useEffect(() => {
     if (editingTemplatesOpen) {
@@ -604,12 +642,17 @@ export function MessagesView({
         <div
           data-sync-hook="chat"
           data-user-code={activeConversation.profile.userCode}
-          className="fixed inset-0 z-50 flex flex-col bg-[#191930] animate-fade-in"
+          style={
+            viewportBox
+              ? { top: `${viewportBox.top}px`, height: `${viewportBox.height}px`, bottom: 'auto' }
+              : undefined
+          }
+          className="fixed inset-x-0 top-0 bottom-0 z-50 flex flex-col bg-[#191930] animate-fade-in"
           role="dialog"
           aria-modal="true"
           aria-label={activeConversation.userName}
         >
-          <header className="px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 bg-[#20213B] border-b border-white/8 flex items-center justify-between gap-3 shrink-0">
+          <header className="px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 bg-[#20213B] border-b border-white/8 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -675,14 +718,27 @@ export function MessagesView({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setViewingProfile(true)}
-              className="h-9 px-3 rounded-xl bg-[#2B2D4E] hover:bg-[#584CF4] text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <UserRound className="w-3.5 h-3.5" />
-              <span>{isVi ? 'Hồ sơ' : 'Profile'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onClearConversation && activeConversation.messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearThread(true)}
+                  aria-label={isVi ? 'Xóa toàn bộ cuộc trò chuyện' : 'Clear conversation'}
+                  title={isVi ? 'Xóa toàn bộ cuộc trò chuyện' : 'Clear conversation'}
+                  className="h-9 w-9 rounded-xl bg-[#2B2D4E] hover:bg-[#F46B5B]/20 text-slate-300 hover:text-[#F46B5B] flex items-center justify-center cursor-pointer transition-colors touch-manipulation"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewingProfile(true)}
+                className="h-9 px-3 rounded-xl bg-[#2B2D4E] hover:bg-[#584CF4] text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <UserRound className="w-3.5 h-3.5" />
+                <span>{isVi ? 'Hồ sơ' : 'Profile'}</span>
+              </button>
+            </div>
           </header>
 
           {/* Messages Feed */}
@@ -703,10 +759,54 @@ export function MessagesView({
                       : msg.imageUrl
                         ? [msg.imageUrl]
                         : [];
+                  const isConfirmingDelete = confirmDeleteMsgId === msg.id;
+                  const isDeletingThis = deletingMsgId === msg.id;
+                  const deleteAction = onDeleteMessage ? (
+                    isConfirmingDelete ? (
+                      <div className="flex items-center gap-1 shrink-0 mb-1">
+                        <button
+                          type="button"
+                          disabled={isDeletingThis}
+                          onClick={async () => {
+                            setDeletingMsgId(msg.id);
+                            try {
+                              await onDeleteMessage(activeConversation.id, msg.id);
+                            } finally {
+                              setDeletingMsgId(null);
+                              setConfirmDeleteMsgId(null);
+                            }
+                          }}
+                          className="h-7 px-2 rounded-lg bg-[#F46B5B] hover:bg-[#FF7D6E] text-[10px] font-bold text-white cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 touch-manipulation"
+                        >
+                          {isDeletingThis && <Loader2 className="w-3 h-3 animate-spin" />}
+                          <span>{isVi ? 'Xóa' : 'Delete'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingThis}
+                          onClick={() => setConfirmDeleteMsgId(null)}
+                          className="h-7 px-2 rounded-lg bg-[#2B2D4E] hover:bg-[#383A64] text-[10px] font-semibold text-slate-200 cursor-pointer touch-manipulation"
+                        >
+                          {isVi ? 'Hủy' : 'No'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteMsgId(msg.id)}
+                        aria-label={isVi ? 'Xóa tin nhắn này' : 'Delete this message'}
+                        title={isVi ? 'Xóa tin nhắn (đồng bộ tới hội viên)' : 'Delete message'}
+                        className="w-7 h-7 rounded-full bg-[#242642]/80 hover:bg-[#F46B5B]/20 text-slate-400 hover:text-[#F46B5B] flex items-center justify-center shrink-0 mb-1 opacity-75 sm:opacity-0 sm:group-hover/msg:opacity-100 focus:opacity-100 transition-opacity cursor-pointer touch-manipulation"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )
+                  ) : null;
+
                   return (
                     <div
                       key={msg.id}
-                      className={`flex items-end gap-2.5 ${
+                      className={`group/msg flex items-end gap-2 ${
                         isAdmin ? 'justify-end' : 'justify-start'
                       }`}
                     >
@@ -739,8 +839,10 @@ export function MessagesView({
                         </button>
                       )}
 
+                      {isAdmin && deleteAction}
+
                       <div
-                        className={`max-w-[82%] sm:max-w-[68%] rounded-[20px] px-3.5 py-2.5 space-y-2 ${
+                        className={`max-w-[78%] sm:max-w-[66%] rounded-[20px] px-3.5 py-2.5 space-y-2 ${
                           isAdmin
                             ? 'bg-[#584CF4] text-white rounded-br-md'
                             : 'bg-[#27294A] text-slate-100 rounded-bl-md'
@@ -781,6 +883,8 @@ export function MessagesView({
                           {isAdmin && <CheckCheck className="w-3 h-3 ml-0.5" />}
                         </div>
                       </div>
+
+                      {!isAdmin && deleteAction}
 
                       {isAdmin && (
                         <img
@@ -856,7 +960,9 @@ export function MessagesView({
           {/* Composer Bar */}
           <form
             onSubmit={handleSubmitMessage}
-            className="px-3 sm:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#20213B] border-t border-white/8 shrink-0"
+            className={`px-3 sm:px-6 pt-2.5 bg-[#20213B] border-t border-white/8 shrink-0 ${
+              viewportBox?.keyboardOpen ? 'pb-2' : 'pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+            }`}
           >
             <div className="max-w-4xl mx-auto flex items-end gap-2">
               <input
@@ -897,7 +1003,7 @@ export function MessagesView({
               <textarea
                 ref={textareaRef}
                 rows={1}
-                enterKeyHint="enter"
+                enterKeyHint="send"
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 onKeyDown={(e) => {
@@ -911,7 +1017,8 @@ export function MessagesView({
                     ? `Nhắn cho ${activeConversation.userName}...`
                     : `Message ${activeConversation.userName}...`
                 }
-                className="flex-1 min-w-0 min-h-[46px] max-h-[132px] py-3 px-4 rounded-2xl bg-[#191930] text-sm leading-5 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#584CF4] resize-none overflow-y-auto"
+                style={{ colorScheme: 'dark', WebkitTextFillColor: '#FFFFFF' }}
+                className="flex-1 min-w-0 min-h-[46px] max-h-[132px] py-3 px-4 rounded-2xl bg-[#191930] text-[16px] leading-5 text-white caret-[#8E86FF] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#584CF4] resize-none overflow-y-auto"
               />
 
               <button
@@ -1286,6 +1393,75 @@ export function MessagesView({
                     : isVi
                       ? 'Xác nhận xóa'
                       : 'Delete User'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Confirm Clear Conversation Modal */}
+      {confirmClearThread && activeConversation && onClearConversation && (
+        <div
+          className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isVi ? 'Xác nhận xóa cuộc trò chuyện' : 'Confirm clear conversation'}
+          onClick={() => {
+            if (!clearingThread) setConfirmClearThread(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-[24px] bg-[#21223B] border border-[#F46B5B]/35 p-5 space-y-4 shadow-2xl animate-scale-up"
+          >
+            <div className="flex items-start gap-3">
+              <span className="w-11 h-11 rounded-2xl bg-[#F46B5B]/20 text-[#F46B5B] flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-white">
+                  {isVi ? 'Xóa toàn bộ cuộc trò chuyện?' : 'Clear entire conversation?'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  {isVi
+                    ? `Tất cả ${activeConversation.messages.length} tin nhắn với ${activeConversation.userName} sẽ bị xóa trên cả màn hình Admin và phía hội viên.`
+                    : `All ${activeConversation.messages.length} messages with ${activeConversation.userName} will be removed for both Admin and member.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={clearingThread}
+                onClick={() => setConfirmClearThread(false)}
+                className="min-h-[44px] rounded-xl bg-[#2B2D4E] hover:bg-[#383B66] text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                {isVi ? 'Hủy' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={clearingThread}
+                onClick={async () => {
+                  setClearingThread(true);
+                  try {
+                    await onClearConversation(activeConversation.id);
+                    setConfirmClearThread(false);
+                  } finally {
+                    setClearingThread(false);
+                  }
+                }}
+                className="min-h-[44px] rounded-xl bg-[#F46B5B] hover:bg-[#FF7D6E] text-xs font-bold text-white cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+              >
+                {clearingThread && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {clearingThread
+                    ? isVi
+                      ? 'Đang xóa...'
+                      : 'Clearing...'
+                    : isVi
+                      ? 'Xóa tất cả'
+                      : 'Clear All'}
                 </span>
               </button>
             </div>

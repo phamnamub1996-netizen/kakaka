@@ -30,10 +30,6 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
     () => items.filter((item) => !item.opensChat),
     [items],
   );
-  const cskhItem = useMemo(
-    () => items.find((item) => item.opensChat) ?? null,
-    [items],
-  );
 
   const filteredHomeArticles = useMemo(() => {
     if (activeCategory === 'all') return articleItems;
@@ -268,32 +264,6 @@ export default function NewsCarousel({ items, onOpenBrand, onOpenChat }) {
             );
           })}
         </ul>
-      )}
-
-      {/* Banner gọn Trợ lý CSKH 24/7 */}
-      {cskhItem && (
-        <div className="mt-2 px-4 sm:px-6">
-          <button
-            type="button"
-            onClick={() => handleOpenItem(cskhItem)}
-            className="flex w-full items-center gap-3 rounded-2xl border border-brand/15 bg-gradient-to-r from-white via-mint/35 to-white px-3 py-2.5 text-left shadow-xs transition hover:border-brand/30 active:scale-[0.99]"
-          >
-            <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-white ring-1 ring-brand/12">
-              <CskhRobot className="size-11" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="inline-block size-2 rounded-full bg-emerald-500" />
-                <span className="text-[11px] font-bold text-brand">CSKH VinClub 24/7</span>
-              </div>
-              <p className="truncate text-[13.5px] font-semibold text-ink">{cskhItem.title}</p>
-            </div>
-            <span className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-brand px-3 text-[12px] font-semibold text-white">
-              <Headset size={13} />
-              <span>Chat ngay</span>
-            </span>
-          </button>
-        </div>
       )}
 
       {/* Trình đọc bài viết chi tiết */}

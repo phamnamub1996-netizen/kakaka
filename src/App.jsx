@@ -477,6 +477,18 @@ export default function App() {
     }
 
     const adminMsgs = account.cskhMessages.filter((m) => m.from === 'admin');
+    const currentAdminIds = new Set(adminMsgs.map((m) => m.id));
+    let removedSeenCount = 0;
+    for (const id of Array.from(seenAdminMsgIdsRef.current)) {
+      if (!currentAdminIds.has(id)) {
+        seenAdminMsgIdsRef.current.delete(id);
+        removedSeenCount += 1;
+      }
+    }
+    if (removedSeenCount > 0) {
+      setMemberCskhUnread((prev) => (chatOpen ? 0 : Math.min(prev, adminMsgs.length)));
+    }
+
     const newlyArrived = adminMsgs.filter((m) => !seenAdminMsgIdsRef.current.has(m.id));
     if (newlyArrived.length === 0) return;
 

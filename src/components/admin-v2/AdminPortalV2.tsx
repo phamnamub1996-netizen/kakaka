@@ -883,6 +883,24 @@ export default function AdminPortalV2({
     }
   };
 
+  const handleDeleteChatMessage = async (conversationId: string, messageId: string) => {
+    const res = await admin.deleteAdminCskhMessage(conversationId, messageId);
+    if (!res.ok) {
+      onNotify(res.error || 'Không thể xóa tin nhắn. Vui lòng thử lại.');
+      return;
+    }
+    onNotify('Đã xóa tin nhắn và đồng bộ tới hội viên');
+  };
+
+  const handleClearChatThread = async (conversationId: string) => {
+    const res = await admin.clearAdminCskhThread(conversationId);
+    if (!res.ok) {
+      onNotify(res.error || 'Không thể xóa toàn bộ cuộc trò chuyện.');
+      return;
+    }
+    onNotify('Đã xóa toàn bộ cuộc trò chuyện và đồng bộ tới hội viên');
+  };
+
   const handleAdjustBalance = async (
     userId: string,
     deltaVnd: number,
@@ -1647,6 +1665,8 @@ export default function AdminPortalV2({
               onSelectConversation={handleSelectConversation}
               onBackToList={() => setActiveConversationId(null)}
               onSendMessage={handleSendMessage}
+              onDeleteMessage={handleDeleteChatMessage}
+              onClearConversation={handleClearChatThread}
               quickTemplates={admin.adminCskhQuickReplies}
               onUpdateQuickTemplates={(next) => {
                 admin.updateAdminCskhQuickReplies(next);

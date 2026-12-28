@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "start": "tsx server.mjs",
     "typecheck": "tsc",
+    "lint": "eslint firestore.rules",
     "db:migrate:safe": "tsx src/db/migrate.ts"
   },
   "dependencies": {

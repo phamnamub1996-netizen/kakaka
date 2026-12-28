@@ -1128,6 +1128,37 @@ export async function createCskhMessageDoc(uid: string, msg: CskhChatMessage): P
   }
 }
 
+export async function deleteCskhMessageDoc(uid: string, messageId: string): Promise<void> {
+  const cleanId = sanitizeId(messageId, 'cskh');
+  const path = `users/${uid}/cskhMessages/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'cskhMessages', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearCskhConversationDocs(uid: string): Promise<number> {
+  const colRef = collection(db, 'users', uid, 'cskhMessages');
+  let deleted = 0;
+  try {
+    while (true) {
+      const snap = await getDocs(query(colRef, limit(400)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      for (const docSnap of snap.docs) {
+        batch.delete(docSnap.ref);
+      }
+      await batch.commit();
+      deleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    return deleted;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${uid}/cskhMessages`);
+  }
+}
+
 export async function upsertProjectStatusDoc(projectId: string, isOpen: boolean): Promise<void> {
   const cleanId = sanitizeId(projectId, 'proj');
   const path = `projectStatuses/${cleanId}`;

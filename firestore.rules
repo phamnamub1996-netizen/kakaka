@@ -1386,7 +1386,8 @@ service cloud.firestore {
             (isOwner(userId) && request.resource.data.from == 'user')
           );
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(messageId) && isAdmin();
       }
 
       // 2e. Lucky Wheel Daily State (Server-authoritative via Firebase Admin SDK)

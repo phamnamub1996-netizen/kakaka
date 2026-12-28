@@ -20,5 +20,26 @@ tiers-preview.png
 coverage/
 *.log
 npm-debug.log*
+*.tsbuildinfo
+*.tmp
+*.bak
+*.orig
 .DS_Store
 Thumbs.db
+
+# Lockfile không dùng (dự án dùng npm)
+bun.lock
+bun.lockb
+
+# Khóa bí mật & chứng chỉ (không bao giờ commit)
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+service-account*.json
+*credentials*.json
+firebase-adminsdk*.json
+
+# Binary tải tạm khi chạy CI migration
+cloud-sql-proxy

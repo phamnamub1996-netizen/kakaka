@@ -1,0 +1,41 @@
+# Version control & CI
+.git
+.github
+.gitignore
+.gcloudignore
+
+# Platform / runtime scratch
+.aistudio
+.data
+dist
+node_modules
+coverage
+.vite
+
+# Environment & secrets (never bake into images)
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+service-account*.json
+*credentials*.json
+firebase-adminsdk*.json
+cloud-sql-proxy
+
+# Logs, caches, temp & unused lockfiles
+*.log
+*.tsbuildinfo
+*.tmp
+*.bak
+*.orig
+bun.lock
+bun.lockb
+.DS_Store
+Thumbs.db
+vinclub-preview.html
+tiers-preview.png

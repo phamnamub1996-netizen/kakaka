@@ -1,0 +1,7 @@
+{
+  "firestore": {
+    "database": "ai-studio-remixgiaodienmob-a608df29-c964-4ea6-a13b-ee982f71bc87",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

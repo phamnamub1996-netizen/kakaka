@@ -54,6 +54,7 @@ import {
   adminUpdateUserTierDoc,
   checkIsAdminDoc,
   checkProjectsSeedInitialized,
+  clearCskhConversationDocs,
   createAdminAuditLogDoc,
   createCskhMessageDoc,
   createDirectMessageDoc,
@@ -61,6 +62,7 @@ import {
   createPointTransactionDoc,
   createProjectDoc,
   cskhQuickRepliesDocRef,
+  deleteCskhMessageDoc,
   deleteProjectDoc,
   ensureFirebaseUserProfile,
   firestoreDocToAdminAuditLog,
@@ -1356,15 +1358,40 @@ export function useAccount() {
         onSnapshot(
           query(userCskhCollection(targetUid), orderBy('createdAt', 'desc'), limit(1)),
           (snap) => {
-            if (snap.empty) return;
+            if (snap.empty) {
+              commitShared((prev) => {
+                const hasAny = prev.cskhMessages.some((m) => m.userId === targetUid);
+                if (!hasAny && (prev.cskhUnreadByAdmin[targetUid] ?? 0) === 0) return prev;
+                return {
+                  ...prev,
+                  cskhMessages: prev.cskhMessages.filter((m) => m.userId !== targetUid),
+                  cskhUnreadByAdmin: {
+                    ...prev.cskhUnreadByAdmin,
+                    [targetUid]: 0,
+                  },
+                };
+              });
+              return;
+            }
             const latestMsg = firestoreDocToCskhMessage(
               snap.docs[0].id,
               snap.docs[0].data() as Record<string, unknown>,
             );
             commitShared((prev) => {
               const prevForUid = prev.cskhMessages.filter((m) => m.userId === targetUid);
+              const lastLocal = prevForUid[prevForUid.length - 1];
               const alreadyExists = prevForUid.some((m) => m.id === latestMsg.id);
-              if (alreadyExists) return prev;
+              // Nếu tin mới nhất trên server đã lùi về 1 tin cũ hơn local (do admin xóa tin mới nhất), bỏ các tin mới hơn
+              if (alreadyExists) {
+                if (!lastLocal || lastLocal.id === latestMsg.id) return prev;
+                const keepOlder = prevForUid.filter((m) => m.timestamp <= latestMsg.timestamp);
+                if (keepOlder.length === prevForUid.length) return prev;
+                const others = prev.cskhMessages.filter((m) => m.userId !== targetUid);
+                return {
+                  ...prev,
+                  cskhMessages: [...others, ...keepOlder].sort((a, b) => a.timestamp - b.timestamp),
+                };
+              }
               const isFreshUserMsg = prevForUid.length > 0 && latestMsg.from === 'user';
               return {
                 ...prev,
@@ -5423,6 +5450,72 @@ export function useAccount() {
             url: '/?open=cskh',
           });
         }
+      },
+
+      deleteAdminCskhMessage: async (
+        userId: string,
+        messageId: string,
+      ): Promise<{ ok: boolean; error?: string }> => {
+        if (!userId || !messageId) return { ok: false, error: 'Thiếu thông tin tin nhắn.' };
+        commitShared((prev) => {
+          const remaining = prev.cskhMessages.filter(
+            (m) => !(m.userId === userId && m.id === messageId),
+          );
+          const remainingUserCount = remaining.filter(
+            (m) => m.userId === userId && m.from === 'user',
+          ).length;
+          const prevUnread = prev.cskhUnreadByAdmin[userId] ?? 0;
+          return {
+            ...prev,
+            cskhMessages: remaining,
+            cskhUnreadByAdmin: {
+              ...prev.cskhUnreadByAdmin,
+              [userId]: Math.min(prevUnread, remainingUserCount),
+            },
+          };
+        });
+        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+          try {
+            await deleteCskhMessageDoc(userId, messageId);
+          } catch (error) {
+            return {
+              ok: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể xóa tin nhắn trên Firestore. Kiểm tra quyền firestore.rules.',
+            };
+          }
+        }
+        return { ok: true };
+      },
+
+      clearAdminCskhThread: async (
+        userId: string,
+      ): Promise<{ ok: boolean; error?: string }> => {
+        if (!userId) return { ok: false, error: 'Thiếu mã hội viên.' };
+        commitShared((prev) => ({
+          ...prev,
+          cskhMessages: prev.cskhMessages.filter((m) => m.userId !== userId),
+          cskhUnreadByAdmin: {
+            ...prev.cskhUnreadByAdmin,
+            [userId]: 0,
+          },
+        }));
+        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
+          try {
+            await clearCskhConversationDocs(userId);
+          } catch (error) {
+            return {
+              ok: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Không thể xóa toàn bộ cuộc trò chuyện trên Firestore.',
+            };
+          }
+        }
+        return { ok: true };
       },
 
       markAdminThreadRead: (userId: string) =>
