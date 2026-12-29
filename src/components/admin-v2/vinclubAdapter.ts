@@ -260,7 +260,7 @@ export function mapUserToConversation(
   nowMs: number = Date.now(),
 ): ChatConversation {
   const userMsgs = allCskhMessages
-    .filter((m) => m.userId === user.id)
+    .filter((m) => m.userId === user.id && !(m.from === 'user' && m.delivery))
     .sort((a, b) => a.timestamp - b.timestamp);
 
   const mappedMessages: ChatMessage[] = userMsgs.map((m) => ({
@@ -271,6 +271,7 @@ export function mapUserToConversation(
     images: m.images,
     timestamp: m.timeLabel || new Date(m.timestamp).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
     createdAt: m.timestamp,
+    delivery: m.delivery,
   }));
 
   const primaryCard = getPrimaryCard(user);

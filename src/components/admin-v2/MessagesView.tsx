@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  AlertCircle,
   CheckCheck,
   ChevronRight,
   ImagePlus,
@@ -36,6 +37,7 @@ interface MessagesViewProps {
     conversationId: string,
     payload: { text?: string; imageUrl?: string },
   ) => void;
+  onRetryMessage?: (conversationId: string, messageId: string) => void;
   onDeleteMessage?: (conversationId: string, messageId: string) => Promise<void> | void;
   onClearConversation?: (conversationId: string) => Promise<void> | void;
   quickTemplates: string[];
@@ -91,6 +93,7 @@ export function MessagesView({
   onSelectConversation,
   onBackToList,
   onSendMessage,
+  onRetryMessage,
   onDeleteMessage,
   onClearConversation,
   quickTemplates,
@@ -259,10 +262,25 @@ export function MessagesView({
     };
   }, [activeConversationId, viewingProfile]);
 
+  // Phòng đang mở trên màn hình thì tin mới đến được tính là đã đọc.
+  const activeUnread = activeConversation?.unreadCount ?? 0;
+  useEffect(() => {
+    if (!activeConversationId || viewingProfile || activeUnread <= 0) return undefined;
+    const markRead = () => {
+      if (document.visibilityState === 'visible') onSelectConversation(activeConversationId);
+    };
+    markRead();
+    document.addEventListener('visibilitychange', markRead);
+    return () => document.removeEventListener('visibilitychange', markRead);
+  }, [activeConversationId, activeUnread, viewingProfile]);
+
+  // Theo id tin cuối (không theo số lượng) vì mỗi phòng chỉ giữ 50 tin mới nhất.
+  const lastMessageId = activeConversation?.messages[activeConversation.messages.length - 1]?.id;
+
   useEffect(() => {
     if (!activeConversation || viewingProfile) return;
     messagesEndRef.current?.scrollIntoView({ behavior: viewportBox?.keyboardOpen ? 'auto' : 'smooth' });
-  }, [activeConversation?.id, activeConversation?.messages.length, viewingProfile, viewportBox?.height]);
+  }, [activeConversation?.id, lastMessageId, viewingProfile, viewportBox?.height]);
 
   useEffect(() => {
     if (editingTemplatesOpen) {
@@ -880,8 +898,30 @@ export function MessagesView({
                           <span>{isAdmin ? ADMIN_NAME : activeConversation.userName}</span>
                           <span>·</span>
                           <span>{msg.timestamp}</span>
-                          {isAdmin && <CheckCheck className="w-3 h-3 ml-0.5" />}
+                          {isAdmin && msg.delivery === 'sending' && (
+                            <Loader2
+                              className="w-3 h-3 ml-0.5 animate-spin"
+                              aria-label={isVi ? 'Đang gửi' : 'Sending'}
+                            />
+                          )}
+                          {isAdmin && !msg.delivery && (
+                            <CheckCheck
+                              className="w-3 h-3 ml-0.5"
+                              aria-label={isVi ? 'Đã gửi' : 'Sent'}
+                            />
+                          )}
                         </div>
+
+                        {isAdmin && msg.delivery === 'failed' && (
+                          <button
+                            type="button"
+                            onClick={() => onRetryMessage?.(activeConversation.id, msg.id)}
+                            className="flex w-full items-center justify-end gap-1 text-[11px] font-semibold text-[#FFD1CB] cursor-pointer touch-manipulation"
+                          >
+                            <AlertCircle className="w-3 h-3" />
+                            <span>{isVi ? 'Chưa gửi được · Gửi lại' : 'Not sent · Retry'}</span>
+                          </button>
+                        )}
                       </div>
 
                       {!isAdmin && deleteAction}
@@ -1004,6 +1044,7 @@ export function MessagesView({
                 ref={textareaRef}
                 rows={1}
                 enterKeyHint="send"
+                maxLength={2000}
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
                 onKeyDown={(e) => {

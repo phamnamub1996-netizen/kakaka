@@ -1247,6 +1247,7 @@ export default function App() {
               liveMessages={account.cskhMessages}
               quickQuestions={account.cskhQuickReplies}
               onSendLiveMessage={({ text, images }) => account.sendCskhMessage(text, images)}
+              onRetryLiveMessage={account.retryCskhMessage}
             />
           )}
           {walletOpen && (

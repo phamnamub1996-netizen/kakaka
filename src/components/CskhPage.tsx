@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { CheckCheck, ChevronLeft, ImagePlus, SendHorizontal, X } from 'lucide-react';
+import { AlertCircle, CheckCheck, ChevronLeft, ImagePlus, SendHorizontal, X } from 'lucide-react';
 import { compressProjectImage } from '../lib/imageCompress';
 import type { CskhChatImage, CskhChatMessage } from '../types';
 
@@ -29,6 +29,7 @@ interface ChatMessage {
   images?: ChatImage[];
   time: string;
   timestamp?: number;
+  delivery?: CskhChatMessage['delivery'];
 }
 
 export interface CskhSendPayload {
@@ -44,10 +45,12 @@ interface CskhPageProps {
   liveMessages?: CskhChatMessage[];
   quickQuestions?: string[];
   onSendLiveMessage?: (payload: { text: string; images: CskhChatImage[] }) => void;
+  onRetryLiveMessage?: (messageId: string) => void;
   onSend?: (payload: CskhSendPayload) => Promise<string>;
 }
 
 const MAX_IMAGES = 3;
+const MAX_IMAGE_CHARS = 240_000;
 const GROUP_GAP_MS = 5 * 60 * 1000;
 const GREETING = 'Xin chào! CSKH VinClub trực tuyến 24/7 sẵn sàng hỗ trợ bạn ngay.';
 const DEFAULT_QUICK_QUESTIONS = ['Nạp tiền VNĐ', 'Rút tiền VNĐ', 'Gặp tư vấn viên'];
@@ -98,6 +101,7 @@ export default function CskhPage({
   liveMessages,
   quickQuestions,
   onSendLiveMessage,
+  onRetryLiveMessage,
   onSend,
 }: CskhPageProps) {
   const activeQuickQuestions =
@@ -140,6 +144,7 @@ export default function CskhPage({
         images: m.images,
         time: m.timeLabel,
         timestamp: m.timestamp,
+        delivery: m.delivery,
       }));
     }
     return [
@@ -333,7 +338,9 @@ export default function CskhPage({
             });
             return compressed.dataUrl;
           } catch {
-            return readFileAsDataUrl(file);
+            const raw = await readFileAsDataUrl(file);
+            if (raw.length > MAX_IMAGE_CHARS) throw new Error('Ảnh vượt dung lượng cho phép');
+            return raw;
           }
         }),
       );
@@ -351,7 +358,7 @@ export default function CskhPage({
         setUploadError('');
       }
     } catch {
-      setUploadError('Không thể đọc hình ảnh vừa chọn.');
+      setUploadError('Không thể đọc hình ảnh vừa chọn hoặc ảnh quá lớn.');
     }
   };
 
@@ -653,10 +660,27 @@ export default function CskhPage({
                       </span>
                     )}
 
-                    {showSentReceipt && !showExactTime && (
+                    {isUser && message.delivery === 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => onRetryLiveMessage?.(String(message.id))}
+                        className="mt-1 flex items-center gap-1 self-end pr-1 text-[11px] font-semibold text-red-600"
+                      >
+                        <AlertCircle size={13} strokeWidth={2.2} />
+                        <span>Chưa gửi được · Gửi lại</span>
+                      </button>
+                    )}
+
+                    {isUser && message.delivery === 'sending' && (
+                      <span className="mt-1 self-end pr-1 text-[11px] font-medium text-[#65676B]">
+                        Đang gửi…
+                      </span>
+                    )}
+
+                    {showSentReceipt && !message.delivery && !showExactTime && (
                       <span className="mt-1 flex items-center justify-end gap-1 pr-1 text-[11px] font-medium text-[#65676B]">
                         <CheckCheck size={13} strokeWidth={2.2} className="text-[#0084FF]" />
-                        <span>Đã gửi</span>
+                        <span>Đã gửi{message.time ? ` · ${message.time}` : ''}</span>
                       </span>
                     )}
                   </li>
@@ -784,6 +808,7 @@ export default function CskhPage({
               ref={textareaRef}
               rows={1}
               enterKeyHint="send"
+              maxLength={2000}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleComposerKeyDown}
