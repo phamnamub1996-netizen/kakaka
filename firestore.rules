@@ -793,6 +793,7 @@ service cloud.firestore {
       let durMin = p.get('durationMinutes', p.durationDays);
       return d.amount >= p.minInvestmentRaw &&
         d.amount <= p.maxInvestmentRaw &&
+        d.get('principal', d.amount) == d.amount &&
         d.expectedProfit >= expected &&
         d.expectedProfit <= expected + 1 &&
         (

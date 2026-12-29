@@ -3766,6 +3766,19 @@ export function useAccount() {
       } = {
         current: null,
       };
+      const targetProject = sharedRef.current.projects.find((p) => p.id === inv.projectId);
+      if (targetProject) {
+        if (targetProject.isOpen === false) {
+          return;
+        }
+        if (
+          !Number.isFinite(inv.amount) ||
+          inv.amount < targetProject.minInvestmentRaw ||
+          inv.amount > targetProject.maxInvestmentRaw
+        ) {
+          return;
+        }
+      }
       updateActiveUser((u) => {
         const shouldDeduct = Boolean(options?.spendTitle) && inv.paymentMethod === 'vpoint';
         if (shouldDeduct && (u.accountLocked || inv.amount <= 0 || u.points < inv.amount)) {

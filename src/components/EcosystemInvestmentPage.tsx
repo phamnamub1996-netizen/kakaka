@@ -21,11 +21,18 @@ import {
 import type { Account } from '../hooks/useAccount';
 import ContractDocument from './ContractDocument';
 import EcosystemMap from './EcosystemMap';
+import InvestmentProjectCard from './InvestmentProjectCard';
 import Panorama360Viewer from './Panorama360Viewer';
 import {
   formatDate,
   formatVnd,
 } from '../lib/format';
+import {
+  deriveProjectCapitalMetrics,
+  formatCompactVnd,
+  generateUniqueContributionCode,
+  type ProjectCapitalMetrics,
+} from '../lib/projectInvestors';
 import {
   formatCountdownMmSs,
   formatScheduleShort,
@@ -144,30 +151,59 @@ export default function EcosystemInvestmentPage({
 
   const investAmount = Number(rawAmount.replace(/\D/g, '')) || 0;
 
+  const projectMetricsMap = useMemo(() => {
+    const map = new Map<string, ProjectCapitalMetrics>();
+    for (const p of projects) {
+      map.set(p.id, deriveProjectCapitalMetrics(p, account.investments, account.member.name, nowMs));
+    }
+    return map;
+  }, [projects, account.investments, account.member.name, nowMs]);
+
+  const selectedMetrics = selectedProject ? projectMetricsMap.get(selectedProject.id) ?? null : null;
+
   const getTiming = (project: InvestmentProject, atMs = nowMs) =>
     getEffectiveProjectTiming(project, atMs);
 
-  const isProjectOpen = (project: InvestmentProject, atMs = nowMs) =>
-    getTiming(project, atMs).isEffectivelyOpen;
+  const isProjectOpen = (project: InvestmentProject, atMs = nowMs) => {
+    const metrics =
+      projectMetricsMap.get(project.id) ??
+      deriveProjectCapitalMetrics(project, account.investments, account.member.name, atMs);
+    return getTiming(project, atMs).isEffectivelyOpen && !metrics.isFullQuota;
+  };
 
-  const openProjectDetail = (project: InvestmentProject) => {
-    const timing = getTiming(project, Date.now());
+  const openProjectDetail = (project: InvestmentProject, metricsArg?: ProjectCapitalMetrics) => {
+    const currentNow = Date.now();
+    const timing = getTiming(project, currentNow);
+    const metrics =
+      metricsArg ??
+      projectMetricsMap.get(project.id) ??
+      deriveProjectCapitalMetrics(project, account.investments, account.member.name, currentNow);
+
+    if (metrics.isFullQuota) {
+      onNotify('Gói dự án đã đạt đủ hạn mức vốn huy động và tạm khóa góp mới.');
+      return;
+    }
     if (!timing.isEffectivelyOpen) {
       if (timing.isPendingScheduledOpen && project.scheduledOpenAt) {
         onNotify(
           `Gói dự án sẽ tự động mở lúc ${formatScheduleShort(project.scheduledOpenAt)}`,
         );
       } else {
-        onNotify('Gói dự án này hiện đang tạm đóng nhận đầu tư');
+        onNotify('Gói dự án này hiện đang tạm đóng nhận góp vốn mới.');
       }
       return;
     }
+    const existingCodes = [
+      ...metrics.contributions.map((c) => c.code),
+      ...account.investments.map((i) => i.contractCode),
+    ];
+    const uniqueCode = generateUniqueContributionCode(existingCodes);
+    const suffix = uniqueCode.replace(/^VC-/, '');
     setSelectedProjectId(project.id);
     setRawAmount(String(project.minInvestmentRaw));
     setPaymentMethod('vpoint');
-    const suffix = String(Date.now()).slice(-6);
     setDraftMeta({
-      contractCode: `VC-${brand.slice(0, 2).toUpperCase()}-${suffix}`,
+      contractCode: uniqueCode,
       reconciliationCode: `DS-${suffix}`,
     });
     setStep('detail');
@@ -251,13 +287,27 @@ export default function EcosystemInvestmentPage({
     setDrawPreviewUrl('');
   };
 
+  const getEffectiveMaxAmount = (project: InvestmentProject, metrics?: ProjectCapitalMetrics | null) => {
+    if (!metrics) return project.maxInvestmentRaw;
+    return Math.min(project.maxInvestmentRaw, Math.max(0, metrics.remainingCapital));
+  };
+
   const forwardBankTransferToCskh = () => {
     if (!selectedProject) return;
-    const effectiveAmount =
-      investAmount >= selectedProject.minInvestmentRaw
-        ? investAmount
-        : selectedProject.minInvestmentRaw;
-    const message = `Xin chào CSKH, tôi muốn đăng ký đầu tư gói "${selectedProject.name}" (${brand}) với số vốn ${formatVnd(effectiveAmount)} (kỳ hạn ${selectedProject.durationText}, lợi nhuận ${selectedProject.profitRate}, mã dự kiến ${draftMeta.contractCode}) qua hình thức Chuyển khoản QR / Ngân hàng. Vui lòng gửi thông tin tài khoản và hướng dẫn đối soát giúp tôi.`;
+    if (!isProjectOpen(selectedProject, Date.now())) {
+      onNotify('Gói dự án hiện đã tạm đóng hoặc đủ hạn mức, không thể tạo yêu cầu góp mới.');
+      return;
+    }
+    if (investAmount < selectedProject.minInvestmentRaw) {
+      onNotify(`Số tiền tối thiểu là ${formatVnd(selectedProject.minInvestmentRaw)}. Vui lòng nhập đạt mức tối thiểu.`);
+      return;
+    }
+    const maxAllowed = getEffectiveMaxAmount(selectedProject, selectedMetrics);
+    if (investAmount > maxAllowed) {
+      onNotify(`Số tiền vượt quá hạn mức còn lại (${formatVnd(maxAllowed)}).`);
+      return;
+    }
+    const message = `Xin chào CSKH, tôi muốn đăng ký đầu tư gói "${selectedProject.name}" (${brand}) với số vốn ${formatVnd(investAmount)} (kỳ hạn ${selectedProject.durationText}, lợi nhuận ${selectedProject.profitRate}, mã góp vốn ${draftMeta.contractCode}) qua hình thức Chuyển khoản QR / Ngân hàng. Vui lòng gửi thông tin tài khoản và hướng dẫn đối soát giúp tôi.`;
     if (onOpenChat) {
       onOpenChat(message);
     } else {
@@ -267,17 +317,29 @@ export default function EcosystemInvestmentPage({
 
   const handleProceedToContract = () => {
     if (!selectedProject) return;
-    if (!isProjectOpen(selectedProject, Date.now())) {
-      onNotify('Phiên mở 30 phút của gói dự án đã kết thúc và tự động đóng nhận đầu tư mới');
+    const latestMetrics = deriveProjectCapitalMetrics(
+      selectedProject,
+      account.investments,
+      account.member.name,
+      Date.now(),
+    );
+    if (latestMetrics.isFullQuota) {
+      onNotify('Gói dự án đã đạt đủ hạn mức vốn huy động và tạm khóa góp mới.');
+      setStep('list');
+      return;
+    }
+    if (!getTiming(selectedProject, Date.now()).isEffectivelyOpen) {
+      onNotify('Gói dự án đã kết thúc phiên mở và tạm khóa nhận đầu tư mới.');
       setStep('list');
       return;
     }
     if (investAmount < selectedProject.minInvestmentRaw) {
-      onNotify(`Vốn đầu tư tối thiểu là ${formatVnd(selectedProject.minInvestmentRaw)}`);
+      onNotify(`Số tiền tối thiểu là ${formatVnd(selectedProject.minInvestmentRaw)}`);
       return;
     }
-    if (investAmount > selectedProject.maxInvestmentRaw) {
-      onNotify(`Hạn mức đầu tư tối đa cho gói này là ${formatVnd(selectedProject.maxInvestmentRaw)}`);
+    const maxAllowed = getEffectiveMaxAmount(selectedProject, latestMetrics);
+    if (investAmount > maxAllowed) {
+      onNotify(`Hạn mức tối đa khả dụng cho gói này là ${formatVnd(maxAllowed)}`);
       return;
     }
     if (paymentMethod === 'bank') {
@@ -298,9 +360,26 @@ export default function EcosystemInvestmentPage({
 
   const handleSignAndComplete = () => {
     if (!selectedProject) return;
-    if (!isProjectOpen(selectedProject, Date.now())) {
-      onNotify('Gói dự án đã hết thời gian mở 30 phút và khóa nhận đầu tư mới');
+    const latestMetrics = deriveProjectCapitalMetrics(
+      selectedProject,
+      account.investments,
+      account.member.name,
+      Date.now(),
+    );
+    if (!getTiming(selectedProject, Date.now()).isEffectivelyOpen || latestMetrics.isFullQuota) {
+      onNotify('Gói dự án đã tạm đóng hoặc đủ hạn mức vốn huy động.');
       setStep('list');
+      return;
+    }
+    if (investAmount < selectedProject.minInvestmentRaw) {
+      onNotify(`Số tiền tối thiểu là ${formatVnd(selectedProject.minInvestmentRaw)}.`);
+      setStep('detail');
+      return;
+    }
+    const maxAllowed = getEffectiveMaxAmount(selectedProject, latestMetrics);
+    if (investAmount > maxAllowed) {
+      onNotify(`Hạn mức tối đa khả dụng cho gói này là ${formatVnd(maxAllowed)}.`);
+      setStep('detail');
       return;
     }
 
@@ -441,163 +520,27 @@ export default function EcosystemInvestmentPage({
                 </p>
               </div>
             ) : (
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <div className="mx-auto grid w-full max-w-[720px] grid-cols-1 gap-3">
               {projects.map((project) => {
                 const timing = getTiming(project);
-                const openPkg = timing.isEffectivelyOpen;
-                const isUrgentClose =
-                  openPkg &&
-                  timing.remainingOpenMs !== null &&
-                  timing.remainingOpenMs <= 5 * 60 * 1000;
-                const progress = Math.min(100, Math.max(1, Math.round(project.progressPercent)));
+                const metrics =
+                  projectMetricsMap.get(project.id) ??
+                  deriveProjectCapitalMetrics(
+                    project,
+                    account.investments,
+                    account.member.name,
+                    nowMs,
+                  );
 
                 return (
-                  <article
+                  <InvestmentProjectCard
                     key={project.id}
-                    onClick={() => openProjectDetail(project)}
-                    className={`group flex flex-col overflow-hidden rounded-2xl border bg-white transition duration-200 ${
-                      openPkg
-                        ? 'cursor-pointer border-brand/15 shadow-xs hover:border-aqua/60 hover:shadow-md'
-                        : 'cursor-not-allowed border-brand-deep/10 opacity-85'
-                    }`}
-                  >
-                    {/* 1. Ảnh dự án 16:9 với toàn bộ thông tin dự án hiển thị trực tiếp lên ảnh */}
-                    <div className="relative aspect-video w-full overflow-hidden bg-[#083a56]">
-                      <img
-                        src={project.image}
-                        alt={project.name}
-                        referrerPolicy="no-referrer"
-                        className={`size-full object-cover transition duration-500 ${
-                          openPkg ? 'group-hover:scale-[1.03]' : 'grayscale'
-                        }`}
-                      />
-
-                      {openPkg && timing.remainingOpenMs !== null && (
-                        <div
-                          className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold text-white shadow-sm backdrop-blur-sm tabular-nums ${
-                            isUrgentClose ? 'bg-amber-600/95' : 'bg-[#083a56]/85'
-                          }`}
-                        >
-                          <Timer size={12} className="shrink-0" />
-                          <span>Đóng sau {formatCountdownMmSs(timing.remainingOpenMs)}</span>
-                        </div>
-                      )}
-
-                      {!openPkg && timing.isPendingScheduledOpen && project.scheduledOpenAt && (
-                        <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg bg-[#077d8e]/90 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm backdrop-blur-sm tabular-nums">
-                          <CalendarClock size={12} className="shrink-0" />
-                          <span>
-                            Mở sau {formatCountdownMmSs(timing.remainingUntilOpenMs ?? 0)}
-                          </span>
-                        </div>
-                      )}
-
-                      {!openPkg && !timing.isPendingScheduledOpen && (
-                        <div className="absolute top-2.5 right-2.5 rounded-lg bg-[#083a56]/85 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
-                          Đang tạm đóng
-                        </div>
-                      )}
-
-                      {/* Lớp phủ thông tin dự án đồng bộ với ảnh 360° */}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-[#062a40]/95 via-[#083a56]/74 via-62% to-transparent px-3.5 pt-10 pb-3 text-white sm:px-4 sm:pt-14 sm:pb-3.5">
-                        <p className="truncate text-[10.5px] font-medium tracking-wide text-[#7ef0f2] drop-shadow-xs sm:text-[11.5px]">
-                          <span>{project.brand}</span>
-                          <span aria-hidden="true" className="mx-1.5 opacity-60">·</span>
-                          <span>{project.location}</span>
-                          <span aria-hidden="true" className="mx-1.5 opacity-60">·</span>
-                          <span>{project.scaleText}</span>
-                        </p>
-
-                        <h2 className="mt-0.5 line-clamp-2 font-display text-[14.5px] leading-snug font-extrabold tracking-[-0.015em] text-balance text-white drop-shadow-xs sm:mt-1 sm:text-[17px]">
-                          {project.name}
-                        </h2>
-
-                        <dl className="mt-2 grid grid-cols-3 divide-x divide-white/20 border-t border-white/15 pt-2 tabular-nums sm:mt-2.5 sm:pt-2.5">
-                          <div className="pr-2">
-                            <dt className="text-[9.5px] font-medium text-white/75 sm:text-[10.5px]">
-                              Lợi nhuận kỳ
-                            </dt>
-                            <dd className="text-[14px] leading-tight font-bold text-[#6df0f2] sm:mt-0.5 sm:text-[16.5px]">
-                              {project.profitRate}
-                            </dd>
-                          </div>
-                          <div className="px-2.5 sm:px-3">
-                            <dt className="text-[9.5px] font-medium text-white/75 sm:text-[10.5px]">
-                              Kỳ hạn
-                            </dt>
-                            <dd className="text-[14px] leading-tight font-bold text-white sm:mt-0.5 sm:text-[16.5px]">
-                              {project.durationText}
-                            </dd>
-                          </div>
-                          <div className="pl-2.5 sm:pl-3">
-                            <dt className="text-[9.5px] font-medium text-white/75 sm:text-[10.5px]">
-                              Tối thiểu
-                            </dt>
-                            <dd className="truncate text-[12.5px] leading-tight font-bold text-white sm:mt-0.5 sm:text-[14.5px]">
-                              {project.minInvestmentText} đ
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-                    </div>
-
-                    {/* 2. Thanh tiến độ dự án theo thang điểm từ 1% đến 100% */}
-                    <div className="bg-white px-4 py-3.5 sm:px-5">
-                      <div className="flex items-baseline justify-between gap-2 text-[12.5px]">
-                        <span className="font-medium text-brand-deep/85">Tiến độ đầu tư</span>
-                        <span className="text-[14px] font-bold text-brand tabular-nums">
-                          {progress}%
-                        </span>
-                      </div>
-
-                      <div
-                        role="progressbar"
-                        aria-label={`Tiến độ đầu tư ${project.name}`}
-                        aria-valuemin={1}
-                        aria-valuemax={100}
-                        aria-valuenow={progress}
-                        className="mt-2 h-2 w-full overflow-hidden rounded-full bg-mint"
-                      >
-                        <div
-                          className="h-full rounded-full bg-ocean-bar transition-all duration-500"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
-
-                      <div
-                        aria-hidden="true"
-                        className="mt-1.5 flex items-center justify-between text-[10px] font-medium text-muted/80 tabular-nums"
-                      >
-                        <span>1%</span>
-                        <span>50%</span>
-                        <span>100%</span>
-                      </div>
-                    </div>
-
-                    {/* 3. Nút đầu tư dài bằng toàn bộ chiều ngang ảnh dự án */}
-                    <button
-                      type="button"
-                      disabled={!openPkg}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openProjectDetail(project);
-                      }}
-                      className={`mt-auto flex h-12.5 w-full items-center justify-center gap-2 text-[14.5px] font-semibold tracking-wide transition ${
-                        openPkg
-                          ? 'bg-ocean-cta text-white hover:brightness-105 active:brightness-95'
-                          : 'cursor-not-allowed bg-brand-deep/10 text-muted'
-                      }`}
-                    >
-                      <span>
-                        {openPkg
-                          ? 'Đầu tư ngay'
-                          : timing.isPendingScheduledOpen && project.scheduledOpenAt
-                            ? `Mở lúc ${formatScheduleShort(project.scheduledOpenAt)}`
-                            : 'Tạm đóng nhận vốn'}
-                      </span>
-                      {openPkg && <ArrowRight size={17} strokeWidth={2.1} />}
-                    </button>
-                  </article>
+                    project={project}
+                    timing={timing}
+                    metrics={metrics}
+                    rotateIntervalMs={3500}
+                    onSelect={openProjectDetail}
+                  />
                 );
               })}
             </div>
@@ -678,163 +621,269 @@ export default function EcosystemInvestmentPage({
               })()}
 
               {/* 1. Số tiền đầu tư & Lợi nhuận dự kiến */}
-              <section className="rounded-2xl border border-brand/12 bg-white p-5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <label
-                    htmlFor="invest-amount-input"
-                    className="text-[14.5px] font-semibold text-brand-deep"
-                  >
-                    Số tiền đầu tư
-                  </label>
-                  <span className="text-[12px] text-muted tabular-nums">
-                    Từ {formatVnd(selectedProject.minInvestmentRaw)}
-                  </span>
-                </div>
+              {(() => {
+                const detailOpen = isProjectOpen(selectedProject);
+                const minAllowed = selectedProject.minInvestmentRaw;
+                const maxAllowed = getEffectiveMaxAmount(selectedProject, selectedMetrics);
+                const isBelowMin = investAmount < minAllowed;
+                const isAboveMax = investAmount > maxAllowed;
+                const isInsufficientBalance =
+                  paymentMethod === 'vpoint' && account.points < investAmount;
+                const shortfall = Math.max(0, minAllowed - investAmount);
+                const canSubmit =
+                  detailOpen && !isBelowMin && !isAboveMax && !isInsufficientBalance;
 
-                <div className="mt-2.5 flex items-center rounded-xl border border-brand/20 bg-canvas/80 px-4 transition focus-within:border-aqua focus-within:bg-white">
-                  <input
-                    id="invest-amount-input"
-                    type="text"
-                    inputMode="numeric"
-                    value={investAmount > 0 ? investAmount.toLocaleString('vi-VN') : ''}
-                    onChange={(e) => setRawAmount(e.target.value.replace(/\D/g, '').slice(0, 13))}
-                    placeholder="0"
-                    className="h-13 min-w-0 flex-1 bg-transparent text-[22px] font-bold text-brand-deep tabular-nums outline-none"
-                  />
-                  <span className="ml-2 text-[13px] font-semibold text-muted">VNĐ</span>
-                </div>
+                return (
+                  <>
+                    <section className="rounded-2xl border border-brand/12 bg-white p-5">
+                      {selectedMetrics && (
+                        <div className="mb-3.5 grid grid-cols-3 gap-2 rounded-xl border border-[#e3edf2] bg-canvas/60 px-3 py-2.5 text-center tabular-nums">
+                          <div>
+                            <p className="text-[10.5px] font-medium text-muted">Đã huy động</p>
+                            <p className="mt-0.5 text-[13px] font-extrabold text-[#c43038]">
+                              {formatCompactVnd(selectedMetrics.totalRaised)}
+                            </p>
+                          </div>
+                          <div className="border-x border-brand/10">
+                            <p className="text-[10.5px] font-medium text-muted">Tiến độ</p>
+                            <p className="mt-0.5 text-[13px] font-extrabold text-brand">
+                              {selectedMetrics.progressPercent}%
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10.5px] font-medium text-muted">Còn lại</p>
+                            <p className="mt-0.5 text-[13px] font-extrabold text-brand-deep">
+                              {formatCompactVnd(selectedMetrics.remainingCapital)}
+                            </p>
+                          </div>
+                        </div>
+                      )}
 
-                <div className="mt-3 grid grid-cols-4 gap-2">
-                  {[1, 2, 5, 10].map((mult) => {
-                    const preset = selectedProject.minInvestmentRaw * mult;
-                    const active = investAmount === preset;
-                    const presetLabel =
-                      preset >= 1_000_000_000
-                        ? `${Number((preset / 1_000_000_000).toFixed(2)).toLocaleString('vi-VN')} Tỷ`
-                        : preset >= 1_000_000
-                          ? `${Number((preset / 1_000_000).toFixed(2)).toLocaleString('vi-VN')} Tr`
-                          : preset >= 1_000
-                            ? `${Math.round(preset / 1_000).toLocaleString('vi-VN')}k`
-                            : `${preset.toLocaleString('vi-VN')} đ`;
-                    return (
-                      <button
-                        key={mult}
-                        type="button"
-                        onClick={() => setRawAmount(String(preset))}
-                        className={`h-10 rounded-xl text-[12px] font-semibold whitespace-nowrap tabular-nums transition active:scale-95 ${
-                          active
-                            ? 'bg-ocean-cta text-white shadow-xs'
-                            : 'border border-brand/15 bg-canvas/70 text-brand-deep hover:border-aqua/60'
+                      <div className="flex items-baseline justify-between gap-2">
+                        <label
+                          htmlFor="invest-amount-input"
+                          className="text-[14.5px] font-semibold text-brand-deep"
+                        >
+                          Số tiền đầu tư
+                        </label>
+                        <span className="text-[12px] text-muted tabular-nums">
+                          Từ {formatVnd(minAllowed)}
+                        </span>
+                      </div>
+
+                      <div
+                        className={`mt-2.5 flex items-center rounded-xl border px-4 transition ${
+                          isBelowMin || isAboveMax
+                            ? 'border-red-400 bg-red-50/40 focus-within:border-red-500 focus-within:bg-white'
+                            : 'border-brand/20 bg-canvas/80 focus-within:border-aqua focus-within:bg-white'
                         }`}
                       >
-                        {presetLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Dải tóm tắt lợi nhuận dự kiến thanh lịch */}
-                <dl className="mt-4 divide-y divide-brand/15 rounded-xl border border-aqua/30 bg-mint/45 px-4 py-1 text-[13px] tabular-nums">
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-brand-deep/80">
-                      Lợi nhuận dự kiến ({selectedProject.profitRate})
-                    </dt>
-                    <dd className="text-[16px] font-bold text-brand">
-                      +{formatVnd(expectedProfit)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-brand-deep/80">Tổng nhận đáo hạn</dt>
-                    <dd className="text-[15.5px] font-bold text-brand-deep">
-                      {formatVnd(maturityTotal)}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-
-              {/* 2. Phương thức thanh toán */}
-              <section className="rounded-2xl border border-brand/12 bg-white p-5">
-                <h3 className="text-[14.5px] font-semibold text-brand-deep">
-                  Phương thức thanh toán
-                </h3>
-
-                <div className="mt-2 divide-y divide-brand/10">
-                  {PAYMENT_METHODS.map((method) => {
-                    const Icon = method.icon;
-                    const active = paymentMethod === method.id;
-                    const vpointInfo =
-                      method.id === 'vpoint'
-                        ? `Khả dụng ${formatVnd(account.points)}`
-                        : method.sub;
-                    return (
-                      <button
-                        key={method.id}
-                        type="button"
-                        onClick={() => {
-                          setPaymentMethod(method.id);
-                          if (method.id === 'bank') {
-                            forwardBankTransferToCskh();
+                        <input
+                          id="invest-amount-input"
+                          type="text"
+                          inputMode="numeric"
+                          aria-invalid={isBelowMin || isAboveMax}
+                          aria-describedby="invest-amount-feedback"
+                          value={investAmount > 0 ? investAmount.toLocaleString('vi-VN') : ''}
+                          onChange={(e) =>
+                            setRawAmount(e.target.value.replace(/\D/g, '').slice(0, 13))
                           }
-                        }}
-                        className="flex min-h-[58px] w-full items-center gap-3 py-2.5 text-left transition hover:opacity-90"
-                      >
-                        <span
-                          className={`grid size-10 shrink-0 place-items-center rounded-xl transition ${
-                            active
-                              ? 'bg-ocean-cta text-white'
-                              : 'bg-mint/70 text-brand-deep'
-                          }`}
-                        >
-                          <Icon size={18} strokeWidth={1.85} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13.5px] font-semibold text-brand-deep">
-                            {method.label}
-                          </span>
-                          <span className="block truncate text-[12px] text-muted tabular-nums">
-                            {vpointInfo}
-                          </span>
-                        </span>
-                        <span
-                          className={`grid size-5 shrink-0 place-items-center rounded-full border transition ${
-                            active
-                              ? 'border-brand bg-brand text-white'
-                              : 'border-brand-deep/25 bg-white'
-                          }`}
-                        >
-                          {active && <Check size={12} strokeWidth={3} />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
+                          placeholder={minAllowed.toLocaleString('vi-VN')}
+                          className="h-13 min-w-0 flex-1 bg-transparent text-[22px] font-bold text-brand-deep tabular-nums outline-none"
+                        />
+                        <span className="ml-2 text-[13px] font-semibold text-muted">VNĐ</span>
+                      </div>
 
-              {/* 3. Hành động chính đồng bộ dải sóng đại dương */}
-              <button
-                type="button"
-                disabled={!isProjectOpen(selectedProject)}
-                onClick={handleProceedToContract}
-                className={`flex h-13 w-full items-center justify-center gap-2 rounded-2xl px-6 text-[15px] font-semibold tracking-wide shadow-sm transition ${
-                  isProjectOpen(selectedProject)
-                    ? 'bg-ocean-cta text-white hover:brightness-105 active:scale-[0.985]'
-                    : 'cursor-not-allowed bg-brand-deep/15 text-muted'
-                }`}
-              >
-                {isProjectOpen(selectedProject) && paymentMethod === 'bank' && (
-                  <Headset size={18} strokeWidth={2} />
-                )}
-                <span>
-                  {!isProjectOpen(selectedProject)
-                    ? 'Phiên mở đã kết thúc'
-                    : paymentMethod === 'bank'
-                      ? 'Chuyển tiếp CSKH để chuyển khoản'
-                      : 'Tiếp tục ký hợp đồng'}
-                </span>
-                {isProjectOpen(selectedProject) && paymentMethod !== 'bank' && (
-                  <ArrowRight size={18} strokeWidth={2} />
-                )}
-              </button>
+                      {/* Báo lỗi inline rõ ràng + nút chọn nhanh mức tối thiểu/tối đa */}
+                      <div id="invest-amount-feedback" className="mt-2 min-h-[20px]">
+                        {isBelowMin && (
+                          <div
+                            role="alert"
+                            className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-red-700"
+                          >
+                            <span>
+                              Tối thiểu {formatVnd(minAllowed)}
+                              {investAmount > 0 ? ` (thiếu ${formatVnd(shortfall)})` : ''}.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setRawAmount(String(minAllowed))}
+                              className="font-bold text-brand underline decoration-brand/50 underline-offset-2 hover:text-brand-deep"
+                            >
+                              Chọn mức tối thiểu
+                            </button>
+                          </div>
+                        )}
+                        {!isBelowMin && isAboveMax && (
+                          <div
+                            role="alert"
+                            className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-red-700"
+                          >
+                            <span>
+                              Vượt hạn mức khả dụng ({formatVnd(maxAllowed)}).
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setRawAmount(String(maxAllowed))}
+                              className="font-bold text-brand underline decoration-brand/50 underline-offset-2 hover:text-brand-deep"
+                            >
+                              Chọn mức tối đa
+                            </button>
+                          </div>
+                        )}
+                        {!isBelowMin && !isAboveMax && isInsufficientBalance && (
+                          <p className="text-[12px] font-medium text-amber-700">
+                            Số dư ví khả dụng ({formatVnd(account.points)}) chưa đủ cho khoản góp này.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-4 gap-2">
+                        {[1, 2, 5, 10].map((mult) => {
+                          const preset = minAllowed * mult;
+                          const presetDisabled = preset > maxAllowed;
+                          const active = investAmount === preset;
+                          const presetLabel =
+                            preset >= 1_000_000_000
+                              ? `${Number((preset / 1_000_000_000).toFixed(2)).toLocaleString('vi-VN')} Tỷ`
+                              : preset >= 1_000_000
+                                ? `${Number((preset / 1_000_000).toFixed(2)).toLocaleString('vi-VN')} Tr`
+                                : preset >= 1_000
+                                  ? `${Math.round(preset / 1_000).toLocaleString('vi-VN')}k`
+                                  : `${preset.toLocaleString('vi-VN')} đ`;
+                          return (
+                            <button
+                              key={mult}
+                              type="button"
+                              disabled={presetDisabled}
+                              onClick={() => setRawAmount(String(preset))}
+                              className={`h-10 rounded-xl text-[12px] font-semibold whitespace-nowrap tabular-nums transition active:scale-95 ${
+                                presetDisabled
+                                  ? 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+                                  : active
+                                    ? 'bg-ocean-cta text-white shadow-xs'
+                                    : 'border border-brand/15 bg-canvas/70 text-brand-deep hover:border-aqua/60'
+                              }`}
+                            >
+                              {presetLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Dải tóm tắt lợi nhuận dự kiến thanh lịch */}
+                      <dl className="mt-4 divide-y divide-brand/15 rounded-xl border border-aqua/30 bg-mint/45 px-4 py-1 text-[13px] tabular-nums">
+                        <div className="flex items-center justify-between py-2.5">
+                          <dt className="text-brand-deep/80">
+                            Lợi nhuận dự kiến ({selectedProject.profitRate})
+                          </dt>
+                          <dd className="text-[16px] font-bold text-brand">
+                            +{formatVnd(expectedProfit)}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between py-2.5">
+                          <dt className="text-brand-deep/80">Tổng nhận đáo hạn</dt>
+                          <dd className="text-[15.5px] font-bold text-brand-deep">
+                            {formatVnd(maturityTotal)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </section>
+
+                    {/* 2. Phương thức thanh toán */}
+                    <section className="rounded-2xl border border-brand/12 bg-white p-5">
+                      <h3 className="text-[14.5px] font-semibold text-brand-deep">
+                        Phương thức thanh toán
+                      </h3>
+
+                      <div className="mt-2 divide-y divide-brand/10">
+                        {PAYMENT_METHODS.map((method) => {
+                          const Icon = method.icon;
+                          const active = paymentMethod === method.id;
+                          const vpointInfo =
+                            method.id === 'vpoint'
+                              ? `Khả dụng ${formatVnd(account.points)}`
+                              : method.sub;
+                          return (
+                            <button
+                              key={method.id}
+                              type="button"
+                              onClick={() => {
+                                setPaymentMethod(method.id);
+                                if (method.id === 'bank' && !isBelowMin && !isAboveMax && detailOpen) {
+                                  forwardBankTransferToCskh();
+                                }
+                              }}
+                              className="flex min-h-[58px] w-full items-center gap-3 py-2.5 text-left transition hover:opacity-90"
+                            >
+                              <span
+                                className={`grid size-10 shrink-0 place-items-center rounded-xl transition ${
+                                  active
+                                    ? 'bg-ocean-cta text-white'
+                                    : 'bg-mint/70 text-brand-deep'
+                                }`}
+                              >
+                                <Icon size={18} strokeWidth={1.85} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[13.5px] font-semibold text-brand-deep">
+                                  {method.label}
+                                </span>
+                                <span className="block truncate text-[12px] text-muted tabular-nums">
+                                  {vpointInfo}
+                                </span>
+                              </span>
+                              <span
+                                className={`grid size-5 shrink-0 place-items-center rounded-full border transition ${
+                                  active
+                                    ? 'border-brand bg-brand text-white'
+                                    : 'border-brand-deep/25 bg-white'
+                                }`}
+                              >
+                                {active && <Check size={12} strokeWidth={3} />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+
+                    {/* 3. Hành động chính đồng bộ dải sóng đại dương */}
+                    <button
+                      type="button"
+                      disabled={!canSubmit}
+                      onClick={handleProceedToContract}
+                      className={`flex h-13 w-full items-center justify-center gap-2 rounded-2xl px-6 text-[15px] font-semibold tracking-wide shadow-sm transition ${
+                        canSubmit
+                          ? 'bg-ocean-cta text-white hover:brightness-105 active:scale-[0.985]'
+                          : 'cursor-not-allowed bg-brand-deep/15 text-muted'
+                      }`}
+                    >
+                      {canSubmit && paymentMethod === 'bank' && (
+                        <Headset size={18} strokeWidth={2} />
+                      )}
+                      <span>
+                        {!detailOpen
+                          ? selectedMetrics?.isFullQuota
+                            ? 'Đã đủ hạn mức vốn huy động'
+                            : 'Gói dự án đang tạm đóng'
+                          : isBelowMin
+                            ? `Cần tối thiểu ${formatVnd(minAllowed)}`
+                            : isAboveMax
+                              ? 'Vượt quá hạn mức cho phép'
+                              : isInsufficientBalance
+                                ? 'Số dư ví không đủ'
+                                : paymentMethod === 'bank'
+                                  ? 'Chuyển tiếp CSKH để chuyển khoản'
+                                  : 'Tiếp tục ký hợp đồng'}
+                      </span>
+                      {canSubmit && paymentMethod !== 'bank' && (
+                        <ArrowRight size={18} strokeWidth={2} />
+                      )}
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}

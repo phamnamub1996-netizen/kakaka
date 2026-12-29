@@ -590,11 +590,16 @@ async function getGcpAccessToken() {
   }
 }
 
+const CRON_PERMISSION_BACKOFF_MS = 30 * 60 * 1000;
+
 const cronState = {
   lastRunDate: null,
   lastRunAt: null,
   lastSummary: null,
   runningPromise: null,
+  permissionDeniedUntil: 0,
+  permissionDeniedLogged: false,
+  lastErrorCode: null,
 };
 
 async function listAllFirestoreUsers(accessToken) {
@@ -609,7 +614,9 @@ async function listAllFirestoreUsers(accessToken) {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!res.ok) {
-      throw new Error(`Firestore list users failed (${res.status})`);
+      const err = new Error(`Firestore list users failed (${res.status})`);
+      err.status = res.status;
+      throw err;
     }
     const payload = await res.json();
     if (Array.isArray(payload.documents)) {
@@ -857,13 +864,22 @@ async function settleUserInterestOnServer(accessToken, docItem, dateKey) {
   return { status: logStatus, amount: calc.amount };
 }
 
-async function runServerDailyInterestBatch() {
+async function runServerDailyInterestBatch(options = {}) {
+  const force = options.force === true;
   const vnNow = getVietnamTimeInfo();
   if (!vnNow.isAfterCutoff) {
     return {
       skippedBeforeCutoff: true,
       dateKey: vnNow.dateKey,
       timeLabel: vnNow.timeLabel,
+    };
+  }
+
+  if (!force && Date.now() < cronState.permissionDeniedUntil) {
+    return {
+      skippedNoPermission: true,
+      statusCode: cronState.lastErrorCode || 403,
+      dateKey: vnNow.dateKey,
     };
   }
 
@@ -880,7 +896,35 @@ async function runServerDailyInterestBatch() {
       };
     }
 
-    const users = await listAllFirestoreUsers(accessToken);
+    let users;
+    try {
+      users = await listAllFirestoreUsers(accessToken);
+    } catch (err) {
+      const status = Number(err?.status || 0);
+      if (status === 401 || status === 403) {
+        cronState.permissionDeniedUntil = Date.now() + CRON_PERMISSION_BACKOFF_MS;
+        cronState.lastErrorCode = status;
+        if (!cronState.permissionDeniedLogged) {
+          cronState.permissionDeniedLogged = true;
+          console.warn(
+            `[DailyInterestCron] Paused background run (Firestore returned HTTP ${status}). Server identity does not have Firestore IAM access; client/admin settlement remains available.`,
+          );
+        }
+        return {
+          skippedNoPermission: true,
+          statusCode: status,
+          dateKey: vnNow.dateKey,
+          message:
+            'Máy chủ chưa có quyền IAM đọc/ghi Firestore nên tác vụ chốt lãi nền tạm dừng. Chốt lãi qua tài khoản Admin/Hội viên vẫn hoạt động bình thường.',
+        };
+      }
+      throw err;
+    }
+
+    cronState.permissionDeniedUntil = 0;
+    cronState.permissionDeniedLogged = false;
+    cronState.lastErrorCode = null;
+
     let creditedCount = 0;
     let alreadyProcessedCount = 0;
     let skippedCount = 0;
@@ -938,6 +982,7 @@ function maybeTriggerScheduledDailyInterest() {
   const vnNow = getVietnamTimeInfo();
   if (!vnNow.isAfterCutoff) return;
   if (cronState.lastRunDate === vnNow.dateKey) return;
+  if (Date.now() < cronState.permissionDeniedUntil) return;
   if (cronState.runningPromise) return;
   void runServerDailyInterestBatch().catch((err) => {
     console.error('[DailyInterestCron] background check failed:', err?.message || err);
@@ -1342,9 +1387,10 @@ const server = http.createServer((req, res) => {
         }
       }
 
-      const result = await runServerDailyInterestBatch();
-      sendJson(res, 200, {
-        ok: true,
+      const result = await runServerDailyInterestBatch({ force: true });
+      const statusCode = result?.skippedNoPermission ? 403 : 200;
+      sendJson(res, statusCode, {
+        ok: !result?.skippedNoPermission,
         vietnamNow: getVietnamTimeInfo(),
         result,
         dailyInterestCron: getPublicCronStatus(),

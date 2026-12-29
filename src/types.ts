@@ -116,6 +116,8 @@ export interface InvestmentProject {
   minInvestmentText: string;
   minInvestmentRaw: number;
   maxInvestmentRaw: number;
+  /** Tổng quy mô vốn mục tiêu của gói dự án (VNĐ), dùng để đồng bộ tiến độ % và tổng vốn huy động */
+  targetCapitalRaw?: number;
   projectValuation: string;
   paymentTerms: string;
   description: string;
