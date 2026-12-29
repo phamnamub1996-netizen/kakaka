@@ -1665,6 +1665,7 @@ export default function AdminPortalV2({
               onSelectConversation={handleSelectConversation}
               onBackToList={() => setActiveConversationId(null)}
               onSendMessage={handleSendMessage}
+              onRetryMessage={admin.retryAdminCskhReply}
               onDeleteMessage={handleDeleteChatMessage}
               onClearConversation={handleClearChatThread}
               quickTemplates={admin.adminCskhQuickReplies}

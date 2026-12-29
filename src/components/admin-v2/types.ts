@@ -74,6 +74,8 @@ export interface ChatMessage {
   images?: { id: string; url: string; name: string }[];
   timestamp: string;
   createdAt?: number;
+  /** Trạng thái gửi của tin Admin; bỏ trống = đã gửi */
+  delivery?: 'sending' | 'failed';
 }
 
 export type CatalogSyncChannelKey =

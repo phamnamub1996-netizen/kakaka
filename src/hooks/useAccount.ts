@@ -8,6 +8,8 @@ import {
   orderBy,
   query,
   where,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -128,6 +130,11 @@ import {
   markUserLeftCskh,
   readCskhAutoClearState,
 } from '../lib/cskhAutoClear';
+import {
+  markCskhDelivery,
+  mergeRemoteCskhThread,
+  recoverInterruptedCskh,
+} from '../lib/cskhDelivery';
 import {
   AUTO_CLOSE_DURATION_MS,
   buildAutoProjectNotification,
@@ -514,10 +521,27 @@ function loadSharedState(): VinClubSharedState {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
       return initial;
     }
-    return normalizeState(parsed);
+    const restored = normalizeState(parsed);
+    return { ...restored, cskhMessages: recoverInterruptedCskh(restored.cskhMessages) };
   } catch {
     return createInitialSharedState();
   }
+}
+
+function snapDocToCskhMessage(d: QueryDocumentSnapshot): CskhChatMessage {
+  return {
+    ...firestoreDocToCskhMessage(d.id, d.data() as Record<string, unknown>),
+    delivery: d.metadata.hasPendingWrites ? 'sending' : undefined,
+  };
+}
+
+function removedDocIds(snap: QuerySnapshot): Set<string> {
+  return new Set(
+    snap
+      .docChanges()
+      .filter((c) => c.type === 'removed')
+      .map((c) => c.doc.id),
+  );
 }
 
 const ADMIN_LOCAL_SESSION_KEY = 'vinclub.admin.local_session.v1';
@@ -995,25 +1019,12 @@ export function useAccount() {
       onSnapshot(
         query(userCskhCollection(uid), orderBy('createdAt', 'desc'), limit(50)),
         (snap) => {
-          const remoteMsgs = snap.docs
-            .map((d) => firestoreDocToCskhMessage(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => a.timestamp - b.timestamp);
-          commitShared((prev) => {
-            const localImgById = new Map(
-              prev.cskhMessages
-                .filter((m) => m.userId === uid && m.images && m.images.length > 0)
-                .map((m) => [m.id, m.images]),
-            );
-            const mergedForUid = remoteMsgs.map((m) => ({
-              ...m,
-              images: m.images && m.images.length > 0 ? m.images : localImgById.get(m.id),
-            }));
-            const others = prev.cskhMessages.filter((m) => m.userId !== uid);
-            return {
-              ...prev,
-              cskhMessages: [...others, ...mergedForUid].sort((a, b) => a.timestamp - b.timestamp),
-            };
-          });
+          const remoteMsgs = snap.docs.map(snapDocToCskhMessage);
+          const removedIds = removedDocIds(snap);
+          commitShared((prev) => ({
+            ...prev,
+            cskhMessages: mergeRemoteCskhThread(prev.cskhMessages, uid, remoteMsgs, removedIds),
+          }));
         },
         onSnapError(OperationType.LIST, `users/${uid}/cskhMessages`),
       ),
@@ -1327,12 +1338,12 @@ export function useAccount() {
   useEffect(() => {
     if (!authReady || !firebaseUser || !isFirebaseAdmin) return undefined;
     const overviewUids = remoteUserIds
-      .filter((id) => id !== firebaseUser.uid && id !== focusedAdminUserId)
-      .slice(0, 40);
+      .filter((id) => id !== firebaseUser.uid && id !== focusedAdminUserId);
     if (overviewUids.length === 0) return undefined;
 
     const unsubs: Unsubscribe[] = [];
-    overviewUids.forEach((targetUid) => {
+    // Giao dịch chờ duyệt giữ giới hạn 40 hội viên; phòng chat CSKH theo dõi toàn bộ danh sách.
+    overviewUids.slice(0, 40).forEach((targetUid) => {
       unsubs.push(
         onSnapshot(
           query(userTransactionsCollection(targetUid), where('status', '==', 'pending'), limit(10)),
@@ -1354,17 +1365,23 @@ export function useAccount() {
           },
         ),
       );
+    });
+    overviewUids.forEach((targetUid) => {
+      let hadFirstSnapshot = false;
       unsubs.push(
         onSnapshot(
           query(userCskhCollection(targetUid), orderBy('createdAt', 'desc'), limit(1)),
           (snap) => {
+            const isLiveUpdate = hadFirstSnapshot;
+            hadFirstSnapshot = true;
+            const removedIds = removedDocIds(snap);
             if (snap.empty) {
               commitShared((prev) => {
                 const hasAny = prev.cskhMessages.some((m) => m.userId === targetUid);
                 if (!hasAny && (prev.cskhUnreadByAdmin[targetUid] ?? 0) === 0) return prev;
                 return {
                   ...prev,
-                  cskhMessages: prev.cskhMessages.filter((m) => m.userId !== targetUid),
+                  cskhMessages: mergeRemoteCskhThread(prev.cskhMessages, targetUid, [], removedIds),
                   cskhUnreadByAdmin: {
                     ...prev.cskhUnreadByAdmin,
                     [targetUid]: 0,
@@ -1373,12 +1390,11 @@ export function useAccount() {
               });
               return;
             }
-            const latestMsg = firestoreDocToCskhMessage(
-              snap.docs[0].id,
-              snap.docs[0].data() as Record<string, unknown>,
-            );
+            const latestMsg = snapDocToCskhMessage(snap.docs[0]);
             commitShared((prev) => {
-              const prevForUid = prev.cskhMessages.filter((m) => m.userId === targetUid);
+              const prevForUid = prev.cskhMessages.filter(
+                (m) => m.userId === targetUid && !m.delivery,
+              );
               const lastLocal = prevForUid[prevForUid.length - 1];
               const alreadyExists = prevForUid.some((m) => m.id === latestMsg.id);
               // Nếu tin mới nhất trên server đã lùi về 1 tin cũ hơn local (do admin xóa tin mới nhất), bỏ các tin mới hơn
@@ -1386,17 +1402,25 @@ export function useAccount() {
                 if (!lastLocal || lastLocal.id === latestMsg.id) return prev;
                 const keepOlder = prevForUid.filter((m) => m.timestamp <= latestMsg.timestamp);
                 if (keepOlder.length === prevForUid.length) return prev;
-                const others = prev.cskhMessages.filter((m) => m.userId !== targetUid);
                 return {
                   ...prev,
-                  cskhMessages: [...others, ...keepOlder].sort((a, b) => a.timestamp - b.timestamp),
+                  cskhMessages: mergeRemoteCskhThread(
+                    prev.cskhMessages,
+                    targetUid,
+                    keepOlder,
+                    removedIds,
+                  ),
                 };
               }
-              const isFreshUserMsg = prevForUid.length > 0 && latestMsg.from === 'user';
+              const isFreshUserMsg =
+                (prevForUid.length > 0 || isLiveUpdate) && latestMsg.from === 'user';
               return {
                 ...prev,
-                cskhMessages: [...prev.cskhMessages, latestMsg].sort(
-                  (a, b) => a.timestamp - b.timestamp,
+                cskhMessages: mergeRemoteCskhThread(
+                  prev.cskhMessages,
+                  targetUid,
+                  [...prevForUid, latestMsg],
+                  removedIds,
                 ),
                 cskhUnreadByAdmin: isFreshUserMsg
                   ? {
@@ -1407,6 +1431,7 @@ export function useAccount() {
               };
             });
           },
+          (err) => console.warn(`CSKH listener error (users/${targetUid}/cskhMessages):`, err),
         ),
       );
     });
@@ -1473,33 +1498,26 @@ export function useAccount() {
         },
       ),
     );
+    let hadFirstCskhSnapshot = false;
     unsubs.push(
       onSnapshot(
         query(userCskhCollection(targetUid), orderBy('createdAt', 'desc'), limit(50)),
         (snap) => {
-          const msgs = snap.docs
-            .map((d) => firestoreDocToCskhMessage(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => a.timestamp - b.timestamp);
+          // Lần tải đầu chỉ nạp lịch sử phòng, không tính là tin mới chưa đọc.
+          const isLiveUpdate = hadFirstCskhSnapshot;
+          hadFirstCskhSnapshot = true;
+          const msgs = snap.docs.map(snapDocToCskhMessage);
+          const removedIds = removedDocIds(snap);
           commitShared((prev) => {
-            const prevForUid = prev.cskhMessages.filter((m) => m.userId === targetUid);
-            const prevIds = new Set(prevForUid.map((m) => m.id));
-            const localImgById = new Map(
-              prevForUid
-                .filter((m) => m.images && m.images.length > 0)
-                .map((m) => [m.id, m.images]),
+            const prevIds = new Set(
+              prev.cskhMessages.filter((m) => m.userId === targetUid).map((m) => m.id),
             );
-            const merged = msgs.map((m) => ({
-              ...m,
-              images: m.images && m.images.length > 0 ? m.images : localImgById.get(m.id),
-            }));
-            const newlyArrivedUserMsgs =
-              prevForUid.length > 0
-                ? merged.filter((m) => m.from === 'user' && !prevIds.has(m.id)).length
-                : 0;
-            const others = prev.cskhMessages.filter((m) => m.userId !== targetUid);
+            const newlyArrivedUserMsgs = isLiveUpdate
+              ? msgs.filter((m) => m.from === 'user' && !prevIds.has(m.id)).length
+              : 0;
             return {
               ...prev,
-              cskhMessages: [...others, ...merged].sort((a, b) => a.timestamp - b.timestamp),
+              cskhMessages: mergeRemoteCskhThread(prev.cskhMessages, targetUid, msgs, removedIds),
               cskhUnreadByAdmin:
                 newlyArrivedUserMsgs > 0
                   ? {
@@ -1511,6 +1529,7 @@ export function useAccount() {
             };
           });
         },
+        (err) => console.warn(`CSKH listener error (users/${targetUid}/cskhMessages):`, err),
       ),
     );
 
@@ -1552,6 +1571,73 @@ export function useAccount() {
       ),
     [firebaseUser],
   );
+
+  // Trạng thái khởi điểm của tin CSKH: tài khoản mẫu cục bộ (id "u-...") chỉ trao đổi trong trình duyệt này.
+  const initialCskhDelivery = (uid: string, canReachServer: boolean): CskhChatMessage['delivery'] =>
+    canReachServer ? 'sending' : uid.startsWith('u-') ? undefined : 'failed';
+
+  const pushCskhMessage = useCallback(
+    (uid: string, msg: CskhChatMessage, onSent?: () => void) => {
+      createCskhMessageDoc(uid, msg).then(
+        () => {
+          commitShared((prev) => ({
+            ...prev,
+            cskhMessages: markCskhDelivery(prev.cskhMessages, msg.id, undefined),
+          }));
+          onSent?.();
+        },
+        (error: unknown) => {
+          console.warn('CSKH message was not delivered:', error);
+          commitShared((prev) => ({
+            ...prev,
+            cskhMessages: markCskhDelivery(prev.cskhMessages, msg.id, 'failed'),
+          }));
+        },
+      );
+    },
+    [commitShared],
+  );
+
+  const pushAdminCskhReply = (uid: string, reply: CskhChatMessage) =>
+    pushCskhMessage(uid, reply, () => {
+      const preview = reply.text
+        ? reply.text.slice(0, 140) + (reply.text.length > 140 ? '…' : '')
+        : 'CSKH VinClub đã gửi hình ảnh mới.';
+      void dispatchServerWebPush({
+        targetUserId: uid,
+        title: 'CSKH VinClub · Tin nhắn mới',
+        body: preview,
+        tag: 'vinclub-cskh-msg',
+        action: 'cskh',
+        url: '/?open=cskh',
+      });
+    });
+
+  /** Chuẩn bị gửi lại một tin lỗi của đúng người gửi; trả về null nếu tin không còn ở trạng thái lỗi. */
+  const prepareCskhRetry = (
+    uid: string,
+    messageId: string,
+    from: CskhChatMessage['from'],
+    canReachServer: boolean,
+  ): CskhChatMessage | null => {
+    const failed = sharedRef.current.cskhMessages.find(
+      (m) =>
+        m.id === messageId && m.userId === uid && m.from === from && m.delivery === 'failed',
+    );
+    if (!failed || !canReachServer) return null;
+    const now = new Date();
+    const next: CskhChatMessage = {
+      ...failed,
+      timestamp: now.getTime(),
+      timeLabel: nowTimeStr(now),
+      delivery: 'sending',
+    };
+    commitShared((prev) => ({
+      ...prev,
+      cskhMessages: [...prev.cskhMessages.filter((m) => m.id !== messageId), next],
+    }));
+    return next;
+  };
 
   // Đồng bộ trạng thái Vòng quay may mắn từ máy chủ khi tài khoản Firebase hoạt động.
   const refreshWheelState = useCallback(async () => {
@@ -1868,7 +1954,10 @@ export function useAccount() {
   const userCskhMessages = useMemo(
     () =>
       shared.cskhMessages.filter(
-        (m) => m.userId === activeUser.id && m.timestamp > cskhClearedBeforeMs,
+        (m) =>
+          m.userId === activeUser.id &&
+          m.timestamp > cskhClearedBeforeMs &&
+          !(m.from === 'admin' && m.delivery),
       ),
     [shared.cskhMessages, activeUser.id, cskhClearedBeforeMs],
   );
@@ -3851,6 +3940,7 @@ export function useAccount() {
           images: images.length > 0 ? images : undefined,
           timestamp: now.getTime(),
           timeLabel: nowTimeStr(now),
+          delivery: initialCskhDelivery(user.id, canSyncActiveToFirestore(user.id)),
         };
         box.current = nextMsg;
         return {
@@ -3862,10 +3952,15 @@ export function useAccount() {
           },
         };
       });
-      if (box.current && canSyncActiveToFirestore(targetUid)) {
-        const msg = box.current;
-        runFirestoreAsync(() => createCskhMessageDoc(targetUid, msg));
+      if (box.current?.delivery === 'sending') {
+        pushCskhMessage(targetUid, box.current);
       }
+    },
+
+    retryCskhMessage: (messageId: string) => {
+      const uid = sharedRef.current.activeUserId;
+      const msg = prepareCskhRetry(uid, messageId, 'user', canSyncActiveToFirestore(uid));
+      if (msg) pushCskhMessage(uid, msg);
     },
 
     // Chức năng dành cho Trang Quản trị viên (Admin Portal)
@@ -5440,6 +5535,10 @@ export function useAccount() {
           images: images.length > 0 ? images : undefined,
           timestamp: now.getTime(),
           timeLabel: nowTimeStr(now),
+          delivery: initialCskhDelivery(
+            userId,
+            isFirebaseAdmin && remoteUserIdsRef.current.has(userId),
+          ),
         };
         commitShared((prev) => ({
           ...prev,
@@ -5449,20 +5548,17 @@ export function useAccount() {
             [userId]: 0,
           },
         }));
-        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          runFirestoreAsync(() => createCskhMessageDoc(userId, reply));
-          const preview = clean
-            ? clean.slice(0, 140) + (clean.length > 140 ? '…' : '')
-            : 'CSKH VinClub đã gửi hình ảnh mới.';
-          void dispatchServerWebPush({
-            targetUserId: userId,
-            title: 'CSKH VinClub · Tin nhắn mới',
-            body: preview,
-            tag: 'vinclub-cskh-msg',
-            action: 'cskh',
-            url: '/?open=cskh',
-          });
-        }
+        if (reply.delivery === 'sending') pushAdminCskhReply(userId, reply);
+      },
+
+      retryAdminCskhReply: (userId: string, messageId: string) => {
+        const reply = prepareCskhRetry(
+          userId,
+          messageId,
+          'admin',
+          isFirebaseAdmin && remoteUserIdsRef.current.has(userId),
+        );
+        if (reply) pushAdminCskhReply(userId, reply);
       },
 
       deleteAdminCskhMessage: async (

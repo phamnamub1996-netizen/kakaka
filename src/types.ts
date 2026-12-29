@@ -200,6 +200,8 @@ export interface CskhChatMessage {
   images?: CskhChatImage[];
   timestamp: number;
   timeLabel: string;
+  /** Trạng thái gửi phía máy người gửi (không lưu Firestore); bỏ trống = đã gửi */
+  delivery?: 'sending' | 'failed';
 }
 
 export type DirectMessageKind = 'notification' | 'inbox';
