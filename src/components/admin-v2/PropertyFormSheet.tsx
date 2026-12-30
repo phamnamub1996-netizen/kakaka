@@ -271,47 +271,13 @@ export function PropertyFormSheet({
       onClose={onClose}
       title={initialProperty ? t.editProperty : t.addProperty}
       subtitle={
-        isFirebaseAdmin
-          ? isVi
-            ? 'Lưu trực tiếp vào Firestore & đồng bộ ngay tới ứng dụng hội viên'
-            : 'Saves live to Firestore and syncs immediately to member app'
-          : isVi
-            ? 'Đang ở chế độ nội bộ — kết nối Google Admin để đồng bộ mọi máy'
-            : 'Local admin mode — connect Google Admin to sync across devices'
+        isVi
+          ? 'Lưu và đồng bộ ngay tới ứng dụng hội viên VinClub'
+          : 'Saves and syncs immediately to the VinClub member app'
       }
       maxWidthClass="md:max-w-2xl"
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        {!isFirebaseAdmin && (
-          <div className="rounded-2xl bg-amber-500/15 border border-amber-400/35 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-start gap-2 min-w-0 flex-1">
-              <CloudOff className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-              <p className="text-[11.5px] leading-relaxed text-amber-100">
-                {isVi
-                  ? 'Chưa kết nối Google Admin: thay đổi chỉ lưu trên trình duyệt này. Kết nối Google Admin để đồng bộ trực tiếp tới tất cả điện thoại hội viên.'
-                  : 'Google Admin not connected: edits only save locally. Connect Google Admin to sync to all member devices.'}
-              </p>
-            </div>
-            {onConnectGoogleAdmin && (
-              <button
-                type="button"
-                disabled={connectingGoogle}
-                onClick={async () => {
-                  setConnectingGoogle(true);
-                  try {
-                    await onConnectGoogleAdmin();
-                  } finally {
-                    setConnectingGoogle(false);
-                  }
-                }}
-                className="min-h-[36px] px-3 rounded-xl bg-[#1BB97D] hover:bg-[#22CE8C] text-[#0E1726] text-[11.5px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                <span>{connectingGoogle ? 'Đang kết nối...' : 'Kết nối Google Admin'}</span>
-              </button>
-            )}
-          </div>
-        )}
 
         {errorMsg && (
           <div
@@ -335,7 +301,7 @@ export function PropertyFormSheet({
             aria-hidden="true"
           />
           <p className="text-xs font-semibold text-slate-300 mb-2">
-            {isVi ? 'Ảnh đại diện gói dự án (tự nén chuẩn Firestore)' : 'Project Photo'}
+            {isVi ? 'Ảnh đại diện gói dự án (tự nén dung lượng tối ưu)' : 'Project Photo'}
           </p>
           <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1 touch-pan-x">
             <button

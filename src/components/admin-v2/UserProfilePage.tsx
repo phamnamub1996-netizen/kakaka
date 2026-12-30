@@ -135,7 +135,7 @@ export function UserProfilePage({
   const effectiveTier: CardTier = profile.effectiveTier ?? 'member';
   const tierLabel = DAILY_INTEREST_TIER_LABELS[effectiveTier];
   const tierRate = DAILY_INTEREST_RATES[effectiveTier];
-  const dailyInterestEnabled = profile.dailyInterestEnabled !== false;
+  const dailyInterestEnabled = profile.dailyInterestEnabled === true;
   const withdrawLocked = Boolean(profile.withdrawLocked);
   const kyc = vinclubUser?.kyc;
   const investments = vinclubUser?.investments ?? [];

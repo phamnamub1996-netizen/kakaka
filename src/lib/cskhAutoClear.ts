@@ -73,9 +73,12 @@ export function evaluateCskhAutoClear(
 ): { state: CskhAutoClearState; clearedNow: boolean } {
   const prev = readCskhAutoClearState(userId);
   if (prev.leftAt !== null && now - prev.leftAt >= CSKH_AUTO_CLEAR_MS) {
+    // Mốc xóa dừng đúng tại thời điểm tròn 10 phút kể từ lúc rời khung chat,
+    // đảm bảo tin nhắn phản hồi mới của Quản trị viên gửi SAU mốc 10 phút vẫn hiển thị cho hội viên.
+    const cutoffMs = prev.leftAt + CSKH_AUTO_CLEAR_MS;
     const next: CskhAutoClearState = {
       leftAt: null,
-      clearedBeforeMs: Math.max(prev.clearedBeforeMs, now),
+      clearedBeforeMs: Math.max(prev.clearedBeforeMs, cutoffMs),
     };
     writeCskhAutoClearState(userId, next);
     return { state: next, clearedNow: true };

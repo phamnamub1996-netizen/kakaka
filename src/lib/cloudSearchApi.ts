@@ -1,5 +1,3 @@
-import { auth } from '../firebase';
-
 export type CloudSearchCategory = 'feature' | 'project' | 'news' | 'utility';
 
 export interface CloudSearchItem {
@@ -50,18 +48,7 @@ export interface ProjectCatalogSyncPayload {
 }
 
 async function getAuthHeaders(): Promise<Record<string, string> | null> {
-  const user = auth.currentUser;
-  if (!user) return null;
-  try {
-    const token = await user.getIdToken();
-    if (!token) return null;
-    return {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    };
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export async function fetchCloudUnifiedSearch(params: {

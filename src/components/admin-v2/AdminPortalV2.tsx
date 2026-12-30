@@ -48,7 +48,6 @@ import {
   UpcomingProjectNoticeModal,
   type UpcomingProjectNoticePayload,
 } from './UpcomingProjectNoticeModal';
-import { createRealtimeNotificationDoc } from '../../lib/firestoreSync';
 import type {
   AdminNotification,
   AppLanguage,
@@ -524,6 +523,26 @@ export default function AdminPortalV2({
         return;
       }
 
+      if (event.type === 'user:chat:message_sent' && event.originApp !== 'vinclub-member') {
+        const p = event.payload;
+        const key = (event.userCode || '').trim().toLowerCase();
+        const cleanPhone = (p.userPhone || '').replace(/\s+/g, '');
+        const matchedConv = conversationsRef.current.find(
+          (c) =>
+            (key && c.profile.userCode.toLowerCase() === key) ||
+            (cleanPhone && c.userPhone.replace(/\s+/g, '') === cleanPhone),
+        );
+        if (matchedConv && (p.text || p.imageUrl)) {
+          const images: CskhChatImage[] = p.imageUrl
+            ? [{ id: `ext-img-${Date.now()}`, url: p.imageUrl, name: 'photo.jpg' }]
+            : [];
+          admin.receiveExternalCskhMessage(matchedConv.id, p.text || '', images, p.userName);
+          playSoftNotificationChime();
+          onNotifyRef.current(`Tin nhắn CSKH mới từ ${matchedConv.userName}`);
+        }
+        return;
+      }
+
       if (event.type === 'user:account:upsert' && event.originApp !== 'vinclub-member') {
         const p = event.payload;
         const displayName = (p.userName || p.userCode || 'Thành viên mới').trim();
@@ -809,24 +828,6 @@ export default function AdminPortalV2({
       throw new Error(res.error || 'Không thể gửi thông báo dự án sắp mở.');
     }
 
-    // Đồng bộ trực tiếp vào collection `notifications` để bung LiveToastBanner + Rich Media Card tức thì
-    if (account.isFirebaseAdmin) {
-      const notifId = res.message?.id ? `ntf-${res.message.id}` : `ntf-proj-${Date.now()}`;
-      await createRealtimeNotificationDoc({
-        id: notifId,
-        userId: payload.targetUserId,
-        type: 'project',
-        title,
-        content: body,
-        imageUrl: payload.bannerDataUrl,
-        projectName: payload.projectName,
-        badgeText: payload.topBadge || 'SẮP MỞ NHẬN VỐN',
-        interestRate: payload.profitValue,
-        minInvest: payload.minValue,
-        actionUrl: payload.projectId,
-      }).catch(() => undefined);
-    }
-
     onNotify(
       payload.targetUserId === 'all'
         ? `Đã gửi thông báo banner "${payload.headline}" tới toàn bộ hội viên`
@@ -986,7 +987,7 @@ export default function AdminPortalV2({
     );
     onNotify(
       `Đã xóa người dùng "${res.deletedName || userId}" khỏi ứng dụng${
-        res.synced ? ' & đồng bộ Firestore' : ''
+        res.synced ? ' & đồng bộ tức thì' : ''
       }`,
     );
     return true;
@@ -1275,12 +1276,7 @@ export default function AdminPortalV2({
   };
 
   const handleConnectGoogleAdmin = async () => {
-    try {
-      await account.signInWithGoogle();
-      onNotify('Đã kết nối tài khoản Google Quản trị viên');
-    } catch {
-      onNotify('Chưa hoàn tất đăng nhập Google Admin.');
-    }
+    onNotify('Hệ thống đang đồng bộ trực tiếp không cần Firebase.');
   };
 
   const handleExportCsv = () => {

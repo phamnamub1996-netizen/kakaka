@@ -1,11 +1,13 @@
-import { getTierForPoints } from '../../data/account';
 import { parseProfitRateNum } from '../../data/projects';
-import { BOOTSTRAP_ADMIN_UID } from '../../firebase';
 import { formatVnd } from '../../lib/format';
-import { isUserCurrentlyOnline } from '../../lib/firestoreSync';
+import { isUserCurrentlyOnline } from '../../lib/presence';
 import { isReservedAdminUsername } from '../../lib/passwordAuth';
 import { getEffectiveProjectTiming } from '../../lib/projectSchedule';
-import { computeLockedProjectBalance, DAILY_INTEREST_TIER_LABELS } from '../../services/dailyInterestService';
+import {
+  computeLockedProjectBalance,
+  DAILY_INTEREST_TIER_LABELS,
+  getTierForAvailableBalance,
+} from '../../services/dailyInterestService';
 import type {
   AdminAuditLogRecord,
   AdminUserRecord,
@@ -74,7 +76,7 @@ export function propertyTypeToBrand(category: PropertyType): InvestmentBrand {
 }
 
 export function getEffectiveUserTier(user: AdminUserRecord): CardTier {
-  return user.tierLockedByAdmin && user.tier ? user.tier : getTierForPoints(user.points);
+  return user.tierLockedByAdmin && user.tier ? user.tier : getTierForAvailableBalance(user.points);
 }
 
 export function getUserInitials(name: string): string {
@@ -221,7 +223,7 @@ export const SEED_DEMO_USER_IDS = new Set(['u-nam', 'u-linh', 'u-hung', 'u-anh']
 export function isSystemOrSeedUser(user: AdminUserRecord): boolean {
   return (
     SEED_DEMO_USER_IDS.has(user.id) ||
-    user.id === BOOTSTRAP_ADMIN_UID ||
+    user.id.startsWith('admin-') ||
     isReservedAdminUsername(user.username || '')
   );
 }
@@ -425,7 +427,7 @@ export function mapUserToConversation(
       adminNote: uiMeta.userNotes[user.id] || '',
       effectiveTier,
       tierLockedByAdmin: Boolean(user.tierLockedByAdmin),
-      dailyInterestEnabled: user.dailyInterestEnabled !== false,
+      dailyInterestEnabled: user.dailyInterestEnabled === true,
       withdrawLocked: Boolean(user.withdrawLocked),
       withdrawLockReason: user.withdrawLockReason ?? null,
       accountLockReason: user.accountLockReason ?? null,

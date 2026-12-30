@@ -1,5 +1,3 @@
-import { auth } from '../firebase';
-
 export type PushPermissionState = NotificationPermission | 'unsupported';
 
 export type BackgroundPushStatus =
@@ -205,13 +203,7 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 async function getFirebaseIdToken(): Promise<string | null> {
-  try {
-    const user = auth.currentUser;
-    if (!user) return null;
-    return await user.getIdToken();
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 async function fetchVapidPublicKey(forceRefresh = false): Promise<string | null> {

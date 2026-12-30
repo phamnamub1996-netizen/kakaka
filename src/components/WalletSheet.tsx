@@ -2,11 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, History } from 'lucide-react';
 import { formatVnd } from '../lib/format';
 import type { SingleUserDailyInterestResult } from '../services/dailyInterestService';
-import {
-  buildProfitHistorySummary,
-  fetchUidScopedWalletSnapshot,
-  type UidScopedWalletSnapshot,
-} from '../services/profitHistoryService';
+import { buildProfitHistorySummary } from '../services/profitHistoryService';
 import type {
   InterestLogRecord,
   InvestmentBrand,
@@ -48,12 +44,10 @@ export default function WalletSheet({
   open,
   onClose,
   member,
-  activeUserId,
   availableBalance = 0,
   lockedProjectBalance = 0,
   totalProfitAccumulated = 0,
   interestLogs = [],
-  isFirebaseSyncedUser = false,
   scrollToProfitToken = 0,
   investments = [],
   onSelectBrand,
@@ -64,7 +58,6 @@ export default function WalletSheet({
   onInspectCard,
   onNotify,
 }: WalletSheetProps) {
-  const [walletSnap, setWalletSnap] = useState<UidScopedWalletSnapshot | null>(null);
   const [profitHighlighted, setProfitHighlighted] = useState(false);
   const profitSectionRef = useRef<HTMLElement | null>(null);
 
@@ -86,48 +79,14 @@ export default function WalletSheet({
     scrollToProfitHistory();
   }, [open, scrollToProfitToken, scrollToProfitHistory]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    if (isFirebaseSyncedUser && (investments.length > 0 || interestLogs.length > 0)) {
-      return undefined;
-    }
-    let active = true;
-    fetchUidScopedWalletSnapshot(activeUserId).then((snap) => {
-      if (!active) return;
-      setWalletSnap(snap);
-    });
-    return () => {
-      active = false;
-    };
-  }, [open, activeUserId, isFirebaseSyncedUser, investments.length, interestLogs.length]);
-
-  const uidScoped = Boolean(isFirebaseSyncedUser || walletSnap?.uidScoped);
-
-  const effectiveInvestments = useMemo(() => {
-    if (investments.length > 0) return investments;
-    if (walletSnap && walletSnap.investments.length > 0) return walletSnap.investments;
-    return investments;
-  }, [investments, walletSnap]);
-
-  const effectiveInterestLogs = useMemo(() => {
-    if (interestLogs.length > 0) return interestLogs;
-    if (walletSnap && walletSnap.interestLogs.length > 0) return walletSnap.interestLogs;
-    return interestLogs;
-  }, [interestLogs, walletSnap]);
-
-  const effectiveTotalProfit = useMemo(
-    () => Math.max(totalProfitAccumulated, walletSnap?.totalProfitAccumulated ?? 0),
-    [totalProfitAccumulated, walletSnap],
-  );
-
   const profitSummary = useMemo(
     () =>
-      buildProfitHistorySummary(effectiveInvestments, {
-        uidScoped,
-        interestLogs: effectiveInterestLogs,
-        totalProfitAccumulated: effectiveTotalProfit,
+      buildProfitHistorySummary(investments, {
+        uidScoped: true,
+        interestLogs,
+        totalProfitAccumulated,
       }),
-    [effectiveInvestments, uidScoped, effectiveInterestLogs, effectiveTotalProfit],
+    [investments, interestLogs, totalProfitAccumulated],
   );
 
   if (!open) return null;

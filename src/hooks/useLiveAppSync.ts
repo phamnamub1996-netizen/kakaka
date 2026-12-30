@@ -88,14 +88,20 @@ export function useLiveAppSync(): LiveAppSyncState {
     performSeamlessReload();
   }, [performSeamlessReload]);
 
+  const apiUnavailableRef = useRef(false);
+
   const checkServerVersion = useCallback(async () => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || apiUnavailableRef.current) return;
     try {
       const res = await fetch(`/api/version?t=${Date.now()}`, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
       });
-      if (!res.ok) return;
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        apiUnavailableRef.current = true;
+        return;
+      }
       const data = (await res.json()) as LiveAppVersionPayload;
       if (data.dailyInterestCron) {
         setServerCronStatus(data.dailyInterestCron);
@@ -113,7 +119,8 @@ export function useLiveAppSync(): LiveAppSyncState {
         triggerUpdateIfSafe();
       }
     } catch {
-      // Mạng tạm gián đoạn — sẽ tự kiểm tra lại ở chu kỳ tiếp theo.
+      // Mạng tạm gián đoạn hoặc deploy dạng Static SPA (Vercel) không có /api/version
+      apiUnavailableRef.current = true;
     }
   }, [triggerUpdateIfSafe]);
 

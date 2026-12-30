@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.jsx';
-import FirebaseErrorBoundary from './components/FirebaseErrorBoundary';
+import AppErrorBoundary from './components/AppErrorBoundary';
 
 // Google Maps Demo Key Tier 1 quota/auth detection registered before React mounts
 window.gm_authFailure = () => {
@@ -20,8 +20,8 @@ console.error = (...args) => {
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <FirebaseErrorBoundary>
+    <AppErrorBoundary>
       <App />
-    </FirebaseErrorBoundary>
+    </AppErrorBoundary>
   </StrictMode>,
 );

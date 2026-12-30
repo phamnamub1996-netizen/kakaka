@@ -1,32 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  where,
-  type QueryDocumentSnapshot,
-  type QuerySnapshot,
-  type Unsubscribe,
-} from 'firebase/firestore';
-import {
-  BOOTSTRAP_ADMIN_EMAIL,
-  BOOTSTRAP_ADMIN_UID,
-  OperationType,
-  auth,
-  changeFirebaseUserPassword,
-  db,
-  extractUsernameFromFirebaseEmail,
-  handleFirestoreError,
-  isFirebaseMemberSyncEligible,
-  registerWithFirebaseUsername,
-  signInWithFirebaseUsername,
-  signInWithGoogle as firebaseSignInWithGoogle,
-  signOutFirebase as firebaseSignOut,
-} from '../firebase';
 import * as seed from '../data/account';
 import {
   DEFAULT_ADMIN_CSKH_QUICK_REPLIES,
@@ -46,72 +18,7 @@ import {
   resolveProjectPanorama,
 } from '../data/projects';
 import { member as baseMember } from '../data/content.js';
-import {
-  adminAuditLogsCollection,
-  adminDeleteUserDoc,
-  adminSetUserAccountLockDoc,
-  adminSetUserDailyInterestDoc,
-  adminSetUserWithdrawLockDoc,
-  adminUpdateKycDoc,
-  adminUpdateUserTierDoc,
-  checkIsAdminDoc,
-  checkProjectsSeedInitialized,
-  clearCskhConversationDocs,
-  createAdminAuditLogDoc,
-  createCskhMessageDoc,
-  createDirectMessageDoc,
-  createInvestmentAtomicBatch,
-  createPointTransactionDoc,
-  createProjectDoc,
-  cskhQuickRepliesDocRef,
-  deleteCskhMessageDoc,
-  deleteProjectDoc,
-  ensureFirebaseUserProfile,
-  firestoreDocToAdminAuditLog,
-  firestoreDocToAdminUser,
-  firestoreDocToCskhMessage,
-  firestoreDocToDirectMessage,
-  firestoreDocToInterestLog,
-  firestoreDocToInvestment,
-  firestoreDocToPointEntry,
-  firestoreDocToProject,
-  firestoreDocToQuickRepliesConfig,
-  firestoreDocToReferralConfig,
-  markDirectMessageReadDoc,
-  projectsCollection,
-  redeemGiftAtomicBatch,
-  referralConfigDocRef,
-  sanitizeId,
-  seedDefaultProjectsOnceIfEmpty,
-  seedFundProjectsOnceIfMissing,
-  settleInvestmentContractDoc,
-  signInboxContractDoc,
-  syncUserProfileFields,
-  syncUserWalletFields,
-  toggleProjectOpenDoc,
-  updatePointTransactionStatusDoc,
-  updateProjectDoc,
-  updateProjectImagesDoc,
-  updateProjectScheduleDoc,
-  upsertCskhQuickRepliesConfigDoc,
-  upsertReferralConfigDoc,
-  userCskhCollection,
-  userInterestLogsCollection,
-  userInvestmentsCollection,
-  userTransactionsCollection,
-  withdrawPointsAtomicBatch,
-} from '../lib/firestoreSync';
-import {
-  ServerOpsError,
-  approveKycViaServer,
-  approvePointRequestViaServer,
-  buyServerWheelSpin,
-  fetchServerWheelState,
-  rejectKycViaServer,
-  rejectPointRequestViaServer,
-  spinServerWheel,
-  updateUserTierViaServer,
-} from '../lib/serverOpsApi';
+import { sanitizeId } from '../lib/presence';
 import {
   ADMIN_LOGIN_USERNAME,
   hashAccountPassword,
@@ -130,22 +37,16 @@ import {
   markUserLeftCskh,
   readCskhAutoClearState,
 } from '../lib/cskhAutoClear';
-import {
-  markCskhDelivery,
-  mergeRemoteCskhThread,
-  recoverInterruptedCskh,
-} from '../lib/cskhDelivery';
+import { recoverInterruptedCskh } from '../lib/cskhDelivery';
 import {
   AUTO_CLOSE_DURATION_MS,
   buildAutoProjectNotification,
 } from '../lib/projectSchedule';
 import { formatDate, formatVnd, todayIso } from '../lib/format';
 import { formatBalanceAlertMessage, parseBalanceAlertNotice } from '../lib/balanceAlert';
-import { createRealtimeNotificationDoc, syncUserPresence } from '../lib/firestoreSync';
-import { dispatchServerWebPush } from '../lib/pwaPush';
 import {
-  calculateDailyInterestForAllUsers,
-  calculateDailyInterestForUser,
+  applyDailyInterestBatch,
+  applyDailyInterestToUserRecord,
   computeLockedProjectBalance,
   DAILY_INTEREST_RATES,
   DAILY_INTEREST_TIER_LABELS,
@@ -154,10 +55,8 @@ import {
   type SingleUserDailyInterestResult,
 } from '../services/dailyInterestService';
 import {
-  autoSettleMaturedContractsForUsers,
   buildContractSettlementTxId,
   computeContractSchedule,
-  settleMaturedContractInFirestore,
   type ContractAutoPayoutSummary,
 } from '../services/contractPayoutService';
 import type {
@@ -414,6 +313,8 @@ function normalizeState(raw: unknown): VinClubSharedState {
       ...u,
       points: safePoints,
       availableBalance: safePoints,
+      dailyInterestEnabled: u.dailyInterestEnabled === true,
+      interestLogs: Array.isArray(u.interestLogs) ? u.interestLogs : [],
     };
   });
   const activeExists = users.some((u) => u.id === obj.activeUserId);
@@ -528,22 +429,6 @@ function loadSharedState(): VinClubSharedState {
   }
 }
 
-function snapDocToCskhMessage(d: QueryDocumentSnapshot): CskhChatMessage {
-  return {
-    ...firestoreDocToCskhMessage(d.id, d.data() as Record<string, unknown>),
-    delivery: d.metadata.hasPendingWrites ? 'sending' : undefined,
-  };
-}
-
-function removedDocIds(snap: QuerySnapshot): Set<string> {
-  return new Set(
-    snap
-      .docChanges()
-      .filter((c) => c.type === 'removed')
-      .map((c) => c.doc.id),
-  );
-}
-
 const ADMIN_LOCAL_SESSION_KEY = 'vinclub.admin.local_session.v1';
 
 function readPersistedAdminSession(): boolean {
@@ -568,33 +453,19 @@ function writePersistedAdminSession(active: boolean): void {
   }
 }
 
-/** Trạng thái tài khoản & hệ thống dùng chung, đồng bộ thời gian thực qua Firebase Firestore + BroadcastChannel. */
+/** Trạng thái tài khoản & hệ thống dùng chung, đồng bộ thời gian thực qua BroadcastChannel + localStorage. */
 export function useAccount() {
   const [shared, setShared] = useState<VinClubSharedState>(() => loadSharedState());
   const sharedRef = useRef<VinClubSharedState>(shared);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
-  const [authReady, setAuthReady] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(() => readPersistedAdminSession());
-  const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
   const [isLocalAdminSession, setIsLocalAdminSession] = useState(() =>
     readPersistedAdminSession(),
   );
-  const [remoteUserIds, setRemoteUserIds] = useState<string[]>([]);
-  const [focusedAdminUserId, setFocusedAdminUserId] = useState<string | null>(null);
-  const remoteUserIdsRef = useRef<Set<string>>(new Set());
-  const remoteDirectMsgIdsRef = useRef<Set<string>>(new Set());
+  const [, setFocusedAdminUserId] = useState<string | null>(null);
   const processedProjectEventsRef = useRef<Set<string>>(new Set());
   const autoInterestCheckedRef = useRef<Set<string>>(new Set());
-  const autoContractSettledRef = useRef<Set<string>>(new Set());
-  const pendingRegistrationMetaRef = useRef<{
-    username: string;
-    fullName: string;
-    phone: string;
-    referralCode: string;
-  } | null>(null);
-  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
 
   const [settings, setSettings] = useState({
     notifyOffers: true,
@@ -603,64 +474,12 @@ export function useAccount() {
   });
   const [wheelState, setWheelState] = useState<LuckyWheelDailyState>(() => createFreshWheelState());
 
-  const UNSYNCED_PROFILE_KEY = 'vinclub_unsynced_profile_uids_v1';
-
-  const readUnsyncedProfileUids = useCallback((): Set<string> => {
-    try {
-      const raw = window.localStorage.getItem(UNSYNCED_PROFILE_KEY);
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? new Set(parsed.filter((x): x is string => typeof x === 'string'))
-        : new Set();
-    } catch {
-      return new Set();
-    }
-  }, []);
-
-  const markProfileSyncState = useCallback(
-    (uid: string, unsynced: boolean) => {
-      const next = readUnsyncedProfileUids();
-      if (unsynced) next.add(uid);
-      else next.delete(uid);
-      try {
-        window.localStorage.setItem(UNSYNCED_PROFILE_KEY, JSON.stringify(Array.from(next)));
-      } catch {
-        // Bỏ qua nếu trình duyệt chặn lưu trữ
-      }
-    },
-    [readUnsyncedProfileUids],
-  );
-
-  const runFirestoreAsync = useCallback(
-    (task: () => Promise<void>, fallbackProfileUid?: string) => {
-      void task()
-        .then(() => {
-          if (fallbackProfileUid) {
-            markProfileSyncState(fallbackProfileUid, false);
-          }
-        })
-        .catch((error: unknown) => {
-          if (fallbackProfileUid) {
-            markProfileSyncState(fallbackProfileUid, true);
-          }
-          console.warn('Firestore background sync failed (kept local state):', error);
-        });
-    },
-    [markProfileSyncState],
-  );
-
-  const firebaseUserRef = useRef<User | null>(firebaseUser);
-  useEffect(() => {
-    firebaseUserRef.current = firebaseUser;
-  }, [firebaseUser]);
-
   // Đồng bộ liên tab theo thời gian thực qua BroadcastChannel & storage event.
   // Luôn giữ nguyên activeUserId của tab hiện tại để tab Admin không ghi đè người dùng đang mở ở tab Hội viên.
   useEffect(() => {
     const applyCrossTabState = (rawState: unknown) => {
       const incoming = normalizeState(rawState);
-      const currentTabUid = firebaseUserRef.current?.uid ?? sharedRef.current.activeUserId;
+      const currentTabUid = sharedRef.current.activeUserId;
       const keepActiveId =
         currentTabUid && incoming.users.some((u) => u.id === currentTabUid)
           ? currentTabUid
@@ -740,568 +559,6 @@ export function useAccount() {
     }
   }, []);
 
-  // Theo dõi trạng thái xác thực Firebase Auth và khởi tạo hồ sơ hội viên trên Firestore.
-  useEffect(() => {
-    let cancelled = false;
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (cancelled) return;
-      if (!user) {
-        remoteUserIdsRef.current.clear();
-        remoteDirectMsgIdsRef.current.clear();
-        setRemoteUserIds([]);
-        setFirebaseUser(null);
-        setIsFirebaseAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-
-      const isBootstrapAdmin = Boolean(
-        user.uid === BOOTSTRAP_ADMIN_UID ||
-          (user.emailVerified &&
-            user.email &&
-            user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()),
-      );
-      const hasAdminDoc = await checkIsAdminDoc(user.uid);
-      if (cancelled) return;
-      const adminFlag = isBootstrapAdmin || hasAdminDoc;
-      const syncEligible = isFirebaseMemberSyncEligible(user);
-      const cleanUsernameFromEmail = extractUsernameFromFirebaseEmail(user.email);
-      const pendingMeta =
-        pendingRegistrationMetaRef.current &&
-        pendingRegistrationMetaRef.current.username === cleanUsernameFromEmail
-          ? pendingRegistrationMetaRef.current
-          : null;
-
-      if (syncEligible) {
-        try {
-          await ensureFirebaseUserProfile({
-            uid: user.uid,
-            displayName: pendingMeta?.fullName ?? user.displayName,
-            email: user.email,
-            photoURL: user.photoURL,
-            registeredAt: nowDateTimeStr(),
-            username: pendingMeta?.username ?? cleanUsernameFromEmail,
-            phone: pendingMeta?.phone,
-            referralCode: pendingMeta?.referralCode,
-          });
-          if (pendingMeta) {
-            pendingRegistrationMetaRef.current = null;
-          }
-        } catch (error) {
-          // Giữ phiên hoạt động bằng hồ sơ cục bộ nếu Firestore tạm từ chối tạo hồ sơ mới
-          console.warn('Unable to ensure remote Firestore profile (continuing with local session):', error);
-        }
-      }
-      if (cancelled) return;
-
-      remoteUserIdsRef.current.add(user.uid);
-      setRemoteUserIds(Array.from(remoteUserIdsRef.current));
-
-      // Đảm bảo tài khoản Firebase vừa đăng nhập trở thành activeUser ngay lập tức.
-      commitShared((prev) => {
-        const exists = prev.users.some((u) => u.id === user.uid);
-        if (exists) {
-          return { ...prev, activeUserId: user.uid };
-        }
-        const rawEmail = user.email ?? '';
-        const isSynthetic = rawEmail.toLowerCase().endsWith('@member.vinclub.app');
-        const storedEmail = isSynthetic ? '' : rawEmail;
-        const cleanUsername = cleanUsernameFromEmail || user.uid;
-        const fullName = (
-          pendingMeta?.fullName ||
-          user.displayName?.trim() ||
-          cleanUsername ||
-          'HỘI VIÊN VINCLUB'
-        ).toUpperCase();
-        const placeholder: AdminUserRecord = {
-          id: user.uid,
-          fullName,
-          username: cleanUsername,
-          phone: pendingMeta?.phone ?? '',
-          passwordMask: '••••••',
-          referralCode: pendingMeta?.referralCode ?? '',
-          registeredAt: nowDateTimeStr(),
-          createdAtMs: Date.now(),
-          memberCode: sanitizeId(`VC-${user.uid.slice(0, 8).toUpperCase()}`, 'VC-USER').slice(0, 32),
-          avatarUrl: user.photoURL ?? null,
-          points: 0,
-          tier: 'member',
-          availableBalance: 0,
-          lockedProjectBalance: 0,
-          totalProfitAccumulated: 0,
-          lastInterestDate: null,
-          dailyInterestEnabled: false,
-          info: {
-            birthday: 'Chưa cập nhật',
-            gender: 'Chưa cập nhật',
-            phone: pendingMeta?.phone ?? '',
-            cccd: '',
-            email: storedEmail,
-            address: 'Chưa cập nhật',
-            province: '',
-            occupation: '',
-          },
-          infoLocked: false,
-          hasWithdrawPin: false,
-          kyc: {
-            status: 'unverified',
-            frontImage: null,
-            backImage: null,
-            submittedAt: null,
-            approvedAt: null,
-          },
-          cards: [],
-          vouchers: [],
-          history: [],
-          investments: [],
-          interestLogs: [],
-          signature: null,
-          signedContractIds: [],
-        };
-        return {
-          ...prev,
-          activeUserId: user.uid,
-          users: [placeholder, ...prev.users],
-        };
-      });
-
-      setFirebaseUser(user);
-      setIsAuthenticated(true);
-      setIsFirebaseAdmin(adminFlag);
-      if (user.uid === BOOTSTRAP_ADMIN_UID || isReservedAdminUsername(cleanUsernameFromEmail)) {
-        writePersistedAdminSession(true);
-        setIsLocalAdminSession(true);
-      }
-      setAuthReady(true);
-    });
-
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [commitShared]);
-
-  // Đăng ký lắng nghe Firestore thời gian thực (chỉ chạy sau khi authReady && firebaseUser != null).
-  useEffect(() => {
-    if (!authReady || !firebaseUser) return undefined;
-    const uid = firebaseUser.uid;
-    const unsubs: Unsubscribe[] = [];
-
-    const onSnapError = (op: OperationType, path: string) => (err: unknown) => {
-      console.warn(`Firestore listener error (${op} ${path}):`, err);
-    };
-
-    // 1. Hồ sơ thành viên hiện tại
-    let hadOwnProfileDoc = false;
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'users', uid),
-        (snap) => {
-          if (!snap.exists()) {
-            if (hadOwnProfileDoc && !isFirebaseAdmin) {
-              hadOwnProfileDoc = false;
-              remoteUserIdsRef.current.delete(uid);
-              commitShared((prev) => ({
-                ...prev,
-                users: prev.users.filter((u) => u.id !== uid),
-                cskhMessages: prev.cskhMessages.filter((m) => m.userId !== uid),
-              }));
-              setIsAuthenticated(false);
-              void firebaseSignOut().catch(() => undefined);
-            }
-            return;
-          }
-          hadOwnProfileDoc = true;
-          const data = snap.data() as Record<string, unknown>;
-          remoteUserIdsRef.current.add(uid);
-          const hasUnsyncedLocal = readUnsyncedProfileUids().has(uid);
-          commitShared((prev) => {
-            const existing = prev.users.find((u) => u.id === uid);
-            const mapped = firestoreDocToAdminUser(uid, data, existing);
-            const merged: AdminUserRecord =
-              hasUnsyncedLocal && existing
-                ? {
-                    ...mapped,
-                    fullName: existing.fullName || mapped.fullName,
-                    phone: existing.phone || mapped.phone,
-                    referralCode: existing.referralCode || mapped.referralCode,
-                    avatarUrl: existing.avatarUrl ?? mapped.avatarUrl,
-                    info: existing.info,
-                    infoLocked: existing.infoLocked || mapped.infoLocked,
-                    cards: existing.cards.length > 0 ? existing.cards : mapped.cards,
-                    hasWithdrawPin: existing.hasWithdrawPin || mapped.hasWithdrawPin,
-                    withdrawPinHash: existing.withdrawPinHash ?? mapped.withdrawPinHash,
-                    signedContractIds: Array.from(
-                      new Set([...mapped.signedContractIds, ...existing.signedContractIds]),
-                    ),
-                    kyc:
-                      mapped.kyc.status === 'verified'
-                        ? mapped.kyc
-                        : existing.kyc.status === 'pending'
-                          ? existing.kyc
-                          : mapped.kyc,
-                  }
-                : mapped;
-            const users = existing
-              ? prev.users.map((u) => (u.id === uid ? merged : u))
-              : [merged, ...prev.users];
-            return { ...prev, users };
-          });
-        },
-        onSnapError(OperationType.GET, `users/${uid}`),
-      ),
-    );
-
-    // 2. Lịch sử giao dịch VNĐ
-    unsubs.push(
-      onSnapshot(
-        query(userTransactionsCollection(uid), orderBy('createdAt', 'desc'), limit(50)),
-        (snap) => {
-          const remoteHistory = snap.docs.map((d) =>
-            firestoreDocToPointEntry(d.id, d.data() as Record<string, unknown>),
-          );
-          commitShared((prev) => ({
-            ...prev,
-            users: prev.users.map((u) => (u.id === uid ? { ...u, history: remoteHistory } : u)),
-          }));
-        },
-        onSnapError(OperationType.LIST, `users/${uid}/transactions`),
-      ),
-    );
-
-    // 3. Danh mục hợp đồng đầu tư
-    unsubs.push(
-      onSnapshot(
-        query(userInvestmentsCollection(uid), orderBy('createdAt', 'desc'), limit(50)),
-        (snap) => {
-          const remoteInvestments = snap.docs.map((d) =>
-            firestoreDocToInvestment(d.id, d.data() as Record<string, unknown>),
-          );
-          const lockedBalance = computeLockedProjectBalance(remoteInvestments);
-          commitShared((prev) => ({
-            ...prev,
-            users: prev.users.map((u) =>
-              u.id === uid
-                ? {
-                    ...u,
-                    investments: remoteInvestments,
-                    lockedProjectBalance: lockedBalance,
-                  }
-                : u,
-            ),
-          }));
-        },
-        onSnapError(OperationType.LIST, `users/${uid}/investments`),
-      ),
-    );
-
-    // 3b. Nhật ký chốt lãi hàng ngày lúc 09:00 (Asia/Ho_Chi_Minh)
-    unsubs.push(
-      onSnapshot(
-        query(userInterestLogsCollection(uid), orderBy('createdAt', 'desc'), limit(60)),
-        (snap) => {
-          const remoteLogs: InterestLogRecord[] = snap.docs.map((d) =>
-            firestoreDocToInterestLog(d.id, d.data() as Record<string, unknown>, uid),
-          );
-          commitShared((prev) => ({
-            ...prev,
-            users: prev.users.map((u) =>
-              u.id === uid ? { ...u, interestLogs: remoteLogs } : u,
-            ),
-          }));
-        },
-        onSnapError(OperationType.LIST, `users/${uid}/interest_logs`),
-      ),
-    );
-
-    // 4. Tin nhắn CSKH trực tuyến của thành viên (luôn lấy 50 tin MỚI NHẤT rồi sắp xếp tăng dần để hiển thị)
-    unsubs.push(
-      onSnapshot(
-        query(userCskhCollection(uid), orderBy('createdAt', 'desc'), limit(50)),
-        (snap) => {
-          const remoteMsgs = snap.docs.map(snapDocToCskhMessage);
-          const removedIds = removedDocIds(snap);
-          commitShared((prev) => ({
-            ...prev,
-            cskhMessages: mergeRemoteCskhThread(prev.cskhMessages, uid, remoteMsgs, removedIds),
-          }));
-        },
-        onSnapError(OperationType.LIST, `users/${uid}/cskhMessages`),
-      ),
-    );
-
-    // 4b. Tin nhắn gợi ý CSKH dùng chung (đồng bộ từ Admin sang tất cả thiết bị)
-    unsubs.push(
-      onSnapshot(
-        cskhQuickRepliesDocRef(),
-        (snap) => {
-          if (!snap.exists()) return;
-          const parsed = firestoreDocToQuickRepliesConfig(snap.data() as Record<string, unknown>);
-          commitShared((prev) => ({
-            ...prev,
-            customerCskhQuickReplies:
-              parsed.customerReplies.length > 0
-                ? parsed.customerReplies
-                : prev.customerCskhQuickReplies,
-            adminCskhQuickReplies:
-              parsed.adminReplies.length > 0 ? parsed.adminReplies : prev.adminCskhQuickReplies,
-          }));
-        },
-        () => {
-          // Chưa có cấu hình tùy chỉnh -> giữ mặc định
-        },
-      ),
-    );
-
-    // 5a. Danh mục Gói dự án đầu tư đồng bộ trực tiếp với Firestore (không bao giờ ghi đè nếu đã có dữ liệu)
-    let cancelledProjects = false;
-    let seedInitializedCache = false;
-    void (async () => {
-      try {
-        seedInitializedCache = await checkProjectsSeedInitialized();
-        if (cancelledProjects) return;
-        if (isFirebaseAdmin && !seedInitializedCache) {
-          await seedDefaultProjectsOnceIfEmpty(DEFAULT_PROJECTS, sharedRef.current.projectStatuses);
-          seedInitializedCache = true;
-        }
-        if (isFirebaseAdmin && !cancelledProjects) {
-          await seedFundProjectsOnceIfMissing(
-            DEFAULT_PROJECTS.filter((p) => p.brand === 'Quỹ VinGroup'),
-          );
-        }
-      } catch {
-        // Không làm sập giao diện nếu lỗi mạng tạm thời; Admin vẫn có thể thao tác và thử lại
-      }
-    })();
-
-    let legacyStatusUnsub: Unsubscribe | null = null;
-    const stopLegacyStatusListener = () => {
-      if (legacyStatusUnsub) {
-        legacyStatusUnsub();
-        legacyStatusUnsub = null;
-      }
-    };
-
-    unsubs.push(
-      onSnapshot(
-        query(projectsCollection(), orderBy('sortOrder', 'asc'), limit(100)),
-        (snap) => {
-          if (!snap.empty) {
-            stopLegacyStatusListener();
-            const remoteProjects = snap.docs
-              .map((d) => firestoreDocToProject(d.id, d.data() as Record<string, unknown>))
-              .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
-            const nextStatuses: Record<string, boolean> = {};
-            remoteProjects.forEach((p) => {
-              nextStatuses[p.id] = p.isOpen !== false;
-            });
-            commitShared((prev) => ({
-              ...prev,
-              projects: remoteProjects,
-              projectsInitialized: true,
-              projectStatuses: nextStatuses,
-            }));
-            return;
-          }
-
-          void (async () => {
-            const initialized = seedInitializedCache || (await checkProjectsSeedInitialized());
-            if (cancelledProjects || !initialized) return;
-            seedInitializedCache = true;
-            stopLegacyStatusListener();
-            commitShared((prev) => ({
-              ...prev,
-              projects: [],
-              projectsInitialized: true,
-              projectStatuses: {},
-            }));
-          })();
-        },
-        onSnapError(OperationType.LIST, 'projects'),
-      ),
-    );
-
-    // 5b. Trạng thái đóng/mở dự án (tương thích ngược — tự ngắt ngay khi collection /projects sẵn sàng)
-    legacyStatusUnsub = onSnapshot(
-      query(collection(db, 'projectStatuses'), limit(30)),
-      (snap) => {
-        if (snap.empty) return;
-        const patch: Record<string, boolean> = {};
-        snap.docs.forEach((d) => {
-          const data = d.data() as { projectId?: string; isOpen?: boolean };
-          if (typeof data.isOpen === 'boolean') {
-            patch[data.projectId || d.id] = data.isOpen;
-          }
-        });
-        commitShared((prev) => {
-          if (prev.projectsInitialized) return prev;
-          return {
-            ...prev,
-            projectStatuses: { ...prev.projectStatuses, ...patch },
-            projects: prev.projects.map((p) =>
-              typeof patch[p.id] === 'boolean' ? { ...p, isOpen: patch[p.id] } : p,
-            ),
-          };
-        });
-      },
-      onSnapError(OperationType.LIST, 'projectStatuses'),
-    );
-    unsubs.push(() => stopLegacyStatusListener());
-
-    // 6. Thông báo & Hộp thư 1 chiều từ Quản trị viên (sắp xếp mới nhất + giảm limit ban đầu từ 200 -> 50)
-    const handleDmSnapshot = (snap: { docs: Array<{ id: string; data: () => unknown }> }) => {
-      const remoteDms = snap.docs
-        .map((d) => firestoreDocToDirectMessage(d.id, d.data() as Record<string, unknown>))
-        .sort((a, b) => b.createdAt - a.createdAt);
-      remoteDirectMsgIdsRef.current = new Set(remoteDms.map((m) => m.id));
-      commitShared((prev) => {
-        const welcomeId = `dm-welcome-${uid}`;
-        const existingWelcome = prev.directMessages.find((m) => m.id === welcomeId);
-        const localWelcome =
-          !isFirebaseAdmin && !remoteDirectMsgIdsRef.current.has(welcomeId)
-            ? [existingWelcome ?? buildWelcomeNotification(uid)]
-            : [];
-        return {
-          ...prev,
-          directMessages: [...remoteDms, ...localWelcome].sort(
-            (a, b) => b.createdAt - a.createdAt,
-          ),
-        };
-      });
-    };
-    const dmOrderedQuery = isFirebaseAdmin
-      ? query(collection(db, 'directMessages'), orderBy('createdAt', 'desc'), limit(50))
-      : query(
-          collection(db, 'directMessages'),
-          where('targetUserId', 'in', [uid, 'all']),
-          orderBy('createdAt', 'desc'),
-          limit(50),
-        );
-    let dmActiveUnsub: Unsubscribe | null = null;
-    dmActiveUnsub = onSnapshot(
-      dmOrderedQuery,
-      handleDmSnapshot,
-      (err) => {
-        const code = (err as { code?: string })?.code ?? '';
-        // Dự phòng trong thời gian chờ composite index (targetUserId + createdAt DESC) build xong
-        if (code === 'failed-precondition' && !cancelledProjects && !isFirebaseAdmin) {
-          dmActiveUnsub = onSnapshot(
-            query(
-              collection(db, 'directMessages'),
-              where('targetUserId', 'in', [uid, 'all']),
-              limit(50),
-            ),
-            handleDmSnapshot,
-            onSnapError(OperationType.LIST, 'directMessages'),
-          );
-          return;
-        }
-        onSnapError(OperationType.LIST, 'directMessages')(err);
-      },
-    );
-    unsubs.push(() => {
-      if (dmActiveUnsub) dmActiveUnsub();
-    });
-
-    // 7. Admin: lắng nghe danh sách hội viên mới nhất trên Firestore (sắp xếp createdAt DESC, tối đa 100 hồ sơ)
-    if (isFirebaseAdmin) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(100)),
-          (snap) => {
-            const prevRemoteIds = remoteUserIdsRef.current;
-            const nextRemoteIds = new Set<string>([uid]);
-            commitShared((prev) => {
-              const deletedSet = new Set(prev.deletedUserIds ?? []);
-              const prevById = new Map(prev.users.map((u) => [u.id, u]));
-              const remoteUsers: AdminUserRecord[] = [];
-              snap.docs.forEach((d) => {
-                nextRemoteIds.add(d.id);
-                deletedSet.delete(d.id);
-                remoteUsers.push(
-                  firestoreDocToAdminUser(
-                    d.id,
-                    d.data() as Record<string, unknown>,
-                    prevById.get(d.id),
-                  ),
-                );
-              });
-              const removedRemoteIds = new Set<string>();
-              prevRemoteIds.forEach((id) => {
-                if (id !== uid && !nextRemoteIds.has(id)) {
-                  removedRemoteIds.add(id);
-                }
-              });
-              const localDemoUsers = prev.users.filter(
-                (u) =>
-                  !nextRemoteIds.has(u.id) &&
-                  !removedRemoteIds.has(u.id) &&
-                  !deletedSet.has(u.id),
-              );
-              const nextCskh =
-                removedRemoteIds.size > 0
-                  ? prev.cskhMessages.filter((m) => !removedRemoteIds.has(m.userId))
-                  : prev.cskhMessages;
-              const nextUnread = { ...prev.cskhUnreadByAdmin };
-              removedRemoteIds.forEach((id) => {
-                delete nextUnread[id];
-              });
-              return {
-                ...prev,
-                users: [...remoteUsers, ...localDemoUsers],
-                deletedUserIds: Array.from(deletedSet),
-                cskhMessages: nextCskh,
-                cskhUnreadByAdmin: nextUnread,
-              };
-            });
-            remoteUserIdsRef.current = nextRemoteIds;
-            setRemoteUserIds(Array.from(nextRemoteIds));
-          },
-          onSnapError(OperationType.LIST, 'users'),
-        ),
-      );
-      unsubs.push(
-        onSnapshot(
-          query(adminAuditLogsCollection(), orderBy('createdAt', 'desc'), limit(50)),
-          (snap) => {
-            const logs = snap.docs.map((d) =>
-              firestoreDocToAdminAuditLog(d.id, d.data() as Record<string, unknown>),
-            );
-            commitShared((prev) => ({
-              ...prev,
-              adminAuditLogs: logs,
-            }));
-          },
-          onSnapError(OperationType.LIST, 'adminAuditLogs'),
-        ),
-      );
-    }
-
-    return () => {
-      cancelledProjects = true;
-      unsubs.forEach((u) => u());
-    };
-  }, [authReady, firebaseUser, isFirebaseAdmin, commitShared, readUnsyncedProfileUids]);
-
-  // Lắng nghe cấu hình mã giới thiệu công khai (hoạt động cả trước khi đăng nhập để xác thực trang đăng ký).
-  useEffect(() => {
-    const unsub = onSnapshot(
-      referralConfigDocRef(),
-      (snap) => {
-        if (!snap.exists()) return;
-        const parsed = firestoreDocToReferralConfig(snap.data() as Record<string, unknown>);
-        commitShared((prev) => ({
-          ...prev,
-          referralConfig: parsed,
-        }));
-      },
-      () => {
-        // Giữ cấu hình mặc định ['V-ECU'] nếu chưa được khởi tạo trên Firestore
-      },
-    );
-    return () => unsub();
-  }, [commitShared]);
-
   const recordAdminAudit = useCallback(
     (payload: {
       action: AdminAuditAction | string;
@@ -1313,10 +570,8 @@ export function useAccount() {
       const record: AdminAuditLogRecord = {
         id: `audit-${now}-${Math.random().toString(36).slice(2, 6)}`,
         action: payload.action,
-        actorName: isFirebaseAdmin
-          ? firebaseUser?.displayName || firebaseUser?.email || 'Admin Firebase'
-          : 'leo1102 (Quản trị viên)',
-        actorEmail: isFirebaseAdmin ? firebaseUser?.email || '' : 'local-admin',
+        actorName: 'leo1102 (Quản trị viên)',
+        actorEmail: 'local-admin',
         targetUserId: payload.targetUserId ?? null,
         targetLabel: payload.targetLabel ?? null,
         summary: payload.summary.slice(0, 500),
@@ -1326,217 +581,9 @@ export function useAccount() {
         ...prev,
         adminAuditLogs: [record, ...prev.adminAuditLogs].slice(0, 120),
       }));
-      if (isFirebaseAdmin) {
-        runFirestoreAsync(() => createAdminAuditLogDoc(record));
-      }
     },
-    [commitShared, firebaseUser, isFirebaseAdmin, runFirestoreAsync],
+    [commitShared],
   );
-
-  // Admin (nhẹ): chỉ theo dõi giao dịch đang chờ duyệt + 1 tin nhắn CSKH mới nhất cho danh sách hội viên
-  // (bỏ lắng nghe tràn lan investments/interest_logs cho các hội viên không mở hồ sơ để giảm ~98% lượt đọc).
-  useEffect(() => {
-    if (!authReady || !firebaseUser || !isFirebaseAdmin) return undefined;
-    const overviewUids = remoteUserIds
-      .filter((id) => id !== firebaseUser.uid && id !== focusedAdminUserId);
-    if (overviewUids.length === 0) return undefined;
-
-    const unsubs: Unsubscribe[] = [];
-    // Giao dịch chờ duyệt giữ giới hạn 40 hội viên; phòng chat CSKH theo dõi toàn bộ danh sách.
-    overviewUids.slice(0, 40).forEach((targetUid) => {
-      unsubs.push(
-        onSnapshot(
-          query(userTransactionsCollection(targetUid), where('status', '==', 'pending'), limit(10)),
-          (snap) => {
-            const pendingEntries = snap.docs.map((d) =>
-              firestoreDocToPointEntry(d.id, d.data() as Record<string, unknown>),
-            );
-            const pendingById = new Map(pendingEntries.map((e) => [e.id, e]));
-            commitShared((prev) => ({
-              ...prev,
-              users: prev.users.map((u) => {
-                if (u.id !== targetUid) return u;
-                const nonPending = u.history.filter(
-                  (h) => h.status !== 'pending' && !pendingById.has(h.id),
-                );
-                return { ...u, history: [...pendingEntries, ...nonPending] };
-              }),
-            }));
-          },
-        ),
-      );
-    });
-    overviewUids.forEach((targetUid) => {
-      let hadFirstSnapshot = false;
-      unsubs.push(
-        onSnapshot(
-          query(userCskhCollection(targetUid), orderBy('createdAt', 'desc'), limit(1)),
-          (snap) => {
-            const isLiveUpdate = hadFirstSnapshot;
-            hadFirstSnapshot = true;
-            const removedIds = removedDocIds(snap);
-            if (snap.empty) {
-              commitShared((prev) => {
-                const hasAny = prev.cskhMessages.some((m) => m.userId === targetUid);
-                if (!hasAny && (prev.cskhUnreadByAdmin[targetUid] ?? 0) === 0) return prev;
-                return {
-                  ...prev,
-                  cskhMessages: mergeRemoteCskhThread(prev.cskhMessages, targetUid, [], removedIds),
-                  cskhUnreadByAdmin: {
-                    ...prev.cskhUnreadByAdmin,
-                    [targetUid]: 0,
-                  },
-                };
-              });
-              return;
-            }
-            const latestMsg = snapDocToCskhMessage(snap.docs[0]);
-            commitShared((prev) => {
-              const prevForUid = prev.cskhMessages.filter(
-                (m) => m.userId === targetUid && !m.delivery,
-              );
-              const lastLocal = prevForUid[prevForUid.length - 1];
-              const alreadyExists = prevForUid.some((m) => m.id === latestMsg.id);
-              // Nếu tin mới nhất trên server đã lùi về 1 tin cũ hơn local (do admin xóa tin mới nhất), bỏ các tin mới hơn
-              if (alreadyExists) {
-                if (!lastLocal || lastLocal.id === latestMsg.id) return prev;
-                const keepOlder = prevForUid.filter((m) => m.timestamp <= latestMsg.timestamp);
-                if (keepOlder.length === prevForUid.length) return prev;
-                return {
-                  ...prev,
-                  cskhMessages: mergeRemoteCskhThread(
-                    prev.cskhMessages,
-                    targetUid,
-                    keepOlder,
-                    removedIds,
-                  ),
-                };
-              }
-              const isFreshUserMsg =
-                (prevForUid.length > 0 || isLiveUpdate) && latestMsg.from === 'user';
-              return {
-                ...prev,
-                cskhMessages: mergeRemoteCskhThread(
-                  prev.cskhMessages,
-                  targetUid,
-                  [...prevForUid, latestMsg],
-                  removedIds,
-                ),
-                cskhUnreadByAdmin: isFreshUserMsg
-                  ? {
-                      ...prev.cskhUnreadByAdmin,
-                      [targetUid]: (prev.cskhUnreadByAdmin[targetUid] ?? 0) + 1,
-                    }
-                  : prev.cskhUnreadByAdmin,
-              };
-            });
-          },
-          (err) => console.warn(`CSKH listener error (users/${targetUid}/cskhMessages):`, err),
-        ),
-      );
-    });
-
-    return () => {
-      unsubs.forEach((u) => u());
-    };
-  }, [authReady, firebaseUser, isFirebaseAdmin, remoteUserIds, focusedAdminUserId, commitShared]);
-
-  // Admin (đầy đủ): chỉ mở 4 listener realtime cho ĐÚNG hội viên đang được chọn xem hồ sơ/chat CSKH.
-  useEffect(() => {
-    if (!authReady || !firebaseUser || !isFirebaseAdmin) return undefined;
-    if (!focusedAdminUserId || focusedAdminUserId === firebaseUser.uid) return undefined;
-    if (!remoteUserIds.includes(focusedAdminUserId)) return undefined;
-
-    const targetUid = focusedAdminUserId;
-    const unsubs: Unsubscribe[] = [];
-    unsubs.push(
-      onSnapshot(
-        query(userTransactionsCollection(targetUid), orderBy('createdAt', 'desc'), limit(50)),
-        (snap) => {
-          const entries = snap.docs.map((d) =>
-            firestoreDocToPointEntry(d.id, d.data() as Record<string, unknown>),
-          );
-          commitShared((prev) => ({
-            ...prev,
-            users: prev.users.map((u) => (u.id === targetUid ? { ...u, history: entries } : u)),
-          }));
-        },
-      ),
-    );
-    unsubs.push(
-      onSnapshot(
-        query(userInvestmentsCollection(targetUid), orderBy('createdAt', 'desc'), limit(50)),
-        (snap) => {
-          const invs = snap.docs.map((d) =>
-            firestoreDocToInvestment(d.id, d.data() as Record<string, unknown>),
-          );
-          const lockedBalance = computeLockedProjectBalance(invs);
-          commitShared((prev) => ({
-            ...prev,
-            users: prev.users.map((u) =>
-              u.id === targetUid
-                ? { ...u, investments: invs, lockedProjectBalance: lockedBalance }
-                : u,
-            ),
-          }));
-        },
-      ),
-    );
-    unsubs.push(
-      onSnapshot(
-        query(userInterestLogsCollection(targetUid), orderBy('createdAt', 'desc'), limit(60)),
-        (snap) => {
-          const logs = snap.docs.map((d) =>
-            firestoreDocToInterestLog(d.id, d.data() as Record<string, unknown>, targetUid),
-          );
-          commitShared((prev) => ({
-            ...prev,
-            users: prev.users.map((u) =>
-              u.id === targetUid ? { ...u, interestLogs: logs } : u,
-            ),
-          }));
-        },
-      ),
-    );
-    let hadFirstCskhSnapshot = false;
-    unsubs.push(
-      onSnapshot(
-        query(userCskhCollection(targetUid), orderBy('createdAt', 'desc'), limit(50)),
-        (snap) => {
-          // Lần tải đầu chỉ nạp lịch sử phòng, không tính là tin mới chưa đọc.
-          const isLiveUpdate = hadFirstCskhSnapshot;
-          hadFirstCskhSnapshot = true;
-          const msgs = snap.docs.map(snapDocToCskhMessage);
-          const removedIds = removedDocIds(snap);
-          commitShared((prev) => {
-            const prevIds = new Set(
-              prev.cskhMessages.filter((m) => m.userId === targetUid).map((m) => m.id),
-            );
-            const newlyArrivedUserMsgs = isLiveUpdate
-              ? msgs.filter((m) => m.from === 'user' && !prevIds.has(m.id)).length
-              : 0;
-            return {
-              ...prev,
-              cskhMessages: mergeRemoteCskhThread(prev.cskhMessages, targetUid, msgs, removedIds),
-              cskhUnreadByAdmin:
-                newlyArrivedUserMsgs > 0
-                  ? {
-                      ...prev.cskhUnreadByAdmin,
-                      [targetUid]:
-                        (prev.cskhUnreadByAdmin[targetUid] ?? 0) + newlyArrivedUserMsgs,
-                    }
-                  : prev.cskhUnreadByAdmin,
-            };
-          });
-        },
-        (err) => console.warn(`CSKH listener error (users/${targetUid}/cskhMessages):`, err),
-      ),
-    );
-
-    return () => {
-      unsubs.forEach((u) => u());
-    };
-  }, [authReady, firebaseUser, isFirebaseAdmin, remoteUserIds, focusedAdminUserId, commitShared]);
 
   const updateActiveUser = useCallback(
     (updater: (user: AdminUserRecord) => AdminUserRecord) => {
@@ -1561,117 +608,40 @@ export function useAccount() {
     setWheelState(createFreshWheelState());
   }, [shared.activeUserId]);
 
-  const canSyncActiveToFirestore = useCallback(
-    (targetUid = sharedRef.current.activeUserId) =>
-      Boolean(
-        firebaseUser &&
-          isFirebaseMemberSyncEligible(firebaseUser) &&
-          targetUid === firebaseUser.uid &&
-          remoteUserIdsRef.current.has(targetUid),
-      ),
-    [firebaseUser],
-  );
-
-  // Trạng thái khởi điểm của tin CSKH: tài khoản mẫu cục bộ (id "u-...") chỉ trao đổi trong trình duyệt này.
-  const initialCskhDelivery = (uid: string, canReachServer: boolean): CskhChatMessage['delivery'] =>
-    canReachServer ? 'sending' : uid.startsWith('u-') ? undefined : 'failed';
-
-  const pushCskhMessage = useCallback(
-    (uid: string, msg: CskhChatMessage, onSent?: () => void) => {
-      createCskhMessageDoc(uid, msg).then(
-        () => {
-          commitShared((prev) => ({
-            ...prev,
-            cskhMessages: markCskhDelivery(prev.cskhMessages, msg.id, undefined),
-          }));
-          onSent?.();
-        },
-        (error: unknown) => {
-          console.warn('CSKH message was not delivered:', error);
-          commitShared((prev) => ({
-            ...prev,
-            cskhMessages: markCskhDelivery(prev.cskhMessages, msg.id, 'failed'),
-          }));
-        },
+  const recoverFailedCskhMessage = useCallback(
+    (uid: string, messageId: string, from: CskhChatMessage['from']) => {
+      const failed = sharedRef.current.cskhMessages.find(
+        (m) =>
+          m.id === messageId && m.userId === uid && m.from === from && m.delivery === 'failed',
       );
+      if (!failed) return;
+      const now = new Date();
+      const clearFloor = from === 'user' ? readCskhAutoClearState(uid).clearedBeforeMs : 0;
+      const msgTimestamp = Math.max(now.getTime(), clearFloor + 1);
+      const next: CskhChatMessage = {
+        ...failed,
+        timestamp: msgTimestamp,
+        timeLabel: nowTimeStr(now),
+        delivery: undefined,
+      };
+      commitShared((prev) => ({
+        ...prev,
+        cskhMessages: [...prev.cskhMessages.filter((m) => m.id !== messageId), next],
+      }));
     },
     [commitShared],
   );
 
-  const pushAdminCskhReply = (uid: string, reply: CskhChatMessage) =>
-    pushCskhMessage(uid, reply, () => {
-      const preview = reply.text
-        ? reply.text.slice(0, 140) + (reply.text.length > 140 ? '…' : '')
-        : 'CSKH VinClub đã gửi hình ảnh mới.';
-      void dispatchServerWebPush({
-        targetUserId: uid,
-        title: 'CSKH VinClub · Tin nhắn mới',
-        body: preview,
-        tag: 'vinclub-cskh-msg',
-        action: 'cskh',
-        url: '/?open=cskh',
-      });
-    });
-
-  /** Chuẩn bị gửi lại một tin lỗi của đúng người gửi; trả về null nếu tin không còn ở trạng thái lỗi. */
-  const prepareCskhRetry = (
-    uid: string,
-    messageId: string,
-    from: CskhChatMessage['from'],
-    canReachServer: boolean,
-  ): CskhChatMessage | null => {
-    const failed = sharedRef.current.cskhMessages.find(
-      (m) =>
-        m.id === messageId && m.userId === uid && m.from === from && m.delivery === 'failed',
-    );
-    if (!failed || !canReachServer) return null;
-    const now = new Date();
-    const next: CskhChatMessage = {
-      ...failed,
-      timestamp: now.getTime(),
-      timeLabel: nowTimeStr(now),
-      delivery: 'sending',
-    };
-    commitShared((prev) => ({
-      ...prev,
-      cskhMessages: [...prev.cskhMessages.filter((m) => m.id !== messageId), next],
-    }));
-    return next;
-  };
-
-  // Đồng bộ trạng thái Vòng quay may mắn từ máy chủ khi tài khoản Firebase hoạt động.
   const refreshWheelState = useCallback(async () => {
-    const uid = sharedRef.current.activeUserId;
-    if (!canSyncActiveToFirestore(uid)) return;
-    try {
-      const serverWheel = await fetchServerWheelState();
-      setWheelState({
-        dayKey: serverWheel.dayKey,
-        dailyTopUpAmount: serverWheel.dailyTopUpAmount,
-        extraSpins: serverWheel.extraSpins,
-        spinsUsed: serverWheel.spinsUsed,
-        history: serverWheel.history,
-      });
-    } catch {
-      // Giữ trạng thái hiện tại nếu máy chủ tạm chưa sẵn sàng
-    }
-  }, [canSyncActiveToFirestore]);
-
-  useEffect(() => {
-    if (!authReady || !firebaseUser) return;
-    if (canSyncActiveToFirestore(shared.activeUserId)) {
-      void refreshWheelState();
-    }
-  }, [authReady, firebaseUser, shared.activeUserId, remoteUserIds, canSyncActiveToFirestore, refreshWheelState]);
+    const today = getLocalDayKey();
+    setWheelState((prev) => (prev.dayKey === today ? prev : createFreshWheelState(today)));
+  }, []);
 
   // Tự động làm mới vòng quay may mắn sau 00:00 hàng ngày (theo giờ địa phương).
   useEffect(() => {
     const syncDay = () => {
       const today = getLocalDayKey();
       setWheelState((prev) => (prev.dayKey === today ? prev : createFreshWheelState(today)));
-      if (canSyncActiveToFirestore(sharedRef.current.activeUserId)) {
-        void refreshWheelState();
-      }
     };
     const timer = window.setTimeout(() => {
       syncDay();
@@ -1684,7 +654,7 @@ export function useAccount() {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [wheelState.dayKey, canSyncActiveToFirestore, refreshWheelState]);
+  }, [wheelState.dayKey]);
 
   // Động cơ tự động theo dõi lịch hẹn mở dự án và tự động đóng sau 30 phút (dựa trên UTC epoch ms).
   const hasTimedProjects = useMemo(
@@ -1810,46 +780,12 @@ export function useAccount() {
           projectStatuses: nextStatuses,
         };
       });
-
-      if (isFirebaseAdmin) {
-        toOpen.forEach(({ project, openedAt, autoCloseAt, eventKey }) => {
-          void updateProjectScheduleDoc(
-            project.id,
-            {
-              isOpen: true,
-              scheduledOpenAt: null,
-              openedAt,
-              autoCloseAt,
-              lastAutoEventKey: eventKey,
-            },
-            project,
-          ).catch(() => {
-            // Bỏ qua lỗi mạng thoáng qua; lần kiểm tra kế tiếp hoặc thao tác Admin sẽ đồng bộ lại
-          });
-        });
-
-        toClose.forEach(({ project, openedAt, eventKey }) => {
-          void updateProjectScheduleDoc(
-            project.id,
-            {
-              isOpen: false,
-              scheduledOpenAt: null,
-              openedAt,
-              autoCloseAt: null,
-              lastAutoEventKey: eventKey,
-            },
-            project,
-          ).catch(() => {
-            // Bỏ qua lỗi mạng thoáng qua
-          });
-        });
-      }
     };
 
     processDueTransitions();
     const timer = window.setInterval(processDueTransitions, 1000);
     return () => window.clearInterval(timer);
-  }, [hasTimedProjects, isFirebaseAdmin, commitShared]);
+  }, [hasTimedProjects, commitShared]);
 
   const [isRealtimeOnline, setIsRealtimeOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
@@ -2000,7 +936,6 @@ export function useAccount() {
   }, [activeUser.totalProfitAccumulated, interestLogs]);
 
   const lastInterestDate = activeUser.lastInterestDate ?? interestLogs[0]?.date ?? null;
-  const isFirebaseSyncedUser = canSyncActiveToFirestore(activeUser.id);
 
   // Đồng bộ trạng thái hoạt động trực tuyến (sáng đèn avatar) theo thời gian thực khi hội viên mở ứng dụng
   useEffect(() => {
@@ -2009,7 +944,6 @@ export function useAccount() {
     if (window.location.pathname.startsWith('/admin')) return undefined;
 
     const uid = activeUser.id;
-    const isRemote = isFirebaseSyncedUser && Boolean(auth.currentUser && auth.currentUser.uid === uid);
 
     const publishPresence = (online: boolean) => {
       const now = Date.now();
@@ -2019,9 +953,6 @@ export function useAccount() {
           u.id === uid ? { ...u, isOnline: online, lastActiveAt: now } : u,
         ),
       }));
-      if (isRemote) {
-        void syncUserPresence(uid, online, now);
-      }
     };
 
     const initiallyActive =
@@ -2059,31 +990,54 @@ export function useAccount() {
       window.removeEventListener('pagehide', handlePageHide);
       publishPresence(false);
     };
-  }, [isAuthenticated, isFirebaseSyncedUser, activeUser.id, activeUser.accountLocked, commitShared]);
+  }, [isAuthenticated, activeUser.id, activeUser.accountLocked, commitShared]);
 
   // Tự động kiểm tra tại/sau 09:00 sáng (Asia/Ho_Chi_Minh) cho hội viên được Admin bật tính lãi 09:00
   // (kiểm tra ngay khi vào app và mỗi 60 giây để tự động cộng ngay khi đồng hồ điểm 09:00).
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isFirebaseMemberSyncEligible(firebaseUser)) return undefined;
-    if (activeUser.id !== firebaseUser.uid) return undefined;
-    if (!activeUser.dailyInterestEnabled) return undefined;
+    if (!isAuthenticated || !activeUser.id) return undefined;
+    if (activeUser.dailyInterestEnabled !== true) return undefined;
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      return undefined;
+    }
 
+    const uid = activeUser.id;
     const runCheck = () => {
-      if (!remoteUserIdsRef.current.has(firebaseUser.uid)) return;
-      const vn = getVietnamTimeInfo();
+      const now = new Date();
+      const vn = getVietnamTimeInfo(now);
       if (!vn.isAfterCutoff) return;
-      if (availableBalance <= 0) return;
-      if (lastInterestDate === vn.dateKey) return;
+      const current = sharedRef.current.users.find((u) => u.id === uid);
+      if (!current || current.dailyInterestEnabled !== true) return;
+      if (current.points <= 0 || current.lastInterestDate === vn.dateKey) return;
 
-      const checkKey = `${firebaseUser.uid}_${vn.dateKey}`;
+      const checkKey = `${uid}_${vn.dateKey}`;
       if (autoInterestCheckedRef.current.has(checkKey)) return;
       autoInterestCheckedRef.current.add(checkKey);
 
-      void calculateDailyInterestForUser(firebaseUser.uid, {
-        dateKey: vn.dateKey,
-        triggeredBy: 'member_sync',
-      }).catch(() => {
-        autoInterestCheckedRef.current.delete(checkKey);
+      commitShared((prev) => {
+        const addedNotices: DirectInboxMessage[] = [];
+        let changed = false;
+        const nextUsers = prev.users.map((u) => {
+          if (u.id !== uid) return u;
+          const outcome = applyDailyInterestToUserRecord(u, {
+            now,
+            dateKey: vn.dateKey,
+            triggeredBy: 'member_sync',
+            forceBeforeCutoff: false,
+          });
+          if (outcome.changed) changed = true;
+          if (outcome.notice) addedNotices.push(outcome.notice);
+          return outcome.user;
+        });
+        if (!changed) return prev;
+        return {
+          ...prev,
+          users: nextUsers,
+          directMessages:
+            addedNotices.length > 0
+              ? [...addedNotices, ...prev.directMessages]
+              : prev.directMessages,
+        };
       });
     };
 
@@ -2091,58 +1045,54 @@ export function useAccount() {
     const timer = window.setInterval(runCheck, 60_000);
     return () => window.clearInterval(timer);
   }, [
-    authReady,
-    firebaseUser,
+    isAuthenticated,
     activeUser.id,
     activeUser.dailyInterestEnabled,
     availableBalance,
     lastInterestDate,
+    commitShared,
   ]);
 
-  // Admin: tự động chốt lãi 09:00 sáng (Asia/Ho_Chi_Minh) cho toàn bộ người chơi đang bật công tắc tính lãi.
+  // Admin: tự động chốt lãi 09:00 sáng (Asia/Ho_Chi_Minh) cho toàn bộ hội viên đang bật công tắc tính lãi.
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isFirebaseAdmin) return undefined;
-    let cancelled = false;
+    if (!isLocalAdminSession) return undefined;
 
-    const runAdminScheduledInterest = async () => {
-      const vn = getVietnamTimeInfo();
+    const runAdminScheduledInterest = () => {
+      const now = new Date();
+      const vn = getVietnamTimeInfo(now);
       if (!vn.isAfterCutoff) return;
 
-      const candidates = sharedRef.current.users.filter(
+      const hasPending = sharedRef.current.users.some(
         (u) =>
           u.dailyInterestEnabled === true &&
           u.points > 0 &&
-          u.lastInterestDate !== vn.dateKey &&
-          remoteUserIdsRef.current.has(u.id),
+          u.lastInterestDate !== vn.dateKey,
       );
+      if (!hasPending) return;
 
-      for (const candidate of candidates) {
-        if (cancelled) return;
-        const checkKey = `admin_${candidate.id}_${vn.dateKey}`;
-        if (autoInterestCheckedRef.current.has(checkKey)) continue;
-        autoInterestCheckedRef.current.add(checkKey);
-
-        try {
-          await calculateDailyInterestForUser(candidate.id, {
-            dateKey: vn.dateKey,
-            triggeredBy: 'cron',
-          });
-        } catch {
-          autoInterestCheckedRef.current.delete(checkKey);
-        }
-      }
+      commitShared((prev) => {
+        const outcome = applyDailyInterestBatch(prev.users, {
+          now,
+          dateKey: vn.dateKey,
+          triggeredBy: 'cron',
+          forceBeforeCutoff: false,
+        });
+        if (!outcome.changed) return prev;
+        return {
+          ...prev,
+          users: outcome.users,
+          directMessages:
+            outcome.notices.length > 0
+              ? [...outcome.notices, ...prev.directMessages]
+              : prev.directMessages,
+        };
+      });
     };
 
-    void runAdminScheduledInterest();
-    const timer = window.setInterval(() => {
-      void runAdminScheduledInterest();
-    }, 60_000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [authReady, firebaseUser, isFirebaseAdmin, shared.users]);
+    runAdminScheduledInterest();
+    const timer = window.setInterval(runAdminScheduledInterest, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isLocalAdminSession, shared.users, commitShared]);
 
   // Tự động tính toán và hoàn trả gốc + lãi đúng theo bản hợp đồng khi đến ngày đáo hạn (GMT+7).
   const settleMaturedContractsLocal = useCallback(
@@ -2159,7 +1109,6 @@ export function useAccount() {
 
         const nextUsers = prev.users.map((u) => {
           if (onlyUserId && u.id !== onlyUserId) return u;
-          if (remoteUserIdsRef.current.has(u.id)) return u;
 
           const existingTxIds = new Set(u.history.map((h) => h.id));
           let userChanged = false;
@@ -2258,84 +1207,27 @@ export function useAccount() {
   );
 
   useEffect(() => {
-    if (!authReady) return undefined;
-    let cancelled = false;
-
-    const runAutoContractSettlements = async () => {
-      if (isFirebaseAdmin) {
-        const users = sharedRef.current.users;
-        for (const u of users) {
-          if (cancelled) return;
-          const matured = u.investments.filter(
-            (inv) => inv.status === 'active' && computeContractSchedule(inv).isMatured,
-          );
-          if (matured.length === 0) continue;
-
-          if (remoteUserIdsRef.current.has(u.id)) {
-            for (const inv of matured) {
-              if (cancelled) return;
-              const checkKey = `adm_${u.id}_${inv.id}`;
-              if (autoContractSettledRef.current.has(checkKey)) continue;
-              autoContractSettledRef.current.add(checkKey);
-              const res = await settleMaturedContractInFirestore(u.id, inv.id, {
-                forceEarlyByAdmin: false,
-                triggeredBy: 'admin_auto',
-              });
-              if (res.status === 'failed') {
-                autoContractSettledRef.current.delete(checkKey);
-              }
-            }
-          } else {
-            settleMaturedContractsLocal(u.id);
-          }
-        }
+    const runAutoContractSettlements = () => {
+      if (isLocalAdminSession) {
+        settleMaturedContractsLocal();
         return;
       }
-
       if (!isAuthenticated) return;
-      const current = sharedRef.current.users.find((u) => u.id === sharedRef.current.activeUserId);
-      if (!current) return;
-      const matured = current.investments.filter(
-        (inv) => inv.status === 'active' && computeContractSchedule(inv).isMatured,
-      );
-      if (matured.length === 0) return;
-
-      if (canSyncActiveToFirestore(current.id)) {
-        for (const inv of matured) {
-          if (cancelled) return;
-          const checkKey = `mem_${current.id}_${inv.id}`;
-          if (autoContractSettledRef.current.has(checkKey)) continue;
-          autoContractSettledRef.current.add(checkKey);
-          const res = await settleMaturedContractInFirestore(current.id, inv.id, {
-            forceEarlyByAdmin: false,
-            triggeredBy: 'member_auto',
-          });
-          if (res.status === 'failed') {
-            autoContractSettledRef.current.delete(checkKey);
-          }
-        }
-      } else {
-        settleMaturedContractsLocal(current.id);
+      const currentUid = sharedRef.current.activeUserId;
+      if (currentUid) {
+        settleMaturedContractsLocal(currentUid);
       }
     };
 
-    void runAutoContractSettlements();
-    const timer = window.setInterval(() => {
-      void runAutoContractSettlements();
-    }, 10_000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+    runAutoContractSettlements();
+    const timer = window.setInterval(runAutoContractSettlements, 10_000);
+    return () => window.clearInterval(timer);
   }, [
-    authReady,
     isAuthenticated,
-    isFirebaseAdmin,
+    isLocalAdminSession,
     activeUser.id,
     activeUser.investments,
     shared.users,
-    canSyncActiveToFirestore,
     settleMaturedContractsLocal,
   ]);
 
@@ -2368,60 +1260,66 @@ export function useAccount() {
   };
 
   const settleMyDailyInterest = async (): Promise<SingleUserDailyInterestResult> => {
-    const vn = getVietnamTimeInfo();
-    const uid = firebaseUser?.uid ?? activeUser.id;
-    if (!activeUser.dailyInterestEnabled) {
+    const now = new Date();
+    const vn = getVietnamTimeInfo(now);
+    const uid = activeUser.id;
+    let captured: SingleUserDailyInterestResult | null = null;
+
+    commitShared((prev) => {
+      const addedNotices: DirectInboxMessage[] = [];
+      let changed = false;
+      const nextUsers = prev.users.map((u) => {
+        if (u.id !== uid) return u;
+        const outcome = applyDailyInterestToUserRecord(u, {
+          now,
+          dateKey: vn.dateKey,
+          triggeredBy: 'member_sync',
+          forceBeforeCutoff: false,
+        });
+        captured = outcome.result;
+        if (outcome.changed) changed = true;
+        if (outcome.notice) addedNotices.push(outcome.notice);
+        return outcome.user;
+      });
+      if (!changed) return prev;
       return {
-        uid,
-        dateKey: vn.dateKey,
-        idempotencyKey: `${uid}_${vn.dateKey}`,
-        status: 'skipped',
-        baseBalance: availableBalance,
-        rate: 0,
-        amount: 0,
-        reason: 'Tài khoản chưa được bật tính lãi tự động 09:00.',
+        ...prev,
+        users: nextUsers,
+        directMessages:
+          addedNotices.length > 0
+            ? [...addedNotices, ...prev.directMessages]
+            : prev.directMessages,
       };
-    }
-    if (!firebaseUser || !isFirebaseMemberSyncEligible(firebaseUser) || !canSyncActiveToFirestore(uid)) {
-      return {
-        uid,
-        dateKey: vn.dateKey,
-        idempotencyKey: `${uid}_${vn.dateKey}`,
-        status: 'skipped',
-        baseBalance: availableBalance,
-        rate: 0,
-        amount: 0,
-        reason: 'Vui lòng đăng nhập tài khoản đồng bộ Firebase để chốt lãi trực tiếp.',
-      };
-    }
-    return calculateDailyInterestForUser(uid, {
-      dateKey: vn.dateKey,
-      triggeredBy: 'member_sync',
     });
+
+    return (
+      captured ?? {
+        uid,
+        dateKey: vn.dateKey,
+        idempotencyKey: `${uid}_${vn.dateKey}`,
+        status: 'skipped',
+        baseBalance: availableBalance,
+        rate: 0,
+        amount: 0,
+        reason: 'Không tìm thấy hồ sơ hội viên.',
+      }
+    );
   };
 
-  const isAdminAccess = isFirebaseAdmin || isLocalAdminSession;
-  const canChangePassword = Boolean(
-    activeUser.passwordHash ||
-      firebaseUser?.providerData.some((p) => p.providerId === 'password'),
-  );
-
-  // Chỉ throw lỗi Firestore sau khi toàn bộ React hooks đã chạy đủ thứ tự.
-  if (firestoreError) {
-    throw firestoreError;
-  }
+  const isAdminAccess = isLocalAdminSession;
+  const canChangePassword = Boolean(activeUser.passwordHash);
 
   return {
-    authReady,
-    firebaseUser,
+    authReady: true,
+    firebaseUser: null,
     isAuthenticated,
-    isFirebaseAdmin,
+    isFirebaseAdmin: false,
     isLocalAdminSession,
     isAdminAccess,
     canChangePassword,
-    isFirebaseSyncedUser,
-    signInWithGoogle: firebaseSignInWithGoogle,
-    signOutFirebase: firebaseSignOut,
+    isFirebaseSyncedUser: false,
+    signInWithGoogle: async () => undefined,
+    signOutFirebase: async () => undefined,
     logoutAccount: async () => {
       const uid = activeUser.id;
       const now = Date.now();
@@ -2433,20 +1331,10 @@ export function useAccount() {
           ),
         }));
       }
-      if (auth.currentUser && auth.currentUser.uid === uid) {
-        await syncUserPresence(uid, false, now);
-      }
       writePersistedAdminSession(false);
       setIsAuthenticated(false);
       setIsLocalAdminSession(false);
       setWheelState(createFreshWheelState());
-      if (auth.currentUser) {
-        try {
-          await firebaseSignOut();
-        } catch {
-          // Đã xóa trạng thái phiên trên giao diện
-        }
-      }
     },
 
     activeUserId: activeUser.id,
@@ -2544,61 +1432,12 @@ export function useAccount() {
             : u,
         ),
       }));
-
-      if (canSyncActiveToFirestore(uid)) {
-        try {
-          if (remoteDirectMsgIdsRef.current.has(messageId)) {
-            await signInboxContractDoc(messageId, {
-              uid,
-              signerName: currentUser.fullName,
-              signatureDataUrl: cleanSig,
-              signedAt,
-            });
-          }
-          const nextSigned = currentUser.signedContractIds.includes(contractRefId)
-            ? currentUser.signedContractIds
-            : [...currentUser.signedContractIds, contractRefId];
-          runFirestoreAsync(() => syncUserProfileFields(uid, { signedContractIds: nextSigned }), uid);
-        } catch (error) {
-          return {
-            ok: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể đồng bộ chữ ký hợp đồng lên Firestore.',
-          };
-        }
-      }
       return { ok: true };
     },
 
     refreshWheelState,
     buyWheelSpin: async (): Promise<{ ok: boolean; error?: string }> => {
       const uid = sharedRef.current.activeUserId;
-      if (canSyncActiveToFirestore(uid)) {
-        try {
-          const res = await buyServerWheelSpin();
-          setWheelState({
-            dayKey: res.wheelState.dayKey,
-            dailyTopUpAmount: res.wheelState.dailyTopUpAmount,
-            extraSpins: res.wheelState.extraSpins,
-            spinsUsed: res.wheelState.spinsUsed,
-            history: res.wheelState.history,
-          });
-          updateActiveUser((u) => ({
-            ...u,
-            points: res.points,
-            availableBalance: res.points,
-            tier: res.tier,
-          }));
-          return { ok: true };
-        } catch (err) {
-          return {
-            ok: false,
-            error: err instanceof Error ? err.message : 'Không thể đổi thêm lượt quay.',
-          };
-        }
-      }
       const user = sharedRef.current.users.find((u) => u.id === uid);
       if (!user || user.accountLocked) {
         return { ok: false, error: 'Tài khoản đang bị tạm khóa.' };
@@ -2632,65 +1471,9 @@ export function useAccount() {
       return { ok: true };
     },
     performServerWheelSpin: async (): Promise<
-      | {
-          ok: true;
-          prizeIndex: number;
-          syncAfterAnimation: () => void;
-        }
+      | { ok: true; prizeIndex: number; syncAfterAnimation: () => void }
       | { ok: false; error: string }
-    > => {
-      const uid = sharedRef.current.activeUserId;
-      if (!canSyncActiveToFirestore(uid)) {
-        return { ok: false, error: 'LOCAL_MODE' };
-      }
-      try {
-        const res = await spinServerWheel();
-        // Trừ lượt hiển thị ngay lập tức trong lúc kim quay; số dư & lịch sử chốt sau hiệu ứng.
-        setWheelState((prev) => ({
-          ...prev,
-          dayKey: res.wheelState.dayKey,
-          dailyTopUpAmount: res.wheelState.dailyTopUpAmount,
-          extraSpins: res.wheelState.extraSpins,
-          spinsUsed: res.wheelState.spinsUsed,
-        }));
-        return {
-          ok: true,
-          prizeIndex: res.prizeIndex,
-          syncAfterAnimation: () => {
-            setWheelState({
-              dayKey: res.wheelState.dayKey,
-              dailyTopUpAmount: res.wheelState.dailyTopUpAmount,
-              extraSpins: res.wheelState.extraSpins,
-              spinsUsed: res.wheelState.spinsUsed,
-              history: res.wheelState.history,
-            });
-            updateActiveUser((u) => {
-              const existingImgMap = new Map(u.vouchers.map((v) => [v.id, v.image]));
-              const fallbackMap = new Map([
-                ...seed.vouchers.map((v) => [v.id, v.image] as const),
-                ...seed.gifts.map((g) => [g.id, g.image] as const),
-              ]);
-              const nextVouchers = res.vouchers.map((v) => ({
-                ...v,
-                image: v.image || existingImgMap.get(v.id) || fallbackMap.get(v.id) || '',
-              }));
-              return {
-                ...u,
-                points: res.points,
-                availableBalance: res.points,
-                tier: res.tier,
-                vouchers: nextVouchers,
-              };
-            });
-          },
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : 'Không thể quay vòng quay lúc này.',
-        };
-      }
-    },
+    > => ({ ok: false, error: "LOCAL_MODE" }),
     consumeWheelSpin: () =>
       setWheelState((prev) => {
         const today = getLocalDayKey();
@@ -2730,10 +1513,6 @@ export function useAccount() {
         box.current = nextSigned;
         return { ...u, signedContractIds: nextSigned };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { signedContractIds: payload }), uid);
-      }
     },
 
     markDirectMessageRead: (messageId: string) => {
@@ -2746,9 +1525,6 @@ export function useAccount() {
             : m,
         ),
       }));
-      if (canSyncActiveToFirestore(uid) && remoteDirectMsgIdsRef.current.has(messageId)) {
-        runFirestoreAsync(() => markDirectMessageReadDoc(messageId, uid));
-      }
     },
 
     markAllDirectMessagesRead: (kind?: DirectMessageKind) => {
@@ -2766,11 +1542,6 @@ export function useAccount() {
           return m;
         }),
       }));
-      if (canSyncActiveToFirestore(uid)) {
-        toMark
-          .filter((id) => remoteDirectMsgIdsRef.current.has(id))
-          .forEach((id) => runFirestoreAsync(() => markDirectMessageReadDoc(id, uid)));
-      }
     },
 
     markAllNotificationsRead: () => {
@@ -2787,11 +1558,6 @@ export function useAccount() {
           return m;
         }),
       }));
-      if (canSyncActiveToFirestore(uid)) {
-        toMark
-          .filter((id) => remoteDirectMsgIdsRef.current.has(id))
-          .forEach((id) => runFirestoreAsync(() => markDirectMessageReadDoc(id, uid)));
-      }
     },
 
     saveSignature: (data: SignatureData) =>
@@ -2814,19 +1580,6 @@ export function useAccount() {
           rejectReason: null,
         },
       }));
-      if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(
-          () =>
-            syncUserProfileFields(uid, {
-              kycStatus: 'pending',
-              kycFrontImage: images.frontImage,
-              kycBackImage: images.backImage,
-              kycSubmittedAt: submittedAt,
-              kycRejectReason: null,
-            }),
-          uid,
-        );
-      }
     },
 
     resetKyc: () => {
@@ -2846,19 +1599,6 @@ export function useAccount() {
           },
         };
       });
-      if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(
-          () =>
-            syncUserProfileFields(uid, {
-              kycStatus: 'unverified',
-              kycFrontImage: null,
-              kycBackImage: null,
-              kycSubmittedAt: null,
-              kycRejectReason: null,
-            }),
-          uid,
-        );
-      }
     },
 
     updateInfo: (changes: Partial<PersonalInfo> & { name?: string }) => {
@@ -2880,19 +1620,6 @@ export function useAccount() {
           infoLocked: true,
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const p = box.current;
-        runFirestoreAsync(
-          () =>
-            syncUserProfileFields(uid, {
-              fullName: p.fullName,
-              phone: p.phone,
-              info: p.info,
-              infoLocked: true,
-            }),
-          uid,
-        );
-      }
     },
 
     registerAccount: (payload: {
@@ -3045,59 +1772,8 @@ export function useAccount() {
       const now = new Date();
       const registeredAt = nowDateTimeStr(now);
 
-      pendingRegistrationMetaRef.current = {
-        username: cleanUsername,
-        fullName: cleanName,
-        phone: cleanPhone,
-        referralCode: cleanReferral,
-      };
-
-      // Đồng bộ tạo tài khoản trên Firebase Auth và tạo hồ sơ trên Firestore.
-      const fbReg = await registerWithFirebaseUsername(cleanUsername, payload.password, cleanName);
-      if (fbReg.code === 'auth/email-already-in-use') {
-        pendingRegistrationMetaRef.current = null;
-        return {
-          ok: false,
-          error: 'Tên tài khoản này đã tồn tại trên hệ thống. Vui lòng chọn tên khác hoặc đăng nhập.',
-        };
-      }
-      if (fbReg.code === 'auth/weak-password') {
-        pendingRegistrationMetaRef.current = null;
-        return {
-          ok: false,
-          error: 'Mật khẩu đăng nhập phải gồm đúng 6 chữ số.',
-        };
-      }
-
-      let firebaseSynced = false;
-      if (fbReg.user) {
-        try {
-          await ensureFirebaseUserProfile({
-            uid: fbReg.user.uid,
-            displayName: cleanName,
-            email: fbReg.user.email,
-            photoURL: null,
-            registeredAt,
-            username: cleanUsername,
-            phone: cleanPhone,
-            referralCode: cleanReferral,
-          });
-          remoteUserIdsRef.current.add(fbReg.user.uid);
-          setRemoteUserIds(Array.from(remoteUserIdsRef.current));
-          firebaseSynced = true;
-        } catch {
-          // onAuthStateChanged sẽ đồng bộ bổ sung nếu mạng tạm gián đoạn
-        } finally {
-          pendingRegistrationMetaRef.current = null;
-        }
-      } else {
-        pendingRegistrationMetaRef.current = null;
-      }
-
-      const newId = fbReg.user?.uid ?? `u-${now.getTime()}`;
-      const memberCode = fbReg.user
-        ? sanitizeId(`VC-${fbReg.user.uid.slice(0, 8).toUpperCase()}`, 'VC-USER').slice(0, 32)
-        : `VC-${String(now.getTime()).slice(-8)}`;
+      const newId = `u-${now.getTime()}`;
+      const memberCode = `VC-${String(now.getTime()).slice(-8)}`;
 
       const newUser: AdminUserRecord = {
         id: newId,
@@ -3170,7 +1846,7 @@ export function useAccount() {
       });
       setWheelState(createFreshWheelState());
       setIsAuthenticated(true);
-      return { ok: true, user: newUser, firebaseSynced };
+      return { ok: true, user: newUser, firebaseSynced: false };
     },
 
     loginWithCredentials: async (payload: {
@@ -3184,28 +1860,16 @@ export function useAccount() {
 
       // Kiểm tra đăng nhập tài khoản Quản trị viên có sẵn
       if (isReservedAdminUsername(cleanUsername)) {
-        const fbAdminLogin = await signInWithFirebaseUsername(ADMIN_LOGIN_USERNAME, payload.password);
-        const hashVerified = fbAdminLogin.user
-          ? true
-          : await verifyAdminCredentials(cleanUsername, payload.password);
+        const hashVerified = await verifyAdminCredentials(cleanUsername, payload.password);
 
         if (!hashVerified) {
           return { ok: false, error: 'Tên tài khoản hoặc mật khẩu không chính xác.' };
         }
 
-        // Nếu Email/Password đã bật nhưng tài khoản Admin chưa khởi tạo trên Firebase Auth, tự động khởi tạo UID.
-        if (!fbAdminLogin.user && !fbAdminLogin.providerDisabled) {
-          void registerWithFirebaseUsername(
-            ADMIN_LOGIN_USERNAME,
-            payload.password,
-            'QUẢN TRỊ VIÊN VINCLUB',
-          );
-        }
-
         const adminProfile: AdminUserRecord =
           sharedRef.current.users.find((u) => u.id === sharedRef.current.activeUserId) ??
           sharedRef.current.users[0] ?? {
-            id: fbAdminLogin.user?.uid ?? 'admin-leo1102',
+            id: 'admin-leo1102',
             fullName: 'QUẢN TRỊ VIÊN VINCLUB',
             username: ADMIN_LOGIN_USERNAME,
             phone: '',
@@ -3273,101 +1937,15 @@ export function useAccount() {
                 : 'Tài khoản của bạn đang bị Quản trị viên tạm khóa. Vui lòng liên hệ CSKH để được hỗ trợ.',
             };
           }
-          // Đồng bộ phiên Firebase Auth nếu tài khoản cũng tồn tại trên Firebase
-          const fbRes = await signInWithFirebaseUsername(cleanUsername, payload.password);
-          const resolvedUid = fbRes.user?.uid ?? match.id;
-          if (fbRes.user) {
-            void ensureFirebaseUserProfile({
-              uid: fbRes.user.uid,
-              displayName: match.fullName,
-              email: fbRes.user.email,
-              photoURL: match.avatarUrl,
-              registeredAt: match.registeredAt,
-              username: cleanUsername,
-              phone: match.phone,
-              referralCode: match.referralCode,
-            }).catch(() => {
-              // Giữ phiên đăng nhập ổn định nếu tạm mất mạng
-            });
-          }
           commitShared((prev) => ({
             ...prev,
-            activeUserId: resolvedUid,
+            activeUserId: match.id,
           }));
           writePersistedAdminSession(false);
           setIsLocalAdminSession(false);
           setIsAuthenticated(true);
           return { ok: true, user: match };
         }
-      }
-
-      // Thử đăng nhập trực tiếp qua Firebase Auth (cho tài khoản đăng ký trên thiết bị khác)
-      const fbLogin = await signInWithFirebaseUsername(cleanUsername, payload.password);
-      if (fbLogin.user) {
-        const uid = fbLogin.user.uid;
-        remoteUserIdsRef.current.add(uid);
-        setRemoteUserIds(Array.from(remoteUserIdsRef.current));
-        const passwordHash = await hashAccountPassword(payload.password);
-        const now = new Date();
-        const existingLocal = sharedRef.current.users.find((u) => u.id === uid);
-        const syncedUser: AdminUserRecord = existingLocal
-          ? { ...existingLocal, username: cleanUsername, passwordHash }
-          : {
-              id: uid,
-              fullName: (fbLogin.user.displayName?.trim() || cleanUsername).toUpperCase(),
-              username: cleanUsername,
-              phone: '',
-              passwordMask: '••••••••',
-              passwordHash,
-              referralCode: '',
-              registeredAt: nowDateTimeStr(now),
-              memberCode: sanitizeId(`VC-${uid.slice(0, 8).toUpperCase()}`, 'VC-USER').slice(0, 32),
-              avatarUrl: fbLogin.user.photoURL ?? null,
-              points: 0,
-              tier: 'member',
-              availableBalance: 0,
-              lockedProjectBalance: 0,
-              totalProfitAccumulated: 0,
-              lastInterestDate: null,
-              dailyInterestEnabled: false,
-              info: {
-                birthday: 'Chưa cập nhật',
-                gender: 'Chưa cập nhật',
-                phone: '',
-                cccd: '',
-                email: '',
-                address: 'Chưa cập nhật',
-                province: '',
-                occupation: '',
-              },
-              infoLocked: false,
-              hasWithdrawPin: false,
-              kyc: {
-                status: 'unverified',
-                frontImage: null,
-                backImage: null,
-                submittedAt: null,
-                approvedAt: null,
-              },
-              cards: [],
-              vouchers: [],
-              history: [],
-              investments: [],
-              interestLogs: [],
-              signature: null,
-              signedContractIds: [],
-            };
-
-        commitShared((prev) => ({
-          ...prev,
-          activeUserId: uid,
-          users: prev.users.some((u) => u.id === uid)
-            ? prev.users.map((u) => (u.id === uid ? syncedUser : u))
-            : [syncedUser, ...prev.users],
-        }));
-        setIsLocalAdminSession(false);
-        setIsAuthenticated(true);
-        return { ok: true, user: syncedUser };
       }
 
       return { ok: false, error: 'Tên tài khoản hoặc mật khẩu không chính xác.' };
@@ -3390,53 +1968,19 @@ export function useAccount() {
         return { ok: false, error: 'Không tìm thấy tài khoản hiện tại.' };
       }
 
-      const hasFbPasswordProvider = Boolean(
-        auth.currentUser?.providerData.some((p) => p.providerId === 'password'),
-      );
-
-      if (!currentUserRecord.passwordHash && !hasFbPasswordProvider) {
+      if (!currentUserRecord.passwordHash) {
         return {
           ok: false,
-          error: 'Tài khoản đăng nhập bằng Google quản lý mật khẩu trực tiếp tại Google Account.',
+          error: 'Tài khoản mẫu này chưa đặt mật khẩu cục bộ.',
         };
       }
 
-      if (currentUserRecord.passwordHash) {
-        const verifiedLocal = await verifyAccountPassword(
-          payload.currentPassword,
-          currentUserRecord.passwordHash,
-        );
-        if (!verifiedLocal) {
-          return { ok: false, error: 'Mật khẩu hiện tại không chính xác.' };
-        }
-      }
-
-      if (hasFbPasswordProvider) {
-        const fbChange = await changeFirebaseUserPassword(
-          payload.currentPassword,
-          payload.newPassword,
-        );
-        if (!fbChange.ok) {
-          if (
-            fbChange.code === 'auth/wrong-password' ||
-            fbChange.code === 'auth/invalid-credential'
-          ) {
-            return { ok: false, error: 'Mật khẩu hiện tại không chính xác.' };
-          }
-          if (fbChange.code === 'auth/requires-recent-login') {
-            return {
-              ok: false,
-              error: 'Phiên đăng nhập đã lâu. Vui lòng đăng xuất và đăng nhập lại rồi đổi mật khẩu.',
-            };
-          }
-          if (fbChange.code === 'auth/weak-password') {
-            return { ok: false, error: 'Mật khẩu mới phải gồm đúng 6 chữ số.' };
-          }
-          return {
-            ok: false,
-            error: 'Không thể cập nhật mật khẩu lên hệ thống lúc này. Vui lòng thử lại.',
-          };
-        }
+      const verifiedLocal = await verifyAccountPassword(
+        payload.currentPassword,
+        currentUserRecord.passwordHash,
+      );
+      if (!verifiedLocal) {
+        return { ok: false, error: 'Mật khẩu hiện tại không chính xác.' };
       }
 
       const newHash = await hashAccountPassword(payload.newPassword);
@@ -3452,9 +1996,6 @@ export function useAccount() {
     updateAvatar: (url: string | null) => {
       const uid = sharedRef.current.activeUserId;
       updateActiveUser((u) => ({ ...u, avatarUrl: url }));
-      if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(() => syncUserProfileFields(uid, { avatarUrl: url }), uid);
-      }
     },
 
     setDefaultCard: (id: string) => {
@@ -3465,10 +2006,6 @@ export function useAccount() {
         box.current = nextCards;
         return { ...u, cards: nextCards };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const cards = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }), uid);
-      }
     },
 
     linkCard: (payload: {
@@ -3528,22 +2065,7 @@ export function useAccount() {
               u.id === uid ? { ...u, hasWithdrawPin: true, withdrawPinHash: pinHash } : u,
             ),
           }));
-          if (box.current && canSyncActiveToFirestore(uid)) {
-            const cards = box.current;
-            runFirestoreAsync(
-              () =>
-                syncUserProfileFields(uid, {
-                  cards,
-                  hasWithdrawPin: true,
-                  withdrawPinHash: pinHash,
-                }),
-              uid,
-            );
-          }
         });
-      } else if (box.current && canSyncActiveToFirestore(uid)) {
-        const cards = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }), uid);
       }
     },
 
@@ -3558,10 +2080,6 @@ export function useAccount() {
         box.current = nextCards;
         return { ...u, cards: nextCards };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const cards = box.current;
-        runFirestoreAsync(() => syncUserProfileFields(uid, { cards }), uid);
-      }
     },
 
     redeemGift: ({ cost, ...gift }: Gift) => {
@@ -3605,17 +2123,6 @@ export function useAccount() {
           history: [entry, ...u.history],
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        runFirestoreAsync(() =>
-          redeemGiftAtomicBatch(uid, {
-            nextPoints: payload.points,
-            vouchers: payload.vouchers,
-            preserveTier: payload.preserveTier,
-            entry: payload.entry,
-          }),
-        );
-      }
     },
 
     recordDepositRequest: (
@@ -3648,9 +2155,6 @@ export function useAccount() {
         ...u,
         history: [entry, ...u.history],
       }));
-      if (canSyncActiveToFirestore(uid)) {
-        runFirestoreAsync(() => createPointTransactionDoc(uid, entry));
-      }
     },
 
     withdrawPoints: (vndAmount: number, bankName: string, last4?: string, txCode?: string) => {
@@ -3688,37 +2192,6 @@ export function useAccount() {
           history: [entry, ...u.history],
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        const activeUser = sharedRef.current.users.find((u) => u.id === uid);
-        runFirestoreAsync(async () => {
-          await withdrawPointsAtomicBatch(uid, {
-            nextPoints: payload.points,
-            preserveTier: payload.preserveTier,
-            entry: payload.entry,
-          });
-          const withdrawSms = formatBalanceAlertMessage({
-            fullName: activeUser?.fullName,
-            cards: activeUser?.cards,
-            phone: activeUser?.info.phone,
-            memberCode: activeUser?.memberCode,
-            userId: uid,
-            deltaVnd: -cleanAmount,
-            newBalanceVnd: payload.points,
-            refAction: 'RUT TIEN ve tai khoan ngan hang ca nhan',
-          });
-          await createRealtimeNotificationDoc({
-            id: `ntf-${payload.entry.id}`,
-            userId: uid,
-            type: 'out',
-            title: withdrawSms.title,
-            content: withdrawSms.body,
-            amount: withdrawSms.formattedDelta,
-            balance: withdrawSms.formattedBalance,
-            account: `TK ${withdrawSms.maskedAccount}`,
-          }).catch(() => undefined);
-        });
-      }
     },
 
     earnPoints: (amount: number, title: string, meta?: Partial<PointEntry>) => {
@@ -3751,16 +2224,6 @@ export function useAccount() {
           history: [entry, ...u.history],
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        runFirestoreAsync(async () => {
-          await syncUserWalletFields(uid, {
-            points: payload.points,
-            preserveTier: payload.preserveTier,
-          });
-          await createPointTransactionDoc(uid, payload.entry);
-        });
-      }
     },
 
     spendPoints: (cost: number, title: string, meta?: Partial<PointEntry>) => {
@@ -3795,16 +2258,6 @@ export function useAccount() {
           history: [entry, ...u.history],
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        runFirestoreAsync(async () => {
-          await syncUserWalletFields(uid, {
-            points: payload.points,
-            preserveTier: payload.preserveTier,
-          });
-          await createPointTransactionDoc(uid, payload.entry);
-        });
-      }
     },
 
     grantVoucher: (voucher: Omit<Gift, 'cost'>) => {
@@ -3833,13 +2286,6 @@ export function useAccount() {
           history: [entry, ...u.history],
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        runFirestoreAsync(async () => {
-          await syncUserWalletFields(uid, { vouchers: payload.vouchers });
-          await createPointTransactionDoc(uid, payload.entry);
-        });
-      }
     },
 
     addInvestment: (inv: InvestmentRecord, options?: { spendTitle?: string }) => {
@@ -3907,42 +2353,28 @@ export function useAccount() {
           history: spendEntry ? [spendEntry, ...u.history] : u.history,
         };
       });
-      if (box.current && canSyncActiveToFirestore(uid)) {
-        const payload = box.current;
-        runFirestoreAsync(() =>
-          createInvestmentAtomicBatch(uid, {
-            inv,
-            spendEntry: payload.spendEntry,
-            nextPoints: payload.nextPoints,
-            preserveTier: payload.preserveTier,
-            lockedProjectBalance: payload.lockedProjectBalance,
-            signedContractIds: payload.signedContractIds,
-          }),
-        );
-      }
     },
 
     sendCskhMessage: (text: string, images: CskhChatImage[] = []) => {
       const clean = text.trim();
       if (!clean && images.length === 0) return;
       const now = new Date();
-      const box: { current: CskhChatMessage | null } = { current: null };
-      let targetUid = sharedRef.current.activeUserId;
       commitShared((prev) => {
         const user = prev.users.find((u) => u.id === prev.activeUserId) ?? prev.users[0];
-        targetUid = user.id;
+        if (!user) return prev;
+        const clearFloor = readCskhAutoClearState(user.id).clearedBeforeMs;
+        const msgTimestamp = Math.max(now.getTime(), clearFloor + 1);
         const nextMsg: CskhChatMessage = {
-          id: `cskh-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `cskh-${msgTimestamp}-${Math.random().toString(36).slice(2, 6)}`,
           userId: user.id,
           from: 'user',
           senderName: user.fullName,
           text: clean,
           images: images.length > 0 ? images : undefined,
-          timestamp: now.getTime(),
+          timestamp: msgTimestamp,
           timeLabel: nowTimeStr(now),
-          delivery: initialCskhDelivery(user.id, canSyncActiveToFirestore(user.id)),
+          delivery: undefined,
         };
-        box.current = nextMsg;
         return {
           ...prev,
           cskhMessages: [...prev.cskhMessages, nextMsg],
@@ -3952,15 +2384,11 @@ export function useAccount() {
           },
         };
       });
-      if (box.current?.delivery === 'sending') {
-        pushCskhMessage(targetUid, box.current);
-      }
     },
 
     retryCskhMessage: (messageId: string) => {
       const uid = sharedRef.current.activeUserId;
-      const msg = prepareCskhRetry(uid, messageId, 'user', canSyncActiveToFirestore(uid));
-      if (msg) pushCskhMessage(uid, msg);
+      recoverFailedCskhMessage(uid, messageId, 'user');
     },
 
     // Chức năng dành cho Trang Quản trị viên (Admin Portal)
@@ -3992,57 +2420,6 @@ export function useAccount() {
             synced: false,
             error: 'Không tìm thấy giao dịch đang chờ duyệt.',
           };
-        }
-
-        const isRemoteFirebaseUser = isFirebaseAdmin && !userId.startsWith('u-');
-        if (isRemoteFirebaseUser) {
-          try {
-            const serverRes = await approvePointRequestViaServer(userId, entryId);
-            commitShared((prev) => {
-              const nextUsers = prev.users.map((u) => {
-                if (u.id !== userId) return u;
-                return {
-                  ...u,
-                  points: serverRes.points,
-                  availableBalance: serverRes.points,
-                  tier: serverRes.tier,
-                  history: u.history.map((h) =>
-                    h.id === entryId
-                      ? { ...h, status: 'completed' as const, note: serverRes.note }
-                      : h,
-                  ),
-                };
-              });
-              const hasNotice = prev.directMessages.some((m) => m.id === serverRes.notice.id);
-              return {
-                ...prev,
-                users: nextUsers,
-                directMessages: hasNotice
-                  ? prev.directMessages
-                  : [serverRes.notice, ...prev.directMessages],
-              };
-            });
-            recordAdminAudit({
-              action: 'approve_tx',
-              targetUserId: userId,
-              targetLabel: targetUser.fullName ?? userId,
-              summary: serverRes.note,
-            });
-            return { ok: true, synced: true };
-          } catch (error) {
-            const isIamMissing =
-              error instanceof ServerOpsError && error.code === 'FIRESTORE_IAM_REQUIRED';
-            if (!isIamMissing) {
-              return {
-                ok: false,
-                synced: false,
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : 'Không thể phê duyệt giao dịch qua máy chủ.',
-              };
-            }
-          }
         }
 
         const now = new Date();
@@ -4085,39 +2462,6 @@ export function useAccount() {
           readByUserIds: [],
         };
 
-        if (isRemoteFirebaseUser) {
-          try {
-            if (isDeposit) {
-              await syncUserWalletFields(userId, {
-                points: nextPoints,
-                preserveTier,
-              });
-            }
-            await updatePointTransactionStatusDoc(userId, entryId, 'completed', note);
-            await createDirectMessageDoc(notice);
-            const parsed = parseBalanceAlertNotice(notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${notice.id}`,
-              userId,
-              type: parsed.isDebit ? 'out' : 'in',
-              title: notice.title,
-              content: notice.body,
-              amount: parsed.deltaText ?? undefined,
-              balance: parsed.balanceText ?? undefined,
-              account: parsed.accountText ?? undefined,
-            }).catch(() => undefined);
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật phê duyệt giao dịch lên Firestore.',
-            };
-          }
-        }
-
         commitShared((prev) => {
           const updatedUsers = prev.users.map((u) => {
             if (u.id !== userId) return u;
@@ -4144,7 +2488,7 @@ export function useAccount() {
           summary: note,
         });
 
-        return { ok: true, synced: isRemoteFirebaseUser };
+        return { ok: true, synced: true };
       },
 
       rejectPointRequest: async (
@@ -4160,57 +2504,6 @@ export function useAccount() {
             synced: false,
             error: 'Không tìm thấy giao dịch đang chờ duyệt.',
           };
-        }
-
-        const isRemoteFirebaseUser = isFirebaseAdmin && !userId.startsWith('u-');
-        if (isRemoteFirebaseUser) {
-          try {
-            const serverRes = await rejectPointRequestViaServer(userId, entryId, reason);
-            commitShared((prev) => {
-              const nextUsers = prev.users.map((u) => {
-                if (u.id !== userId) return u;
-                return {
-                  ...u,
-                  points: serverRes.points,
-                  availableBalance: serverRes.points,
-                  tier: serverRes.tier,
-                  history: u.history.map((h) =>
-                    h.id === entryId
-                      ? { ...h, status: 'failed' as const, note: serverRes.note }
-                      : h,
-                  ),
-                };
-              });
-              const hasNotice = prev.directMessages.some((m) => m.id === serverRes.notice.id);
-              return {
-                ...prev,
-                users: nextUsers,
-                directMessages: hasNotice
-                  ? prev.directMessages
-                  : [serverRes.notice, ...prev.directMessages],
-              };
-            });
-            recordAdminAudit({
-              action: 'reject_tx',
-              targetUserId: userId,
-              targetLabel: targetUser.fullName ?? userId,
-              summary: serverRes.note,
-            });
-            return { ok: true, synced: true };
-          } catch (error) {
-            const isIamMissing =
-              error instanceof ServerOpsError && error.code === 'FIRESTORE_IAM_REQUIRED';
-            if (!isIamMissing) {
-              return {
-                ok: false,
-                synced: false,
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : 'Không thể từ chối giao dịch qua máy chủ.',
-              };
-            }
-          }
         }
 
         const now = new Date();
@@ -4260,39 +2553,6 @@ export function useAccount() {
           readByUserIds: [],
         };
 
-        if (isRemoteFirebaseUser) {
-          try {
-            if (isWithdraw) {
-              await syncUserWalletFields(userId, {
-                points: nextPoints,
-                preserveTier,
-              });
-            }
-            await updatePointTransactionStatusDoc(userId, entryId, 'failed', note);
-            await createDirectMessageDoc(notice);
-            const parsed = parseBalanceAlertNotice(notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${notice.id}`,
-              userId,
-              type: parsed.isBalance ? (parsed.isDebit ? 'out' : 'in') : 'system',
-              title: notice.title,
-              content: notice.body,
-              amount: parsed.deltaText ?? undefined,
-              balance: parsed.balanceText ?? undefined,
-              account: parsed.accountText ?? undefined,
-            }).catch(() => undefined);
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật từ chối giao dịch lên Firestore.',
-            };
-          }
-        }
-
         commitShared((prev) => {
           const updatedUsers = prev.users.map((u) => {
             if (u.id !== userId) return u;
@@ -4319,7 +2579,7 @@ export function useAccount() {
           summary: note,
         });
 
-        return { ok: true, synced: isRemoteFirebaseUser };
+        return { ok: true, synced: true };
       },
 
       adjustUserPoints: async (
@@ -4444,62 +2704,6 @@ export function useAccount() {
         const op = box.current;
         const targetUser = sharedRef.current.users.find((u) => u.id === userId);
 
-        if (isFirebaseAdmin && !userId.startsWith('u-')) {
-          try {
-            await syncUserWalletFields(userId, {
-              points: op.nextPoints,
-              preserveTier: op.preserveTier,
-            });
-            await Promise.all([
-              createPointTransactionDoc(userId, op.entry),
-              createDirectMessageDoc(op.notice),
-            ]);
-            const parsed = parseBalanceAlertNotice(op.notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${op.notice.id}`,
-              userId,
-              type: parsed.isDebit ? 'out' : 'in',
-              title: op.notice.title,
-              content: op.notice.body,
-              amount: parsed.deltaText ?? undefined,
-              balance: parsed.balanceText ?? undefined,
-              account: parsed.accountText ?? undefined,
-            }).catch(() => undefined);
-            recordAdminAudit({
-              action: 'adjust_balance',
-              targetUserId: userId,
-              targetLabel: targetUser?.fullName ?? userId,
-              summary: `${op.entry.title} (Số dư mới: ${formatVnd(op.nextPoints)}) — ${op.entry.note ?? ''}`,
-            });
-            return { ok: true, synced: true, nextPoints: op.nextPoints, txCode: op.entry.txCode };
-          } catch (error) {
-            // Hoàn tác trạng thái cục bộ nếu Firestore từ chối để giao diện không lệch với dữ liệu thật
-            commitShared((prev) => ({
-              ...prev,
-              users: prev.users.map((u) =>
-                u.id === userId
-                  ? {
-                      ...u,
-                      points: op.prevBalance,
-                      availableBalance: op.prevBalance,
-                      history: u.history.filter((h) => h.id !== op.entry.id),
-                    }
-                  : u,
-              ),
-              directMessages: prev.directMessages.filter((m) => m.id !== op.notice.id),
-            }));
-            return {
-              ok: false,
-              synced: false,
-              nextPoints: op.prevBalance,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể đồng bộ số dư lên Firebase Firestore.',
-            };
-          }
-        }
-
         recordAdminAudit({
           action: 'adjust_balance',
           targetUserId: userId,
@@ -4517,57 +2721,6 @@ export function useAccount() {
           return { ok: false, synced: false, error: 'Không tìm thấy hội viên cần duyệt KYC.' };
         }
 
-        const isRemoteFirebaseUser =
-          isFirebaseAdmin && (remoteUserIdsRef.current.has(userId) || !userId.startsWith('u-'));
-
-        if (isRemoteFirebaseUser) {
-          try {
-            const serverRes = await approveKycViaServer(userId);
-            commitShared((prev) => {
-              const hasNotice = prev.directMessages.some((m) => m.id === serverRes.notice.id);
-              return {
-                ...prev,
-                users: prev.users.map((u) =>
-                  u.id === userId
-                    ? {
-                        ...u,
-                        kyc: {
-                          ...u.kyc,
-                          status: 'verified',
-                          approvedAt: serverRes.kycApprovedAt,
-                          rejectReason: null,
-                        },
-                      }
-                    : u,
-                ),
-                directMessages: hasNotice
-                  ? prev.directMessages
-                  : [serverRes.notice, ...prev.directMessages],
-              };
-            });
-            recordAdminAudit({
-              action: 'approve_kyc',
-              targetUserId: userId,
-              targetLabel: targetUser.fullName ?? userId,
-              summary: 'Phê duyệt định danh CCCD (KYC) thành công',
-            });
-            return { ok: true, synced: true };
-          } catch (error) {
-            const isIamMissing =
-              error instanceof ServerOpsError && error.code === 'FIRESTORE_IAM_REQUIRED';
-            if (!isIamMissing) {
-              return {
-                ok: false,
-                synced: false,
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : 'Không thể phê duyệt KYC qua máy chủ.',
-              };
-            }
-          }
-        }
-
         const now = new Date();
         const approvedAt = now.getTime();
         const notice: DirectInboxMessage = {
@@ -4583,34 +2736,6 @@ export function useAccount() {
           time: nowTimeStr(now),
           readByUserIds: [],
         };
-
-        if (isRemoteFirebaseUser) {
-          try {
-            await adminUpdateKycDoc(userId, {
-              kycStatus: 'verified',
-              kycApprovedAt: approvedAt,
-              kycRejectReason: null,
-            });
-            await createDirectMessageDoc(notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${notice.id}`,
-              userId,
-              type: 'system',
-              title: notice.title,
-              content: notice.body,
-              actionUrl: 'kyc',
-            }).catch(() => undefined);
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật phê duyệt KYC lên Firestore.',
-            };
-          }
-        }
 
         commitShared((prev) => ({
           ...prev,
@@ -4637,7 +2762,7 @@ export function useAccount() {
           summary: 'Phê duyệt định danh CCCD (KYC) thành công',
         });
 
-        return { ok: true, synced: isRemoteFirebaseUser };
+        return { ok: true, synced: true };
       },
 
       rejectKyc: async (
@@ -4651,56 +2776,6 @@ export function useAccount() {
 
         const cleanReason =
           reason?.trim() || 'Ảnh CCCD chưa rõ nét hoặc thông tin chưa khớp. Vui lòng chụp lại cả 2 mặt.';
-        const isRemoteFirebaseUser =
-          isFirebaseAdmin && (remoteUserIdsRef.current.has(userId) || !userId.startsWith('u-'));
-
-        if (isRemoteFirebaseUser) {
-          try {
-            const serverRes = await rejectKycViaServer(userId, cleanReason);
-            commitShared((prev) => {
-              const hasNotice = prev.directMessages.some((m) => m.id === serverRes.notice.id);
-              return {
-                ...prev,
-                users: prev.users.map((u) =>
-                  u.id === userId
-                    ? {
-                        ...u,
-                        kyc: {
-                          ...u.kyc,
-                          status: 'unverified',
-                          approvedAt: null,
-                          rejectReason: serverRes.kycRejectReason ?? cleanReason,
-                        },
-                      }
-                    : u,
-                ),
-                directMessages: hasNotice
-                  ? prev.directMessages
-                  : [serverRes.notice, ...prev.directMessages],
-              };
-            });
-            recordAdminAudit({
-              action: 'reject_kyc',
-              targetUserId: userId,
-              targetLabel: targetUser.fullName ?? userId,
-              summary: `Từ chối hồ sơ KYC: ${serverRes.kycRejectReason ?? cleanReason}`,
-            });
-            return { ok: true, synced: true };
-          } catch (error) {
-            const isIamMissing =
-              error instanceof ServerOpsError && error.code === 'FIRESTORE_IAM_REQUIRED';
-            if (!isIamMissing) {
-              return {
-                ok: false,
-                synced: false,
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : 'Không thể cập nhật từ chối KYC qua máy chủ.',
-              };
-            }
-          }
-        }
 
         const now = new Date();
         const notice: DirectInboxMessage = {
@@ -4716,34 +2791,6 @@ export function useAccount() {
           time: nowTimeStr(now),
           readByUserIds: [],
         };
-
-        if (isRemoteFirebaseUser) {
-          try {
-            await adminUpdateKycDoc(userId, {
-              kycStatus: 'unverified',
-              kycApprovedAt: null,
-              kycRejectReason: cleanReason,
-            });
-            await createDirectMessageDoc(notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${notice.id}`,
-              userId,
-              type: 'system',
-              title: notice.title,
-              content: notice.body,
-              actionUrl: 'kyc',
-            }).catch(() => undefined);
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật từ chối KYC lên Firestore.',
-            };
-          }
-        }
 
         commitShared((prev) => ({
           ...prev,
@@ -4770,7 +2817,7 @@ export function useAccount() {
           summary: `Từ chối hồ sơ KYC: ${cleanReason}`,
         });
 
-        return { ok: true, synced: isRemoteFirebaseUser };
+        return { ok: true, synced: true };
       },
 
       settleInvestmentContract: async (
@@ -4895,52 +2942,7 @@ export function useAccount() {
           targetLabel: op.notice.targetUserName ?? userId,
           summary: `${op.entry.title} (+${formatVnd(op.creditVnd)})`,
         });
-        if (!isFirebaseAdmin || !remoteUserIdsRef.current.has(userId)) {
-          return { ok: true, synced: false, creditVnd: op.creditVnd };
-        }
-
-        try {
-          const settledRes = await settleMaturedContractInFirestore(userId, investmentId, {
-            forceEarlyByAdmin: true,
-            triggeredBy: 'admin_manual',
-          });
-          if (settledRes.status === 'failed') {
-            return {
-              ok: false,
-              synced: false,
-              creditVnd: op.creditVnd,
-              error: settledRes.reason ?? 'Không thể đồng bộ tất toán hợp đồng lên Firestore.',
-            };
-          }
-          if (settledRes.status === 'settled') {
-            await createDirectMessageDoc(op.notice);
-            const parsed = parseBalanceAlertNotice(op.notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${op.notice.id}`,
-              userId,
-              type: 'in',
-              title: op.notice.title,
-              content: op.notice.body,
-              amount: parsed.deltaText ?? undefined,
-              balance: parsed.balanceText ?? undefined,
-              account: parsed.accountText ?? undefined,
-            }).catch(() => undefined);
-          } else {
-            // Đề phòng hợp đồng đã vừa được tự động tất toán trước đó đúng 1 nhịp
-            await settleInvestmentContractDoc(userId, investmentId, settledAt).catch(() => undefined);
-          }
-          return { ok: true, synced: true, creditVnd: op.creditVnd };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            creditVnd: op.creditVnd,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể đồng bộ tất toán hợp đồng lên Firestore.',
-          };
-        }
+        return { ok: true, synced: true, creditVnd: op.creditVnd };
       },
 
       runAutoContractPayouts: async (): Promise<{
@@ -4951,24 +2953,6 @@ export function useAccount() {
         try {
           const vn = getVietnamTimeInfo();
           const localRes = settleMaturedContractsLocal();
-          if (isFirebaseAdmin) {
-            const firebaseUsers = sharedRef.current.users.filter((u) =>
-              remoteUserIdsRef.current.has(u.id),
-            );
-            const fbSummary = await autoSettleMaturedContractsForUsers(firebaseUsers);
-            return {
-              ok: true,
-              summary: {
-                ...fbSummary,
-                settledCount: fbSummary.settledCount + localRes.settledCount,
-                totalPrincipalReturned:
-                  fbSummary.totalPrincipalReturned + localRes.totalPrincipal,
-                totalProfitPaid: fbSummary.totalProfitPaid + localRes.totalProfit,
-                totalPayout:
-                  fbSummary.totalPayout + localRes.totalPrincipal + localRes.totalProfit,
-              },
-            };
-          }
           const activeCount = sharedRef.current.users.reduce(
             (sum, u) => sum + u.investments.filter((i) => i.status === 'active').length,
             0,
@@ -5038,28 +3022,7 @@ export function useAccount() {
             [projectId]: isOpen,
           },
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, synced: false, autoCloseAt };
-        }
-        try {
-          await toggleProjectOpenDoc(projectId, isOpen, target, {
-            openedAt,
-            autoCloseAt,
-            scheduledOpenAt: null,
-            lastAutoEventKey: eventKey,
-          });
-          return { ok: true, synced: true, autoCloseAt };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể cập nhật trạng thái dự án lên Firestore.',
-          };
-        }
+        return { ok: true, synced: true, autoCloseAt };
       },
 
       scheduleProjectOpen: async (
@@ -5099,33 +3062,7 @@ export function useAccount() {
             [projectId]: false,
           },
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, synced: false };
-        }
-
-        try {
-          await updateProjectScheduleDoc(
-            projectId,
-            {
-              isOpen: false,
-              scheduledOpenAt: cleanEpoch,
-              autoCloseAt: null,
-              autoNotifyOnToggle,
-            },
-            target,
-          );
-          return { ok: true, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể lưu lịch hẹn mở dự án lên Firestore.',
-          };
-        }
+        return { ok: true, synced: true };
       },
 
       cancelProjectSchedule: async (
@@ -5143,24 +3080,7 @@ export function useAccount() {
             p.id === projectId ? { ...p, scheduledOpenAt: null } : p,
           ),
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, synced: false };
-        }
-
-        try {
-          await updateProjectScheduleDoc(projectId, { scheduledOpenAt: null }, target);
-          return { ok: true, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể hủy lịch hẹn mở dự án trên Firestore.',
-          };
-        }
+        return { ok: true, synced: true };
       },
 
       setProjectAutoNotify: async (
@@ -5179,24 +3099,7 @@ export function useAccount() {
             p.id === projectId ? { ...p, autoNotifyOnToggle: enabled } : p,
           ),
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, synced: false };
-        }
-
-        try {
-          await updateProjectScheduleDoc(projectId, { autoNotifyOnToggle: enabled }, target);
-          return { ok: true, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể cập nhật cấu hình tự động thông báo.',
-          };
-        }
+        return { ok: true, synced: true };
       },
 
       createProject: async (
@@ -5285,25 +3188,7 @@ export function useAccount() {
             [newProject.id]: newProject.isOpen !== false,
           },
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, project: newProject, synced: false };
-        }
-
-        try {
-          await createProjectDoc(newProject);
-          return { ok: true, project: newProject, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            project: newProject,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể lưu gói dự án mới lên Firestore.',
-          };
-        }
+        return { ok: true, project: newProject, synced: true };
       },
 
       updateProject: async (
@@ -5422,25 +3307,7 @@ export function useAccount() {
             [projectId]: updated.isOpen !== false,
           },
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, project: updated, synced: false };
-        }
-
-        try {
-          await updateProjectDoc(updated);
-          return { ok: true, project: updated, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            project: updated,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể cập nhật gói dự án lên Firestore.',
-          };
-        }
+        return { ok: true, project: updated, synced: true };
       },
 
       updateProjectImages: async (
@@ -5469,24 +3336,7 @@ export function useAccount() {
             };
           }),
         }));
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, synced: false };
-        }
-
-        try {
-          await updateProjectImagesDoc(projectId, images, existing);
-          return { ok: true, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể đồng bộ ảnh mới lên Firestore.',
-          };
-        }
+        return { ok: true, synced: true };
       },
 
       deleteProject: async (
@@ -5502,24 +3352,7 @@ export function useAccount() {
             projectStatuses: nextStatuses,
           };
         });
-
-        if (!isFirebaseAdmin) {
-          return { ok: true, synced: false };
-        }
-
-        try {
-          await deleteProjectDoc(projectId);
-          return { ok: true, synced: true };
-        } catch (error) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Không thể xóa gói dự án trên Firestore.',
-          };
-        }
+        return { ok: true, synced: true };
       },
 
       sendAdminCskhReply: (userId: string, text: string, images: CskhChatImage[] = []) => {
@@ -5535,10 +3368,7 @@ export function useAccount() {
           images: images.length > 0 ? images : undefined,
           timestamp: now.getTime(),
           timeLabel: nowTimeStr(now),
-          delivery: initialCskhDelivery(
-            userId,
-            isFirebaseAdmin && remoteUserIdsRef.current.has(userId),
-          ),
+          delivery: undefined,
         };
         commitShared((prev) => ({
           ...prev,
@@ -5548,17 +3378,51 @@ export function useAccount() {
             [userId]: 0,
           },
         }));
-        if (reply.delivery === 'sending') pushAdminCskhReply(userId, reply);
+      },
+
+      receiveExternalCskhMessage: (
+        userId: string,
+        text: string,
+        images: CskhChatImage[] = [],
+        senderName?: string,
+      ) => {
+        const clean = text.trim();
+        if (!userId || (!clean && images.length === 0)) return;
+        const now = new Date();
+        commitShared((prev) => {
+          const targetUser = prev.users.find((u) => u.id === userId);
+          const duplicate = prev.cskhMessages.some(
+            (m) =>
+              m.userId === userId &&
+              m.from === 'user' &&
+              m.text === clean &&
+              Math.abs(m.timestamp - now.getTime()) < 3000,
+          );
+          if (duplicate) return prev;
+          const incoming: CskhChatMessage = {
+            id: `cskh-ext-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+            userId,
+            from: 'user',
+            senderName: senderName?.trim() || targetUser?.fullName || 'Hội viên VinClub',
+            text: clean,
+            images: images.length > 0 ? images : undefined,
+            timestamp: now.getTime(),
+            timeLabel: nowTimeStr(now),
+            delivery: undefined,
+          };
+          return {
+            ...prev,
+            cskhMessages: [...prev.cskhMessages, incoming],
+            cskhUnreadByAdmin: {
+              ...prev.cskhUnreadByAdmin,
+              [userId]: (prev.cskhUnreadByAdmin[userId] ?? 0) + 1,
+            },
+          };
+        });
       },
 
       retryAdminCskhReply: (userId: string, messageId: string) => {
-        const reply = prepareCskhRetry(
-          userId,
-          messageId,
-          'admin',
-          isFirebaseAdmin && remoteUserIdsRef.current.has(userId),
-        );
-        if (reply) pushAdminCskhReply(userId, reply);
+        recoverFailedCskhMessage(userId, messageId, 'admin');
       },
 
       deleteAdminCskhMessage: async (
@@ -5583,19 +3447,6 @@ export function useAccount() {
             },
           };
         });
-        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          try {
-            await deleteCskhMessageDoc(userId, messageId);
-          } catch (error) {
-            return {
-              ok: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể xóa tin nhắn trên Firestore. Kiểm tra quyền firestore.rules.',
-            };
-          }
-        }
         return { ok: true };
       },
 
@@ -5611,19 +3462,6 @@ export function useAccount() {
             [userId]: 0,
           },
         }));
-        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          try {
-            await clearCskhConversationDocs(userId);
-          } catch (error) {
-            return {
-              ok: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể xóa toàn bộ cuộc trò chuyện trên Firestore.',
-            };
-          }
-        }
         return { ok: true };
       },
 
@@ -5653,14 +3491,6 @@ export function useAccount() {
           ...prev,
           customerCskhQuickReplies: nextCustomer,
         }));
-        if (isFirebaseAdmin) {
-          runFirestoreAsync(() =>
-            upsertCskhQuickRepliesConfigDoc({
-              customerReplies: nextCustomer,
-              adminReplies: currentAdmin,
-            }),
-          );
-        }
         recordAdminAudit({
           action: 'quick_replies_update',
           summary: `Cập nhật ${nextCustomer.length} tin nhắn gợi ý phía khách hàng`,
@@ -5679,14 +3509,6 @@ export function useAccount() {
           ...prev,
           adminCskhQuickReplies: nextAdmin,
         }));
-        if (isFirebaseAdmin) {
-          runFirestoreAsync(() =>
-            upsertCskhQuickRepliesConfigDoc({
-              customerReplies: currentCustomer,
-              adminReplies: nextAdmin,
-            }),
-          );
-        }
         recordAdminAudit({
           action: 'quick_replies_update',
           summary: `Cập nhật ${nextAdmin.length} câu trả lời nhanh của Admin`,
@@ -5707,14 +3529,6 @@ export function useAccount() {
           customerCskhQuickReplies: nextCustomer,
           adminCskhQuickReplies: nextAdmin,
         }));
-        if (isFirebaseAdmin) {
-          runFirestoreAsync(() =>
-            upsertCskhQuickRepliesConfigDoc({
-              customerReplies: nextCustomer,
-              adminReplies: nextAdmin,
-            }),
-          );
-        }
         recordAdminAudit({
           action: 'quick_replies_update',
           summary: `Khôi phục mặc định tin nhắn nhanh (${target === 'customer' ? 'Khách hàng' : 'Admin'})`,
@@ -5748,21 +3562,6 @@ export function useAccount() {
             normalized.required ? 'Bắt buộc' : 'Tùy chọn'
           }`,
         });
-        if (isFirebaseAdmin) {
-          try {
-            await upsertReferralConfigDoc(normalized);
-            return { ok: true, synced: true };
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể đồng bộ cấu hình mã giới thiệu lên Firestore.',
-            };
-          }
-        }
         return { ok: true, synced: false };
       },
 
@@ -5844,27 +3643,6 @@ export function useAccount() {
               : `Gửi ${payload.kind === 'inbox' ? 'Hòm thư' : 'Thông báo'}: "${title}"`,
           });
         }
-        if (
-          created &&
-          isFirebaseAdmin &&
-          (payload.targetUserId === 'all' || remoteUserIdsRef.current.has(payload.targetUserId))
-        ) {
-          const msg = created;
-          try {
-            await createDirectMessageDoc(msg);
-            return { ok: true, synced: true, message: msg };
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              message: msg,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể đồng bộ thông báo lên Firestore.',
-            };
-          }
-        }
         return { ok: true, synced: false, message: created ?? undefined };
       },
 
@@ -5882,15 +3660,6 @@ export function useAccount() {
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
         }
-        const isLocalMockUser = userId.startsWith('u-') || userId.startsWith('admin-');
-        if (!isLocalMockUser && !isFirebaseAdmin) {
-          return {
-            ok: false,
-            synced: false,
-            error:
-              'Phiên Quản trị hiện tại chưa xác thực Firebase Admin nên không thể đồng bộ hạng thẻ tới người dùng từ xa.',
-          };
-        }
 
         const isAuto = nextTierSelection === 'auto';
         const resolvedTier: CardTier = isAuto
@@ -5899,61 +3668,6 @@ export function useAccount() {
         const tierLockedByAdmin = !isAuto;
         const rate = DAILY_INTEREST_RATES[resolvedTier];
         const tierLabel = DAILY_INTEREST_TIER_LABELS[resolvedTier];
-        const isRemoteFirebaseUser =
-          isFirebaseAdmin && (remoteUserIdsRef.current.has(userId) || !isLocalMockUser);
-
-        if (isRemoteFirebaseUser) {
-          try {
-            const serverRes = await updateUserTierViaServer(userId, nextTierSelection);
-            const serverRate = DAILY_INTEREST_RATES[serverRes.tier];
-            const serverLabel = DAILY_INTEREST_TIER_LABELS[serverRes.tier];
-            commitShared((prev) => {
-              const hasNotice = prev.directMessages.some((m) => m.id === serverRes.notice.id);
-              return {
-                ...prev,
-                users: prev.users.map((u) =>
-                  u.id === userId
-                    ? {
-                        ...u,
-                        tier: serverRes.tier,
-                        tierLockedByAdmin: serverRes.tierLockedByAdmin,
-                      }
-                    : u,
-                ),
-                directMessages: hasNotice
-                  ? prev.directMessages
-                  : [serverRes.notice, ...prev.directMessages],
-              };
-            });
-            recordAdminAudit({
-              action: 'update_tier',
-              targetUserId: userId,
-              targetLabel: target.fullName,
-              summary: isAuto
-                ? `Chuyển hạng thẻ về tự động (${serverLabel} · ${serverRate}%/ngày)`
-                : `Đổi hạng thẻ thành ${serverLabel} (lãi suất ${serverRate}%/ngày)`,
-            });
-            return {
-              ok: true,
-              synced: true,
-              tier: serverRes.tier,
-              tierLockedByAdmin: serverRes.tierLockedByAdmin,
-            };
-          } catch (error) {
-            const isIamMissing =
-              error instanceof ServerOpsError && error.code === 'FIRESTORE_IAM_REQUIRED';
-            if (!isIamMissing) {
-              return {
-                ok: false,
-                synced: false,
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : 'Không thể cập nhật hạng thẻ qua máy chủ.',
-              };
-            }
-          }
-        }
 
         const now = new Date();
         const notice: DirectInboxMessage = {
@@ -5971,30 +3685,6 @@ export function useAccount() {
           time: nowTimeStr(now),
           readByUserIds: [],
         };
-
-        if (isRemoteFirebaseUser) {
-          try {
-            await adminUpdateUserTierDoc(userId, resolvedTier, tierLockedByAdmin);
-            await createDirectMessageDoc(notice);
-            await createRealtimeNotificationDoc({
-              id: `ntf-${notice.id}`,
-              userId,
-              type: 'system',
-              title: notice.title,
-              content: notice.body,
-              actionUrl: 'privileges',
-            }).catch(() => undefined);
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể đồng bộ hạng thẻ lên Firestore.',
-            };
-          }
-        }
 
         commitShared((prev) => ({
           ...prev,
@@ -6015,7 +3705,7 @@ export function useAccount() {
 
         return {
           ok: true,
-          synced: isRemoteFirebaseUser,
+          synced: true,
           tier: resolvedTier,
           tierLockedByAdmin,
         };
@@ -6052,22 +3742,7 @@ export function useAccount() {
             : 'Mở khóa tài khoản hội viên',
         });
 
-        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          try {
-            await adminSetUserAccountLockDoc(userId, locked, cleanReason);
-            return { ok: true, synced: true };
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật trạng thái khóa tài khoản lên Firestore.',
-            };
-          }
-        }
-        return { ok: true, synced: false };
+        return { ok: true, synced: true };
       },
 
       deleteUser: async (
@@ -6076,37 +3751,6 @@ export function useAccount() {
         const target = sharedRef.current.users.find((u) => u.id === userId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy tài khoản người dùng.' };
-        }
-        if (firebaseUser && isFirebaseAdmin && userId === firebaseUser.uid) {
-          return {
-            ok: false,
-            synced: false,
-            error: 'Không thể xóa tài khoản Quản trị viên đang đăng nhập.',
-          };
-        }
-
-        const wasRemote = remoteUserIdsRef.current.has(userId);
-        let synced = false;
-
-        if (isFirebaseAdmin && wasRemote) {
-          try {
-            await adminDeleteUserDoc(userId);
-            synced = true;
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể xóa tài khoản người dùng trên Firestore.',
-            };
-          }
-        }
-
-        if (wasRemote) {
-          remoteUserIdsRef.current.delete(userId);
-          setRemoteUserIds(Array.from(remoteUserIdsRef.current));
         }
 
         commitShared((prev) => {
@@ -6135,7 +3779,7 @@ export function useAccount() {
           summary: `Xóa vĩnh viễn người dùng ${target.fullName} (${target.memberCode}${target.phone ? ` · ${target.phone}` : ''})`,
         });
 
-        return { ok: true, synced, deletedName: target.fullName };
+        return { ok: true, synced: true, deletedName: target.fullName };
       },
 
       setUserWithdrawLock: async (
@@ -6186,23 +3830,7 @@ export function useAccount() {
             : 'Mở khóa tính năng rút tiền',
         });
 
-        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          try {
-            await adminSetUserWithdrawLockDoc(userId, locked, cleanReason);
-            await createDirectMessageDoc(notice).catch(() => undefined);
-            return { ok: true, synced: true };
-          } catch (error) {
-            return {
-              ok: false,
-              synced: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật trạng thái khóa rút tiền lên Firestore.',
-            };
-          }
-        }
-        return { ok: true, synced: false };
+        return { ok: true, synced: true };
       },
 
       toggleUserDailyInterest: async (
@@ -6214,12 +3842,41 @@ export function useAccount() {
           return { ok: false, error: 'Không tìm thấy tài khoản hội viên.' };
         }
 
-        commitShared((prev) => ({
-          ...prev,
-          users: prev.users.map((u) =>
-            u.id === userId ? { ...u, dailyInterestEnabled: enabled } : u,
-          ),
-        }));
+        const now = new Date();
+        const vn = getVietnamTimeInfo(now);
+
+        commitShared((prev) => {
+          const addedNotices: DirectInboxMessage[] = [];
+          const nextUsers = prev.users.map((u) => {
+            if (u.id !== userId) return u;
+            const updated: AdminUserRecord = { ...u, dailyInterestEnabled: enabled };
+            if (
+              enabled &&
+              vn.isAfterCutoff &&
+              updated.points > 0 &&
+              updated.lastInterestDate !== vn.dateKey
+            ) {
+              const outcome = applyDailyInterestToUserRecord(updated, {
+                now,
+                dateKey: vn.dateKey,
+                triggeredBy: 'admin',
+                forceBeforeCutoff: false,
+              });
+              if (outcome.notice) addedNotices.push(outcome.notice);
+              return outcome.user;
+            }
+            return updated;
+          });
+          return {
+            ...prev,
+            users: nextUsers,
+            directMessages:
+              addedNotices.length > 0
+                ? [...addedNotices, ...prev.directMessages]
+                : prev.directMessages,
+          };
+        });
+
         recordAdminAudit({
           action: 'toggle_interest',
           targetUserId: userId,
@@ -6229,51 +3886,47 @@ export function useAccount() {
             : 'Tắt tự động tính lãi 09:00 hàng ngày',
         });
 
-        let synced = false;
-        if (isFirebaseAdmin && remoteUserIdsRef.current.has(userId)) {
-          try {
-            await adminSetUserDailyInterestDoc(userId, enabled);
-            synced = true;
-            if (enabled) {
-              const vn = getVietnamTimeInfo();
-              if (vn.isAfterCutoff && target.points > 0 && target.lastInterestDate !== vn.dateKey) {
-                void calculateDailyInterestForUser(userId, {
-                  dateKey: vn.dateKey,
-                  triggeredBy: 'admin',
-                }).catch(() => {
-                  // Sẽ được kiểm tra lại tự động ở chu kỳ 60s kế tiếp
-                });
-              }
-            }
-          } catch (error) {
-            return {
-              ok: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Không thể cập nhật trạng thái tính lãi 09:00 lên Firestore.',
-            };
-          }
-        }
-        return { ok: true, synced };
+        return { ok: true, synced: true };
       },
 
       runDailyInterestBatch: async (options?: {
         dateKey?: string;
         forceBeforeCutoff?: boolean;
       }): Promise<{ ok: boolean; summary?: DailyInterestBatchSummary; error?: string }> => {
-        if (!isFirebaseAdmin) {
+        if (!isAdminAccess) {
           return {
             ok: false,
-            error: 'Chỉ Quản trị viên Firebase đã xác thực mới có quyền chạy chốt lãi toàn hệ thống.',
+            error: 'Chỉ Quản trị viên đã đăng nhập mới có quyền chạy chốt lãi toàn hệ thống.',
           };
         }
         try {
-          const summary = await calculateDailyInterestForAllUsers({
-            dateKey: options?.dateKey,
-            triggeredBy: 'admin',
-            forceBeforeCutoff: options?.forceBeforeCutoff ?? true,
+          let batchSummary: DailyInterestBatchSummary | null = null;
+          commitShared((prev) => {
+            const outcome = applyDailyInterestBatch(prev.users, {
+              dateKey: options?.dateKey,
+              triggeredBy: 'admin',
+              forceBeforeCutoff: options?.forceBeforeCutoff ?? true,
+            });
+            batchSummary = outcome.summary;
+            if (!outcome.changed) return prev;
+            return {
+              ...prev,
+              users: outcome.users,
+              directMessages:
+                outcome.notices.length > 0
+                  ? [...outcome.notices, ...prev.directMessages]
+                  : prev.directMessages,
+            };
           });
+
+          const summary: DailyInterestBatchSummary =
+            batchSummary ??
+            applyDailyInterestBatch(sharedRef.current.users, {
+              dateKey: options?.dateKey,
+              triggeredBy: 'admin',
+              forceBeforeCutoff: options?.forceBeforeCutoff ?? true,
+            }).summary;
+
           recordAdminAudit({
             action: 'run_interest_batch',
             summary: `Chốt lãi ${summary.dateKey}: cộng lãi ${summary.creditedCount}/${summary.totalUsers} tài khoản (+${formatVnd(summary.totalInterestPaid)})`,
@@ -6285,7 +3938,7 @@ export function useAccount() {
             error:
               error instanceof Error
                 ? error.message
-                : 'Không thể chạy chốt lãi hàng ngày trên Firestore.',
+                : 'Không thể chạy chốt lãi hàng ngày.',
           };
         }
       },

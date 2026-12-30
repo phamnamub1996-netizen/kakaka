@@ -82,6 +82,7 @@ const initialUsers: AdminUserRecord[] = [
     memberCode: baseMember.memberCode,
     avatarUrl: baseMember.avatarUrl,
     points: baseMember.points,
+    dailyInterestEnabled: true,
     info: { ...seed.personalInfo },
     infoLocked: false,
     hasWithdrawPin: false,
@@ -110,6 +111,7 @@ const initialUsers: AdminUserRecord[] = [
     memberCode: 'VC-88210499',
     avatarUrl: null,
     points: 245_000_000,
+    dailyInterestEnabled: true,
     info: {
       birthday: '22/04/1995',
       gender: 'Nữ',
@@ -189,6 +191,7 @@ const initialUsers: AdminUserRecord[] = [
     memberCode: 'VC-77412088',
     avatarUrl: null,
     points: 562_000_000,
+    dailyInterestEnabled: true,
     info: {
       birthday: '08/11/1988',
       gender: 'Nam',
@@ -255,6 +258,7 @@ const initialUsers: AdminUserRecord[] = [
     memberCode: 'VC-66194205',
     avatarUrl: null,
     points: 65_000_000,
+    dailyInterestEnabled: false,
     info: {
       birthday: '19/09/1997',
       gender: 'Nữ',

@@ -720,20 +720,6 @@ export default function AuthPortal({
                 <span>{busy ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
               </button>
 
-              <button
-                type="button"
-                disabled={busy || googleBusy}
-                onClick={handleGoogleLogin}
-                className="mt-2.5 flex h-[52px] w-full items-center justify-center gap-2.5 rounded-[26px] border-2 border-[#C9BDF2] bg-white text-[16px] font-semibold text-[#1B0B66] transition hover:bg-[#FAF7FF] active:scale-[0.99] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#1F6FE5] disabled:cursor-not-allowed disabled:opacity-65"
-              >
-                {googleBusy ? (
-                  <Loader2 size={18} className="animate-spin text-[#5A22A8]" aria-hidden="true" />
-                ) : (
-                  <GoogleMark />
-                )}
-                <span>Tiếp tục với Google</span>
-              </button>
-
               <p className="mt-1.5 flex items-center justify-center gap-1.5 text-[15px] text-[#1B0B66]">
                 <span>Chưa có tài khoản?</span>
                 <button
@@ -948,20 +934,6 @@ export default function AuthPortal({
               >
                 {busy && <Loader2 size={18} className="animate-spin" aria-hidden="true" />}
                 <span>{busy ? 'Đang tạo tài khoản...' : 'Tạo tài khoản'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={busy || googleBusy}
-                onClick={handleGoogleLogin}
-                className="mt-2.5 flex h-[52px] w-full items-center justify-center gap-2.5 rounded-[26px] border-2 border-[#C9BDF2] bg-white text-[16px] font-semibold text-[#1B0B66] transition hover:bg-[#FAF7FF] active:scale-[0.99] focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#1F6FE5] disabled:cursor-not-allowed disabled:opacity-65"
-              >
-                {googleBusy ? (
-                  <Loader2 size={18} className="animate-spin text-[#5A22A8]" aria-hidden="true" />
-                ) : (
-                  <GoogleMark />
-                )}
-                <span>Tiếp tục với Google</span>
               </button>
 
               <p className="mt-1 flex items-center justify-center gap-1.5 text-[15px] text-[#1B0B66]">

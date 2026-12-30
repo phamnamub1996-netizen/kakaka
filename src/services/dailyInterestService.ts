@@ -1,20 +1,17 @@
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  runTransaction,
-  serverTimestamp,
-  where,
-} from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { formatBalanceAlertMessage } from '../lib/balanceAlert';
 import { formatVnd } from '../lib/format';
-import type { CardTier, InterestLogRecord, InvestmentRecord } from '../types';
+import type {
+  AdminUserRecord,
+  CardTier,
+  DirectInboxMessage,
+  InterestLogRecord,
+  InvestmentRecord,
+  PointEntry,
+} from '../types';
 
 export const DAILY_INTEREST_TIMEZONE = 'Asia/Ho_Chi_Minh';
 export const DAILY_INTEREST_CUTOFF_HOUR = 9;
+export const MAX_BALANCE_CAP = 1_000_000_000_000;
 
 /** Tỷ lệ lãi ngày (%) theo hạng thẻ — áp dụng duy nhất trên availableBalance */
 export const DAILY_INTEREST_RATES: Record<CardTier, number> = {
@@ -24,7 +21,7 @@ export const DAILY_INTEREST_RATES: Record<CardTier, number> = {
   diamond: 1.2,
 };
 
-/** Cơ số nguyên phần nghìn (basis points / 1000) để tránh sai số dấu phẩy động và khớp tuyệt đối Firestore Rules */
+/** Cơ số nguyên phần nghìn (basis points / 1000) để tránh sai số dấu phẩy động */
 export const DAILY_INTEREST_BPS: Record<CardTier, number> = {
   member: 2,
   gold: 4,
@@ -83,6 +80,27 @@ export interface DailyInterestBatchSummary {
   results: SingleUserDailyInterestResult[];
 }
 
+export interface ApplyDailyInterestOptions {
+  now?: Date;
+  dateKey?: string;
+  triggeredBy?: 'cron' | 'admin' | 'member_sync';
+  forceBeforeCutoff?: boolean;
+}
+
+export interface ApplySingleUserDailyInterestOutcome {
+  user: AdminUserRecord;
+  result: SingleUserDailyInterestResult;
+  notice?: DirectInboxMessage;
+  changed: boolean;
+}
+
+export interface ApplyBatchDailyInterestOutcome {
+  users: AdminUserRecord[];
+  notices: DirectInboxMessage[];
+  summary: DailyInterestBatchSummary;
+  changed: boolean;
+}
+
 export function getTierForAvailableBalance(availableBalance: number): CardTier {
   const safe = Number.isFinite(availableBalance) ? Math.max(0, availableBalance) : 0;
   if (safe >= 8_000_000_000) return 'diamond';
@@ -134,6 +152,10 @@ export function buildInterestIdempotencyKey(uid: string, dateKey: string): strin
   return `${uid}_${dateKey}`;
 }
 
+export function buildInterestTransactionId(dateKey: string): string {
+  return `int_${dateKey}`;
+}
+
 /**
  * Tính lãi ngày dựa duy nhất trên số dư khả dụng (availableBalance),
  * KHÔNG bao gồm lockedProjectBalance hay vốn đang đầu tư dự án. Làm tròn xuống VNĐ.
@@ -174,245 +196,246 @@ export function computeLockedProjectBalance(investments: InvestmentRecord[]): nu
 }
 
 /**
- * Chốt lãi hàng ngày cho 1 người dùng bằng Firestore Transaction với khóa chống trùng `{uid}_{YYYY-MM-DD}`.
- * - Chỉ tính trên `availableBalance` (đồng bộ 1:1 với `points`), không cộng `lockedProjectBalance`.
- * - Tự động áp dụng đúng tỷ lệ lãi của hạng thẻ (bao gồm hạng thẻ do Quản trị viên ấn định).
- * - Ghi bản ghi kiểm toán bất biến vào `users/{uid}/interest_logs/{uid}_{YYYY-MM-DD}`.
+ * Chốt lãi hàng ngày thuần (deterministic & idempotent) cho 1 hội viên trên trạng thái ứng dụng:
+ * - Chỉ áp dụng khi `dailyInterestEnabled === true`.
+ * - Chỉ chạy từ 09:00 GMT+7 trở đi (trừ khi `forceBeforeCutoff: true`).
+ * - Chống cộng trùng 100% theo khóa `{uid}_{YYYY-MM-DD}`, `lastInterestDate` và `int_{YYYY-MM-DD}`.
+ * - Chỉ tính trên `availableBalance` (đồng bộ 1:1 với `points`), tuyệt đối không cộng `lockedProjectBalance`.
+ * - Giữ nguyên hạng thẻ nếu `tierLockedByAdmin === true`, ngược lại tự nâng hạng theo số dư mới.
  */
-export async function calculateDailyInterestForUser(
-  uid: string,
-  options?: {
-    dateKey?: string;
-    triggeredBy?: 'cron' | 'admin' | 'member_sync';
-    forceBeforeCutoff?: boolean;
-  },
-): Promise<SingleUserDailyInterestResult> {
-  const vnNow = getVietnamTimeInfo();
+export function applyDailyInterestToUserRecord(
+  user: AdminUserRecord,
+  options?: ApplyDailyInterestOptions,
+): ApplySingleUserDailyInterestOutcome {
+  const now = options?.now ?? new Date();
+  const vnNow = getVietnamTimeInfo(now);
   const dateKey = options?.dateKey ?? vnNow.dateKey;
   const triggeredBy = options?.triggeredBy ?? 'member_sync';
-  const idempotencyKey = buildInterestIdempotencyKey(uid, dateKey);
+  const idempotencyKey = buildInterestIdempotencyKey(user.id, dateKey);
+  const txId = buildInterestTransactionId(dateKey);
+
+  const rawAvailable =
+    typeof user.points === 'number' && Number.isFinite(user.points)
+      ? Math.max(0, Math.floor(user.points))
+      : typeof user.availableBalance === 'number' && Number.isFinite(user.availableBalance)
+        ? Math.max(0, Math.floor(user.availableBalance))
+        : 0;
 
   if (!options?.forceBeforeCutoff && dateKey === vnNow.dateKey && !vnNow.isAfterCutoff) {
     return {
-      uid,
-      dateKey,
-      idempotencyKey,
-      status: 'before_cutoff',
-      baseBalance: 0,
-      rate: 0,
-      amount: 0,
-      reason: `Chưa đến khung giờ chốt lãi 09:00 (hiện tại ${vnNow.timeLabel} GMT+7).`,
-    };
-  }
-
-  const userRef = doc(db, 'users', uid);
-  const logRef = doc(db, 'users', uid, 'interest_logs', idempotencyKey);
-  const txId = `int_${dateKey}`;
-  const txRef = doc(db, 'users', uid, 'transactions', txId);
-
-  try {
-    return await runTransaction(db, async (tx) => {
-      const [userSnap, existingLogSnap] = await Promise.all([tx.get(userRef), tx.get(logRef)]);
-
-      if (!userSnap.exists()) {
-        return {
-          uid,
-          dateKey,
-          idempotencyKey,
-          status: 'skipped' as const,
-          baseBalance: 0,
-          rate: 0,
-          amount: 0,
-          reason: 'Không tìm thấy hồ sơ người dùng trên Firestore.',
-        };
-      }
-
-      if (existingLogSnap.exists()) {
-        const logData = existingLogSnap.data() as Record<string, unknown>;
-        return {
-          uid,
-          dateKey,
-          idempotencyKey,
-          status: 'already_processed' as const,
-          tier: (logData.tier as CardTier | undefined) ?? 'member',
-          baseBalance: typeof logData.baseBalance === 'number' ? logData.baseBalance : 0,
-          rate: typeof logData.rate === 'number' ? logData.rate : 0,
-          amount: typeof logData.amount === 'number' ? logData.amount : 0,
-          reason: `Kỳ lãi ngày ${dateKey} đã được chốt trước đó.`,
-        };
-      }
-
-      const userData = userSnap.data() as Record<string, unknown>;
-      if (userData.dailyInterestEnabled !== true) {
-        return {
-          uid,
-          dateKey,
-          idempotencyKey,
-          status: 'skipped' as const,
-          baseBalance: typeof userData.points === 'number' ? userData.points : 0,
-          rate: 0,
-          amount: 0,
-          reason: 'Tài khoản chưa được bật chế độ tự động tính lãi 09:00.',
-        };
-      }
-
-      if (userData.lastInterestDate === dateKey) {
-        return {
-          uid,
-          dateKey,
-          idempotencyKey,
-          status: 'already_processed' as const,
-          baseBalance: typeof userData.points === 'number' ? userData.points : 0,
-          rate: 0,
-          amount: 0,
-          reason: `Tài khoản đã chốt lãi cho ngày ${dateKey}.`,
-        };
-      }
-
-      // Luôn lấy số dư khả dụng (points/availableBalance), tuyệt đối không cộng lockedProjectBalance.
-      const rawAvailable =
-        typeof userData.points === 'number' && Number.isFinite(userData.points)
-          ? userData.points
-          : typeof userData.availableBalance === 'number' && Number.isFinite(userData.availableBalance)
-            ? userData.availableBalance
-            : 0;
-
-      const rawStoredTier = userData.tier;
-      const storedTier: CardTier | null =
-        rawStoredTier === 'member' ||
-        rawStoredTier === 'gold' ||
-        rawStoredTier === 'platinum' ||
-        rawStoredTier === 'diamond'
-          ? rawStoredTier
-          : null;
-      const tierLockedByAdmin = userData.tierLockedByAdmin === true && storedTier !== null;
-
-      const calc = computeDailyInterest(rawAvailable, tierLockedByAdmin ? storedTier : null);
-      const nextAvailableBalance = Math.min(1_000_000_000_000, calc.baseBalance + calc.amount);
-      const nextTier = tierLockedByAdmin
-        ? (storedTier as CardTier)
-        : getTierForAvailableBalance(nextAvailableBalance);
-      const prevTotalProfit =
-        typeof userData.totalProfitAccumulated === 'number' &&
-        Number.isFinite(userData.totalProfitAccumulated)
-          ? Math.max(0, Math.floor(userData.totalProfitAccumulated))
-          : 0;
-      const nextTotalProfit = Math.min(1_000_000_000_000, prevTotalProfit + calc.amount);
-      const logStatus: 'paid' | 'skipped' = calc.amount > 0 ? 'paid' : 'skipped';
-
-      tx.set(logRef, {
-        id: idempotencyKey,
-        userId: uid,
-        idempotencyKey,
-        date: dateKey,
-        tier: calc.tier,
-        baseBalance: calc.baseBalance,
-        rate: calc.rate,
-        amount: calc.amount,
-        status: logStatus,
-        triggeredBy,
-        scheduledAt: `${dateKey}T09:00:00+07:00`,
-        createdAt: serverTimestamp(),
-      });
-
-      tx.update(userRef, {
-        points: nextAvailableBalance,
-        availableBalance: nextAvailableBalance,
-        tier: nextTier,
-        totalProfitAccumulated: nextTotalProfit,
-        lastInterestDate: dateKey,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (calc.amount > 0) {
-        tx.set(txRef, {
-          id: txId,
-          userId: uid,
-          title: `Lãi số dư khả dụng 09:00 (${DAILY_INTEREST_TIER_LABELS[calc.tier]} ${calc.rate}%)`,
-          date: dateKey,
-          time: '09:00',
-          points: calc.amount,
-          kind: 'other',
-          status: 'completed',
-          txCode: `LAI-${dateKey.replace(/-/g, '')}`,
-          vndAmount: calc.amount,
-          channel: `Chốt lãi 09:00 (${DAILY_INTEREST_TIMEZONE})`,
-          note: `Tính ${calc.rate}%/ngày trên số dư khả dụng ${formatVnd(calc.baseBalance)} (không gồm vốn khóa gói dự án) -> +${formatVnd(calc.amount)}.`,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      return {
-        uid,
+      user,
+      changed: false,
+      result: {
+        uid: user.id,
         dateKey,
         idempotencyKey,
-        status: logStatus,
-        tier: calc.tier,
-        baseBalance: calc.baseBalance,
-        rate: calc.rate,
-        amount: calc.amount,
-        newAvailableBalance: nextAvailableBalance,
-        totalProfitAccumulated: nextTotalProfit,
-        reason:
-          calc.amount > 0
-            ? `Đã cộng +${formatVnd(calc.amount)} vào số dư khả dụng.`
-            : 'Số dư khả dụng bằng 0 hoặc lãi làm tròn xuống 0 đ.',
-      };
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      uid,
-      dateKey,
-      idempotencyKey,
-      status: 'failed',
-      baseBalance: 0,
-      rate: 0,
-      amount: 0,
-      reason: message,
+        status: 'before_cutoff',
+        baseBalance: rawAvailable,
+        rate: 0,
+        amount: 0,
+        reason: `Chưa đến khung giờ chốt lãi 09:00 (hiện tại ${vnNow.timeLabel} GMT+7).`,
+      },
     };
   }
+
+  if (user.dailyInterestEnabled !== true) {
+    return {
+      user,
+      changed: false,
+      result: {
+        uid: user.id,
+        dateKey,
+        idempotencyKey,
+        status: 'skipped',
+        baseBalance: rawAvailable,
+        rate: 0,
+        amount: 0,
+        reason: 'Tài khoản chưa được bật chế độ tự động tính lãi 09:00.',
+      },
+    };
+  }
+
+  const existingLogs = Array.isArray(user.interestLogs) ? user.interestLogs : [];
+  const existingLog = existingLogs.find(
+    (log) => log.idempotencyKey === idempotencyKey || log.id === idempotencyKey || log.date === dateKey,
+  );
+  const existingTx = user.history.some((entry) => entry.id === txId);
+
+  if (existingLog || user.lastInterestDate === dateKey || existingTx) {
+    return {
+      user,
+      changed: false,
+      result: {
+        uid: user.id,
+        dateKey,
+        idempotencyKey,
+        status: 'already_processed',
+        tier: existingLog?.tier ?? user.tier ?? getTierForAvailableBalance(rawAvailable),
+        baseBalance: existingLog?.baseBalance ?? rawAvailable,
+        rate: existingLog?.rate ?? 0,
+        amount: existingLog?.amount ?? 0,
+        reason: `Kỳ lãi ngày ${dateKey} đã được chốt trước đó.`,
+      },
+    };
+  }
+
+  const storedTier: CardTier | null =
+    user.tier === 'member' ||
+    user.tier === 'gold' ||
+    user.tier === 'platinum' ||
+    user.tier === 'diamond'
+      ? user.tier
+      : null;
+  const tierLockedByAdmin = user.tierLockedByAdmin === true && storedTier !== null;
+
+  const calc = computeDailyInterest(rawAvailable, tierLockedByAdmin ? storedTier : null);
+  const nextAvailableBalance = Math.min(MAX_BALANCE_CAP, calc.baseBalance + calc.amount);
+  const nextTier = tierLockedByAdmin
+    ? (storedTier as CardTier)
+    : getTierForAvailableBalance(nextAvailableBalance);
+  const prevTotalProfit =
+    typeof user.totalProfitAccumulated === 'number' && Number.isFinite(user.totalProfitAccumulated)
+      ? Math.max(0, Math.floor(user.totalProfitAccumulated))
+      : 0;
+  const nextTotalProfit = Math.min(MAX_BALANCE_CAP, prevTotalProfit + calc.amount);
+  const logStatus: 'paid' | 'skipped' = calc.amount > 0 ? 'paid' : 'skipped';
+
+  const nextLog: InterestLogRecord = {
+    id: idempotencyKey,
+    userId: user.id,
+    idempotencyKey,
+    date: dateKey,
+    tier: calc.tier,
+    baseBalance: calc.baseBalance,
+    rate: calc.rate,
+    amount: calc.amount,
+    status: logStatus,
+    triggeredBy,
+    scheduledAt: `${dateKey}T09:00:00+07:00`,
+    createdAt: now.getTime(),
+  };
+
+  let nextHistory = user.history;
+  let notice: DirectInboxMessage | undefined;
+
+  if (calc.amount > 0) {
+    const txEntry: PointEntry = {
+      id: txId,
+      title: `Lãi số dư khả dụng 09:00 (${DAILY_INTEREST_TIER_LABELS[calc.tier]} ${calc.rate}%)`,
+      date: dateKey,
+      time: '09:00',
+      points: calc.amount,
+      kind: 'other',
+      status: 'completed',
+      txCode: `LAI-${dateKey.replace(/-/g, '')}`,
+      vndAmount: calc.amount,
+      channel: `Chốt lãi 09:00 (${DAILY_INTEREST_TIMEZONE})`,
+      note: `Tính ${calc.rate}%/ngày trên số dư khả dụng ${formatVnd(calc.baseBalance)} (không gồm vốn khóa gói dự án) -> +${formatVnd(calc.amount)}.`,
+    };
+    nextHistory = [txEntry, ...user.history];
+
+    const sms = formatBalanceAlertMessage({
+      fullName: user.fullName,
+      cards: user.cards,
+      phone: user.phone,
+      memberCode: user.memberCode,
+      userId: user.id,
+      deltaVnd: calc.amount,
+      newBalanceVnd: nextAvailableBalance,
+      date: now,
+      refAction: `VINCLUB cong lai 09:00 (${DAILY_INTEREST_TIER_LABELS[calc.tier]} ${calc.rate}%)`,
+      seedKey: idempotencyKey,
+    });
+
+    notice = {
+      id: `dm-interest-${idempotencyKey}`,
+      kind: 'notification',
+      targetUserId: user.id,
+      targetUserName: user.fullName,
+      title: sms.title,
+      body: sms.body,
+      sender: 'VinClub · Lãi định kỳ 09:00',
+      createdAt: now.getTime(),
+      date: dateKey,
+      time: vnNow.timeLabel,
+      readByUserIds: [],
+    };
+  }
+
+  const nextUser: AdminUserRecord = {
+    ...user,
+    points: nextAvailableBalance,
+    availableBalance: nextAvailableBalance,
+    tier: nextTier,
+    totalProfitAccumulated: nextTotalProfit,
+    lastInterestDate: dateKey,
+    interestLogs: [nextLog, ...existingLogs],
+    history: nextHistory,
+  };
+
+  return {
+    user: nextUser,
+    notice,
+    changed: true,
+    result: {
+      uid: user.id,
+      dateKey,
+      idempotencyKey,
+      status: logStatus,
+      tier: calc.tier,
+      baseBalance: calc.baseBalance,
+      rate: calc.rate,
+      amount: calc.amount,
+      newAvailableBalance: nextAvailableBalance,
+      totalProfitAccumulated: nextTotalProfit,
+      reason:
+        calc.amount > 0
+          ? `Đã cộng +${formatVnd(calc.amount)} vào số dư khả dụng.`
+          : 'Số dư khả dụng bằng 0 hoặc lãi làm tròn xuống 0 đ.',
+    },
+  };
 }
 
 /**
- * Hàm chốt lãi hàng loạt lúc 09:00 sáng (Asia/Ho_Chi_Minh) cho toàn bộ người dùng trên Firestore.
- * Tách riêng ở lớp service để sẵn sàng gắn trực tiếp vào Cloud Scheduler / Cron Job / Cloud Function,
- * đồng thời Quản trị viên có thể kích hoạt thủ công và đối soát kết quả ngay trên AdminPortal.
+ * Chốt lãi hàng loạt lúc 09:00 (Asia/Ho_Chi_Minh) cho toàn bộ hội viên đang bật tính lãi.
+ * Chạy thuần trên trạng thái ứng dụng (không phụ thuộc Firebase), đồng bộ tức thì giữa Admin & User.
  */
-export async function calculateDailyInterestForAllUsers(options?: {
-  dateKey?: string;
-  triggeredBy?: 'cron' | 'admin';
-  forceBeforeCutoff?: boolean;
-}): Promise<DailyInterestBatchSummary> {
-  const vnNow = getVietnamTimeInfo();
+export function applyDailyInterestBatch(
+  users: AdminUserRecord[],
+  options?: ApplyDailyInterestOptions & { userId?: string },
+): ApplyBatchDailyInterestOutcome {
+  const now = options?.now ?? new Date();
+  const vnNow = getVietnamTimeInfo(now);
   const dateKey = options?.dateKey ?? vnNow.dateKey;
-  const triggeredBy = options?.triggeredBy ?? 'cron';
-
-  let enabledUserIds: string[] = [];
-  let totalScannedUsers = 0;
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'users'), where('dailyInterestEnabled', '==', true), limit(500)),
-    );
-    totalScannedUsers = snap.docs.length;
-    enabledUserIds = snap.docs.map((d) => d.id);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'users');
-  }
+  const triggeredBy = options?.triggeredBy ?? 'admin';
+  const forceBeforeCutoff = options?.forceBeforeCutoff ?? false;
 
   const results: SingleUserDailyInterestResult[] = [];
-  for (const uid of enabledUserIds) {
-    const res = await calculateDailyInterestForUser(uid, {
+  const notices: DirectInboxMessage[] = [];
+  let changed = false;
+  let totalEligibleUsers = 0;
+
+  const nextUsers = users.map((u) => {
+    if (options?.userId && u.id !== options.userId) return u;
+    if (u.dailyInterestEnabled !== true) return u;
+    totalEligibleUsers += 1;
+
+    const outcome = applyDailyInterestToUserRecord(u, {
+      now,
       dateKey,
       triggeredBy,
-      forceBeforeCutoff: options?.forceBeforeCutoff ?? true,
+      forceBeforeCutoff,
     });
-    results.push(res);
-  }
+    results.push(outcome.result);
+    if (outcome.changed) changed = true;
+    if (outcome.notice) notices.push(outcome.notice);
+    return outcome.user;
+  });
 
   const creditedCount = results.filter((r) => r.status === 'paid').length;
-  const skippedCount = results.filter((r) => r.status === 'skipped').length;
+  const skippedCount = results.filter(
+    (r) => r.status === 'skipped' || r.status === 'before_cutoff',
+  ).length;
   const alreadyProcessedCount = results.filter((r) => r.status === 'already_processed').length;
   const failedCount = results.filter((r) => r.status === 'failed').length;
   const totalInterestPaid = results.reduce(
@@ -421,67 +444,20 @@ export async function calculateDailyInterestForAllUsers(options?: {
   );
 
   return {
-    dateKey,
-    timezone: DAILY_INTEREST_TIMEZONE,
-    executedAt: Date.now(),
-    totalUsers: totalScannedUsers,
-    creditedCount,
-    skippedCount,
-    alreadyProcessedCount,
-    failedCount,
-    totalInterestPaid,
-    results,
+    users: nextUsers,
+    notices,
+    changed,
+    summary: {
+      dateKey,
+      timezone: DAILY_INTEREST_TIMEZONE,
+      executedAt: now.getTime(),
+      totalUsers: totalEligibleUsers,
+      creditedCount,
+      skippedCount,
+      alreadyProcessedCount,
+      failedCount,
+      totalInterestPaid,
+      results,
+    },
   };
-}
-
-/** Đọc nhật ký chốt lãi hàng ngày có khóa quyền theo `auth.currentUser.uid`. */
-export async function fetchUidScopedInterestLogs(
-  requestedUid: string | null | undefined,
-): Promise<{ logs: InterestLogRecord[] | null; uidScoped: boolean }> {
-  const authedUid = auth.currentUser?.uid ?? null;
-  if (!requestedUid || !authedUid || requestedUid !== authedUid) {
-    return { logs: null, uidScoped: false };
-  }
-
-  try {
-    const colRef = collection(db, 'users', authedUid, 'interest_logs');
-    const snap = await getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(60)));
-    const logs: InterestLogRecord[] = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const rawTier = data.tier;
-      const tier: CardTier =
-        rawTier === 'diamond' || rawTier === 'platinum' || rawTier === 'gold' || rawTier === 'member'
-          ? rawTier
-          : 'member';
-      const createdAt =
-        data.createdAt &&
-        typeof data.createdAt === 'object' &&
-        'toMillis' in data.createdAt &&
-        typeof (data.createdAt as { toMillis: () => number }).toMillis === 'function'
-          ? (data.createdAt as { toMillis: () => number }).toMillis()
-          : Date.now();
-      return {
-        id: typeof data.id === 'string' ? data.id : d.id,
-        userId: typeof data.userId === 'string' ? data.userId : authedUid,
-        idempotencyKey: typeof data.idempotencyKey === 'string' ? data.idempotencyKey : d.id,
-        date: typeof data.date === 'string' ? data.date : '',
-        tier,
-        baseBalance: typeof data.baseBalance === 'number' ? data.baseBalance : 0,
-        rate: typeof data.rate === 'number' ? data.rate : DAILY_INTEREST_RATES[tier],
-        amount: typeof data.amount === 'number' ? data.amount : 0,
-        status: data.status === 'paid' ? 'paid' : 'skipped',
-        triggeredBy:
-          data.triggeredBy === 'cron' ||
-          data.triggeredBy === 'admin' ||
-          data.triggeredBy === 'member_sync'
-            ? data.triggeredBy
-            : undefined,
-        scheduledAt: typeof data.scheduledAt === 'string' ? data.scheduledAt : undefined,
-        createdAt,
-      };
-    });
-    return { logs, uidScoped: true };
-  } catch {
-    return { logs: null, uidScoped: false };
-  }
 }

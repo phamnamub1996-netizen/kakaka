@@ -242,7 +242,6 @@ export default function App() {
   const notificationsState = useVinClubNotifications({
     currentUserId: account.activeUserId,
     enabled: account.isAuthenticated && !isAdminRoute,
-    isFirebaseAuthenticated: account.isFirebaseSyncedUser,
     legacyDirectMessages: account.directMessages,
     onMarkLegacyRead: account.markDirectMessageRead,
     onMarkAllLegacyRead: () => account.markAllDirectMessagesRead('notification'),

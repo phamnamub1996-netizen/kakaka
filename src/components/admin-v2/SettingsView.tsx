@@ -307,14 +307,8 @@ export function SettingsView({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-lg font-bold text-white truncate">{ADMIN_NAME}</h3>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  isFirebaseAdmin
-                    ? 'bg-[#1BB97D]/20 text-[#1BB97D]'
-                    : 'bg-amber-500/20 text-amber-300'
-                }`}
-              >
-                {isFirebaseAdmin ? 'Firebase Realtime' : 'Phiên Quản trị'}
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1BB97D]/20 text-[#1BB97D]">
+                {isVi ? 'Đồng bộ trực tiếp' : 'Live Sync'}
               </span>
             </div>
             <p className="text-xs text-slate-400">{t.adminRole}</p>
@@ -324,17 +318,6 @@ export function SettingsView({
             </p>
           </div>
         </div>
-
-        {!isFirebaseAdmin && (
-          <button
-            type="button"
-            onClick={() => void onConnectGoogleAdmin()}
-            className="h-10 px-3.5 rounded-xl bg-[#1BB97D] hover:bg-[#22CE8C] text-[#0E1726] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <Cloud className="w-4 h-4" />
-            <span>{isVi ? 'Kết nối Google Admin' : 'Connect Google'}</span>
-          </button>
-        )}
       </div>
 
       {/* Referral Codes Config (e.g. V-ECU) */}
@@ -456,8 +439,8 @@ export function SettingsView({
             </div>
             <p className="text-xs text-slate-400">
               {isVi
-                ? 'Đã kết nối trực tiếp với ứng dụng hội viên VinClub qua Firebase Realtime + BroadcastChannel.'
-                : 'Connected live to the VinClub member app via Firebase Realtime + BroadcastChannel.'}
+                ? 'Đã kết nối trực tiếp với ứng dụng hội viên VinClub qua BroadcastChannel + LocalStorage Realtime.'
+                : 'Connected live to the VinClub member app via BroadcastChannel + LocalStorage Realtime.'}
             </p>
           </div>
           <button
