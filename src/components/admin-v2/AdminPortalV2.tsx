@@ -1113,7 +1113,9 @@ export default function AdminPortalV2({
     }
     onNotify(
       `${deltaVnd > 0 ? 'Đã cộng' : 'Đã trừ'} ${formatVnd(Math.abs(deltaVnd))}${
-        res.synced ? ' & đồng bộ tức thì' : ''
+        res.synced
+          ? ' & đã đồng bộ Supabase'
+          : ' · lưu trên thiết bị này, đang chờ đồng bộ Supabase'
       }`,
     );
   };
@@ -1255,7 +1257,11 @@ export default function AdminPortalV2({
       onNotify(res.error || 'Không thể phê duyệt giao dịch.');
       return;
     }
-    onNotify('Đã phê duyệt giao dịch nạp/rút & cập nhật số dư tức thì');
+    onNotify(
+      res.synced
+        ? 'Đã phê duyệt giao dịch nạp/rút và đồng bộ số dư lên Supabase.'
+        : 'Đã phê duyệt trên thiết bị này; Supabase chưa đồng bộ, ứng dụng sẽ thử lại.',
+    );
   };
 
   const handleRejectTx = async (userId: string, entryId: string) => {
@@ -1264,7 +1270,11 @@ export default function AdminPortalV2({
       onNotify(res.error || 'Không thể từ chối giao dịch.');
       return;
     }
-    onNotify('Đã từ chối giao dịch và gửi thông báo tới hội viên');
+    onNotify(
+      res.synced
+        ? 'Đã từ chối giao dịch, hoàn tiền nếu cần và đồng bộ lên Supabase.'
+        : 'Đã từ chối trên thiết bị này; Supabase chưa đồng bộ, ứng dụng sẽ thử lại.',
+    );
   };
 
   const handleSettleInvestment = async (userId: string, investmentId: string) => {

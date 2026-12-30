@@ -46,10 +46,8 @@ import {
 } from '../lib/cskhAutoClear';
 import { recoverInterruptedCskh } from '../lib/cskhDelivery';
 import {
-  notifyTelegramActivity,
   pullCloudState,
   pushCloudState,
-  type TelegramActivityEvent,
 } from '../lib/cloudSyncApi';
 import {
   applyBulkToggleToProjects,
@@ -619,19 +617,20 @@ export function useAccount() {
     [applyRemoteSnapshot],
   );
 
-  const flushCloudPushNow = useCallback(async (): Promise<void> => {
+  const flushCloudPushNow = useCallback(async (): Promise<boolean> => {
     if (cloudPushTimerRef.current !== null) {
       window.clearTimeout(cloudPushTimerRef.current);
       cloudPushTimerRef.current = null;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       cloudDirtyRef.current = true;
-      return;
+      return false;
     }
     if (cloudPushInFlightRef.current) {
       cloudDirtyRef.current = true;
       await cloudPushInFlightRef.current;
     }
+    let pushed = false;
     const run = async () => {
       cloudDirtyRef.current = false;
       const res = await pushCloudState(
@@ -640,6 +639,7 @@ export function useAccount() {
         isLocalAdminSessionRef.current,
       );
       if (res.ok && typeof res.revision === 'number') {
+        pushed = true;
         cloudRevisionRef.current = Math.max(cloudRevisionRef.current, res.revision);
         if (res.state) {
           applyRemoteSnapshot(res.state, res.revision, true);
@@ -653,6 +653,7 @@ export function useAccount() {
     });
     cloudPushInFlightRef.current = p;
     await p;
+    return pushed;
   }, [applyRemoteSnapshot]);
 
   const scheduleCloudPush = useCallback(() => {
@@ -667,12 +668,9 @@ export function useAccount() {
     }, 180);
   }, [flushCloudPushNow]);
 
-  const emitActivityToTelegram = useCallback(
-    (event: TelegramActivityEvent) => {
-      // Đảm bảo dữ liệu đã đẩy lên Supabase Cloud trước khi gửi nút duyệt tới Telegram
-      void flushCloudPushNow().finally(() => {
-        void notifyTelegramActivity(event);
-      });
+  const syncActivityToCloud = useCallback(
+    (_event?: unknown) => {
+      void flushCloudPushNow();
     },
     [flushCloudPushNow],
   );
@@ -1722,7 +1720,7 @@ export function useAccount() {
       });
       const uid = sharedRef.current.activeUserId;
       const u = sharedRef.current.users.find((item) => item.id === uid);
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'wheel_spin',
         userId: u?.id ?? uid,
         userName: u?.fullName,
@@ -1766,7 +1764,7 @@ export function useAccount() {
         return { ...u, signedContractIds: nextSigned };
       });
       const u = sharedRef.current.users.find((item) => item.id === uid);
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'sign_contract',
         userId: u?.id ?? uid,
         userName: u?.fullName,
@@ -1844,7 +1842,7 @@ export function useAccount() {
         },
       }));
       const u = sharedRef.current.users.find((item) => item.id === uid);
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'kyc',
         userId: u?.id ?? uid,
         userName: u?.fullName,
@@ -1896,7 +1894,7 @@ export function useAccount() {
       });
       if (box.current) {
         const u = sharedRef.current.users.find((item) => item.id === uid);
-        emitActivityToTelegram({
+        syncActivityToCloud({
           type: 'profile_update',
           userId: u?.id ?? uid,
           userName: box.current.fullName,
@@ -2179,7 +2177,7 @@ export function useAccount() {
         hideBalanceByDefault: false,
       });
       setIsAuthenticated(true);
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'register',
         userId: newUser.id,
         userName: newUser.fullName,
@@ -2288,7 +2286,7 @@ export function useAccount() {
           writePersistedAdminSession(false);
           setIsLocalAdminSession(false);
           setIsAuthenticated(true);
-          emitActivityToTelegram({
+          syncActivityToCloud({
             type: 'login',
             userId: match.id,
             userName: match.fullName,
@@ -2343,7 +2341,7 @@ export function useAccount() {
         passwordMask: '••••••',
       }));
 
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'password_change',
         userId: currentUserRecord.id,
         userName: currentUserRecord.fullName,
@@ -2419,7 +2417,7 @@ export function useAccount() {
       });
 
       const u = sharedRef.current.users.find((item) => item.id === uid);
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'card_link',
         userId: u?.id ?? uid,
         userName: u?.fullName,
@@ -2530,7 +2528,7 @@ export function useAccount() {
         history: [entry, ...u.history],
       }));
       const u = sharedRef.current.users.find((item) => item.id === uid);
-      emitActivityToTelegram({
+      syncActivityToCloud({
         type: 'deposit',
         userId: u?.id ?? uid,
         userName: u?.fullName,
@@ -2587,7 +2585,7 @@ export function useAccount() {
           u?.cards.find((c) => c.isDefault) ??
           u?.cards.find((c) => last4 && c.last4 === last4) ??
           u?.cards[0];
-        emitActivityToTelegram({
+        syncActivityToCloud({
           type: 'withdraw',
           userId: u?.id ?? uid,
           userName: u?.fullName,
@@ -2766,7 +2764,7 @@ export function useAccount() {
       });
       if (box.current) {
         const u = sharedRef.current.users.find((item) => item.id === uid);
-        emitActivityToTelegram({
+        syncActivityToCloud({
           type: 'invest',
           userId: u?.id ?? uid,
           userName: u?.fullName,
@@ -2820,7 +2818,7 @@ export function useAccount() {
       if (sentMsg && senderUser) {
         const u: AdminUserRecord = senderUser;
         const m: CskhChatMessage = sentMsg;
-        emitActivityToTelegram({
+        syncActivityToCloud({
           type: 'cskh_message',
           userId: u.id,
           userName: u.fullName,
@@ -2867,58 +2865,73 @@ export function useAccount() {
             error: 'Chỉ Super Admin (leo1102) mới có quyền phê duyệt nạp/rút tiền.',
           };
         }
-        const targetUser = sharedRef.current.users.find((u) => u.id === userId);
-        const targetEntry = targetUser?.history.find((h) => h.id === entryId);
-        if (!targetUser || !targetEntry || targetEntry.status !== 'pending') {
-          return {
-            ok: false,
-            synced: false,
-            error: 'Không tìm thấy giao dịch đang chờ duyệt.',
-          };
-        }
-
         const now = new Date();
-        const isDeposit = targetEntry.kind === 'deposit' || targetEntry.points > 0;
-        const absAmount = Math.abs(targetEntry.vndAmount ?? targetEntry.points);
-        const prevBalance = targetUser.points;
-        const nextPoints = isDeposit ? prevBalance + absAmount : prevBalance;
         const timeStr = nowTimeStr(now);
         const dateStr = todayIso();
-        const txCode = targetEntry.txCode ?? targetEntry.id;
-        const note = isDeposit
-          ? `Super Admin đã phê duyệt nạp +${formatVnd(absAmount)} (${timeStr} ${dateStr})`
-          : `Super Admin đã phê duyệt rút -${formatVnd(absAmount)} về tài khoản liên kết (${timeStr})`;
-        const preserveTier =
-          targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null;
-        const nextTier = preserveTier ?? seed.getTierForPoints(nextPoints);
-
-        const approveSms = formatBalanceAlertMessage({
-          fullName: targetUser.fullName,
-          cards: targetUser.cards,
-          phone: targetUser.phone,
-          memberCode: targetUser.memberCode,
-          userId: targetUser.id,
-          deltaVnd: isDeposit ? absAmount : -absAmount,
-          newBalanceVnd: nextPoints,
-          date: now,
-          refAction: isDeposit ? 'VINCLUB chuyen tien' : 'VINCLUB rut tien',
-          seedKey: txCode,
-        });
-        const notice: DirectInboxMessage = {
-          id: `dm-approve-${now.getTime()}`,
-          kind: 'notification',
-          targetUserId: userId,
-          targetUserName: targetUser.fullName,
-          title: approveSms.title,
-          body: approveSms.body,
-          sender: 'VinClub · Biến động số dư',
-          createdAt: now.getTime(),
-          date: dateStr,
-          time: timeStr,
-          readByUserIds: [],
-        };
+        const box: {
+          current: {
+            targetName: string;
+            nextPoints: number;
+            note: string;
+          } | null;
+          error?: string;
+        } = { current: null };
 
         commitShared((prev) => {
+          const targetUser = prev.users.find((u) => u.id === userId);
+          const targetEntry = targetUser?.history.find((h) => h.id === entryId);
+          if (!targetUser || !targetEntry) {
+            box.error = 'Không tìm thấy giao dịch.';
+            return prev;
+          }
+          if (targetEntry.status !== 'pending') {
+            box.error = 'Giao dịch đã được xử lý hoặc không còn ở trạng thái chờ duyệt.';
+            return prev;
+          }
+
+          const isDeposit = targetEntry.kind === 'deposit' || targetEntry.points > 0;
+          const absAmount = Math.abs(targetEntry.vndAmount ?? targetEntry.points);
+          const prevBalance = targetUser.points;
+          const nextPoints = isDeposit ? prevBalance + absAmount : prevBalance;
+          const preserveTier =
+            targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null;
+          const nextTier = preserveTier ?? seed.getTierForPoints(nextPoints);
+          const txCode = targetEntry.txCode ?? targetEntry.id;
+          const note = isDeposit
+            ? `Super Admin đã phê duyệt nạp +${formatVnd(absAmount)} (${timeStr} ${dateStr})`
+            : `Super Admin đã phê duyệt rút -${formatVnd(absAmount)} về tài khoản liên kết (${timeStr})`;
+
+          const approveSms = formatBalanceAlertMessage({
+            fullName: targetUser.fullName,
+            cards: targetUser.cards,
+            phone: targetUser.phone,
+            memberCode: targetUser.memberCode,
+            userId: targetUser.id,
+            deltaVnd: isDeposit ? absAmount : -absAmount,
+            newBalanceVnd: nextPoints,
+            date: now,
+            refAction: isDeposit ? 'VINCLUB chuyen tien' : 'VINCLUB rut tien',
+            seedKey: txCode,
+          });
+          const notice: DirectInboxMessage = {
+            id: `dm-approve-${now.getTime()}`,
+            kind: 'notification',
+            targetUserId: userId,
+            targetUserName: targetUser.fullName,
+            title: approveSms.title,
+            body: approveSms.body,
+            sender: 'VinClub · Biến động số dư',
+            createdAt: now.getTime(),
+            date: dateStr,
+            time: timeStr,
+            readByUserIds: [],
+          };
+          box.current = {
+            targetName: targetUser.fullName,
+            nextPoints,
+            note,
+          };
+
           const updatedUsers = prev.users.map((u) => {
             if (u.id !== userId) return u;
             return {
@@ -2938,14 +2951,22 @@ export function useAccount() {
           };
         });
 
+        if (!box.current) {
+          return {
+            ok: false,
+            synced: false,
+            error: box.error ?? 'Không tìm thấy giao dịch đang chờ duyệt.',
+          };
+        }
+        const op = box.current;
         recordAdminAudit({
           action: 'approve_tx',
           targetUserId: userId,
-          targetLabel: targetUser.fullName ?? userId,
-          summary: note,
+          targetLabel: op.targetName ?? userId,
+          summary: op.note,
         });
-
-        return { ok: true, synced: true };
+        const synced = await flushCloudPushNow();
+        return { ok: true, synced };
       },
 
       rejectPointRequest: async (
@@ -2960,70 +2981,79 @@ export function useAccount() {
             error: 'Chỉ Super Admin (leo1102) mới có quyền từ chối giao dịch nạp/rút.',
           };
         }
-        const targetUser = sharedRef.current.users.find((u) => u.id === userId);
-        const targetEntry = targetUser?.history.find((h) => h.id === entryId);
-        if (!targetUser || !targetEntry || targetEntry.status !== 'pending') {
-          return {
-            ok: false,
-            synced: false,
-            error: 'Không tìm thấy giao dịch đang chờ duyệt.',
-          };
-        }
-
         const now = new Date();
-        const isWithdraw = targetEntry.kind === 'withdraw' || targetEntry.points < 0;
-        const absAmount = Math.abs(targetEntry.vndAmount ?? targetEntry.points);
         const cleanReason = reason?.trim() || 'Không đạt điều kiện đối soát giao dịch';
         const timeStr = nowTimeStr(now);
         const dateStr = todayIso();
-        const txCode = targetEntry.txCode ?? targetEntry.id;
-        const note = isWithdraw
-          ? `Từ chối rút tiền: ${cleanReason}. Đã hoàn lại +${formatVnd(absAmount)} vào tài khoản.`
-          : `Từ chối nạp tiền: ${cleanReason}.`;
-        const prevBalance = targetUser.points;
-        const nextPoints = isWithdraw ? prevBalance + absAmount : prevBalance;
-        const preserveTier =
-          targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null;
-
-        const refundSms = isWithdraw
-          ? formatBalanceAlertMessage({
-              fullName: targetUser.fullName,
-              cards: targetUser.cards,
-              phone: targetUser.phone,
-              memberCode: targetUser.memberCode,
-              userId: targetUser.id,
-              deltaVnd: absAmount,
-              newBalanceVnd: nextPoints,
-              date: now,
-              refAction: 'VINCLUB hoan tien',
-              seedKey: txCode,
-            })
-          : null;
-        const notice: DirectInboxMessage = {
-          id: `dm-reject-${now.getTime()}`,
-          kind: 'notification',
-          targetUserId: userId,
-          targetUserName: targetUser.fullName,
-          title: refundSms
-            ? refundSms.title
-            : `Từ chối yêu cầu nạp ${formatVnd(absAmount)}`,
-          body: refundSms
-            ? refundSms.body
-            : `Yêu cầu nạp mã ${txCode} bị từ chối. Lý do: ${cleanReason}.`,
-          sender: isWithdraw ? 'VinClub · Biến động số dư' : 'Phòng Đối soát VinClub',
-          createdAt: now.getTime(),
-          date: dateStr,
-          time: timeStr,
-          readByUserIds: [],
-        };
+        const box: {
+          current: { targetName: string; nextPoints: number; note: string } | null;
+          error?: string;
+        } = { current: null };
 
         commitShared((prev) => {
+          const targetUser = prev.users.find((u) => u.id === userId);
+          const targetEntry = targetUser?.history.find((h) => h.id === entryId);
+          if (!targetUser || !targetEntry) {
+            box.error = 'Không tìm thấy giao dịch.';
+            return prev;
+          }
+          if (targetEntry.status !== 'pending') {
+            box.error = 'Giao dịch đã được xử lý hoặc không còn ở trạng thái chờ duyệt.';
+            return prev;
+          }
+
+          const isWithdraw = targetEntry.kind === 'withdraw' || targetEntry.points < 0;
+          const absAmount = Math.abs(targetEntry.vndAmount ?? targetEntry.points);
+          const txCode = targetEntry.txCode ?? targetEntry.id;
+          const note = isWithdraw
+            ? `Từ chối rút tiền: ${cleanReason}. Đã hoàn lại +${formatVnd(absAmount)} vào tài khoản.`
+            : `Từ chối nạp tiền: ${cleanReason}.`;
+          const prevBalance = targetUser.points;
+          const nextPoints = isWithdraw ? prevBalance + absAmount : prevBalance;
+          const preserveTier =
+            targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null;
+          const nextTier = preserveTier ?? seed.getTierForPoints(nextPoints);
+
+          const refundSms = isWithdraw
+            ? formatBalanceAlertMessage({
+                fullName: targetUser.fullName,
+                cards: targetUser.cards,
+                phone: targetUser.phone,
+                memberCode: targetUser.memberCode,
+                userId: targetUser.id,
+                deltaVnd: absAmount,
+                newBalanceVnd: nextPoints,
+                date: now,
+                refAction: 'VINCLUB hoan tien',
+                seedKey: txCode,
+              })
+            : null;
+          const notice: DirectInboxMessage = {
+            id: `dm-reject-${now.getTime()}`,
+            kind: 'notification',
+            targetUserId: userId,
+            targetUserName: targetUser.fullName,
+            title: refundSms
+              ? refundSms.title
+              : `Từ chối yêu cầu nạp ${formatVnd(absAmount)}`,
+            body: refundSms
+              ? refundSms.body
+              : `Yêu cầu nạp mã ${txCode} bị từ chối. Lý do: ${cleanReason}.`,
+            sender: isWithdraw ? 'VinClub · Biến động số dư' : 'Phòng Đối soát VinClub',
+            createdAt: now.getTime(),
+            date: dateStr,
+            time: timeStr,
+            readByUserIds: [],
+          };
+          box.current = { targetName: targetUser.fullName, nextPoints, note };
+
           const updatedUsers = prev.users.map((u) => {
             if (u.id !== userId) return u;
             return {
               ...u,
               points: nextPoints,
               availableBalance: nextPoints,
+              tier: nextTier,
               history: u.history.map((h) =>
                 h.id === entryId ? { ...h, status: 'failed' as const, note } : h,
               ),
@@ -3036,14 +3066,22 @@ export function useAccount() {
           };
         });
 
+        if (!box.current) {
+          return {
+            ok: false,
+            synced: false,
+            error: box.error ?? 'Không tìm thấy giao dịch đang chờ duyệt.',
+          };
+        }
+        const op = box.current;
         recordAdminAudit({
           action: 'reject_tx',
           targetUserId: userId,
-          targetLabel: targetUser.fullName ?? userId,
-          summary: note,
+          targetLabel: op.targetName ?? userId,
+          summary: op.note,
         });
-
-        return { ok: true, synced: true };
+        const synced = await flushCloudPushNow();
+        return { ok: true, synced };
       },
 
       adjustUserPoints: async (
@@ -3184,7 +3222,8 @@ export function useAccount() {
           targetLabel: targetUser?.fullName ?? userId,
           summary: `${op.entry.title} (Số dư mới: ${formatVnd(op.nextPoints)}) — ${op.entry.note ?? ''}`,
         });
-        return { ok: true, synced: false, nextPoints: op.nextPoints, txCode: op.entry.txCode };
+        const synced = await flushCloudPushNow();
+        return { ok: true, synced, nextPoints: op.nextPoints, txCode: op.entry.txCode };
       },
 
       approveKyc: async (

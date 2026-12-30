@@ -2,15 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   prepareStateForCloudSync,
-  TELEGRAM_BOT_URL,
-  TELEGRAM_BOT_USERNAME,
   VINCLUB_SYNC_ENDPOINT,
 } from './cloudSyncApi';
 import type { VinClubSharedState } from '../data/adminSeed';
 
-test('cấu hình endpoint đồng bộ đa thiết bị và Telegram bot không chứa token nhạy cảm', () => {
-  assert.equal(TELEGRAM_BOT_USERNAME, 'troli44444_bot');
-  assert.equal(TELEGRAM_BOT_URL, 'https://t.me/troli44444_bot');
+test('cấu hình endpoint đồng bộ đa thiết bị không chứa token nhạy cảm', () => {
   assert.ok(VINCLUB_SYNC_ENDPOINT.includes('/functions/v1/vinclub-sync'));
   assert.equal(/\d{8,}:[A-Za-z0-9_-]{20,}/.test(VINCLUB_SYNC_ENDPOINT), false);
 });

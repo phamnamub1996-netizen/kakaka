@@ -10,46 +10,6 @@ export const VINCLUB_SYNC_ENDPOINT = (
   DEFAULT_SYNC_URL
 ).trim();
 
-export const TELEGRAM_BOT_USERNAME = 'troli44444_bot';
-export const TELEGRAM_BOT_URL = `https://t.me/${TELEGRAM_BOT_USERNAME}`;
-
-export type TelegramActivityEventType =
-  | 'register'
-  | 'login'
-  | 'deposit'
-  | 'withdraw'
-  | 'kyc'
-  | 'cskh_message'
-  | 'invest'
-  | 'password_change'
-  | 'card_link'
-  | 'sign_contract'
-  | 'profile_update'
-  | 'wheel_spin'
-  | 'test';
-
-export interface TelegramActivityEvent {
-  type: TelegramActivityEventType;
-  userId?: string;
-  userName?: string;
-  username?: string;
-  phone?: string;
-  memberCode?: string;
-  refId?: string;
-  txCode?: string;
-  amountVnd?: number;
-  balanceVnd?: number;
-  channel?: string;
-  bankName?: string;
-  bankAccount?: string;
-  text?: string;
-  projectName?: string;
-  durationText?: string;
-  expectedProfit?: number;
-  imageDataUrl?: string | null;
-  extra?: string;
-}
-
 export interface CloudPullResponse {
   ok: boolean;
   changed?: boolean;
@@ -67,17 +27,10 @@ export interface CloudPushResponse {
   error?: string;
 }
 
-export interface TelegramStatusResponse {
+export interface CloudStatusResponse {
   ok: boolean;
-  botUsername: string;
-  connectedAdminCount: number;
-  webhookConfigured: boolean;
-  recentEvents: {
-    id: number;
-    event_type: string;
-    summary: string;
-    created_at: string;
-  }[];
+  revision?: number;
+  updatedAt?: string | null;
   error?: string;
 }
 
@@ -158,80 +111,28 @@ export async function pushCloudState(
   }
 }
 
-export async function notifyTelegramActivity(
-  event: TelegramActivityEvent,
-): Promise<{ ok: boolean; delivered?: number; pendingAdminConnect?: boolean }> {
+export async function fetchCloudStatus(): Promise<CloudStatusResponse> {
   if (typeof fetch === 'undefined' || !VINCLUB_SYNC_ENDPOINT) {
-    return { ok: false };
+    return { ok: false, error: 'Fetch unavailable' };
   }
   try {
-    const payload: TelegramActivityEvent = {
-      ...event,
-      imageDataUrl:
-        event.imageDataUrl && event.imageDataUrl.length <= 280_000
-          ? event.imageDataUrl
-          : undefined,
-    };
-    const res = await fetch(VINCLUB_SYNC_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ action: 'notify', event: payload }),
-      keepalive: !payload.imageDataUrl,
-    });
-    if (!res.ok) return { ok: false };
-    return await res.json();
-  } catch {
-    return { ok: false };
-  }
-}
-
-export async function fetchTelegramStatus(): Promise<TelegramStatusResponse> {
-  if (typeof fetch === 'undefined' || !VINCLUB_SYNC_ENDPOINT) {
-    return {
-      ok: false,
-      botUsername: TELEGRAM_BOT_USERNAME,
-      connectedAdminCount: 0,
-      webhookConfigured: false,
-      recentEvents: [],
-      error: 'Fetch unavailable',
-    };
-  }
-  try {
-    const res = await fetch(`${VINCLUB_SYNC_ENDPOINT}?action=telegram_status`, {
+    const res = await fetch(`${VINCLUB_SYNC_ENDPOINT}?action=pull&since=0`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
     });
-    if (!res.ok) {
-      return {
-        ok: false,
-        botUsername: TELEGRAM_BOT_USERNAME,
-        connectedAdminCount: 0,
-        webhookConfigured: false,
-        recentEvents: [],
-        error: `HTTP ${res.status}`,
-      };
-    }
-    return (await res.json()) as TelegramStatusResponse;
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const data = (await res.json()) as CloudPullResponse;
+    return {
+      ok: data.ok,
+      revision: data.revision,
+      updatedAt: data.updatedAt,
+      error: data.error,
+    };
   } catch (err) {
     return {
       ok: false,
-      botUsername: TELEGRAM_BOT_USERNAME,
-      connectedAdminCount: 0,
-      webhookConfigured: false,
-      recentEvents: [],
       error: err instanceof Error ? err.message : 'Network error',
     };
   }
-}
-
-export async function sendTelegramTestNotification(): Promise<{
-  ok: boolean;
-  delivered?: number;
-  pendingAdminConnect?: boolean;
-}> {
-  return notifyTelegramActivity({
-    type: 'test',
-    text: 'Thông báo kiểm tra từ Cổng Super Admin VinClub (leo1102). Đồng bộ đa thiết bị & phê duyệt Telegram đã sẵn sàng!',
-  });
 }
