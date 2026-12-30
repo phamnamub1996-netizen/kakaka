@@ -111,6 +111,12 @@ export default function SignaturePage({
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
 
+  useEffect(() => {
+    if (!signature?.typedText) {
+      setTypedText(member.name);
+    }
+  }, [member.name, signature?.typedText]);
+
   const inkRef = useRef(ink);
   inkRef.current = ink;
 

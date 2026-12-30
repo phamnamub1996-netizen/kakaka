@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckSquare,
   LayoutGrid,
   LayoutList,
+  PencilLine,
   Play,
   Plus,
+  Power,
+  PowerOff,
   QrCode,
   Search,
   SlidersHorizontal,
+  Square,
   X,
 } from 'lucide-react';
 import type { Account } from '../../hooks/useAccount';
+import type { BulkProjectUpdatePatch } from '../../lib/bulkProjectOps';
 import { formatVnd } from '../../lib/format';
 import { sendSystemPushNotification } from '../../lib/pwaPush';
 import { playSoftNotificationChime } from '../../lib/soundAlert';
@@ -23,6 +29,7 @@ import type { CardTier, CskhChatImage, InvestmentProjectInput, ReferralConfig } 
 import './adminV2.css';
 import { AdminAuthGate } from './AdminAuthGate';
 import { BottomNav } from './BottomNav';
+import { BulkProjectEditSheet } from './BulkProjectEditSheet';
 import { CategoryBar } from './CategoryBar';
 import { FilterSheet } from './FilterSheet';
 import { ADMIN_AVATAR_URL, ADMIN_NAME, COPY } from './i18n';
@@ -233,6 +240,10 @@ export default function AdminPortalV2({
   const [studioProperty, setStudioProperty] = useState<PropertyItem | null>(null);
   const [upcomingNoticeOpen, setUpcomingNoticeOpen] = useState(false);
   const [upcomingNoticeProperty, setUpcomingNoticeProperty] = useState<PropertyItem | null>(null);
+  const [bulkSelectMode, setBulkSelectMode] = useState(false);
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [interestBusy, setInterestBusy] = useState(false);
   const [qrActionRequest, setQrActionRequest] = useState<QrStudioActionRequest | null>(null);
   const [presenceTick, setPresenceTick] = useState(() => Date.now());
@@ -785,6 +796,89 @@ export default function AdminPortalV2({
     });
 
   const featuredProperties = filteredProperties.filter((item) => item.featured);
+
+  const validSelectedProjectIds = selectedProjectIds.filter((id) =>
+    properties.some((p) => p.id === id),
+  );
+  const selectedProjectIdSet = new Set(validSelectedProjectIds);
+  const bulkTargetIds =
+    validSelectedProjectIds.length > 0
+      ? validSelectedProjectIds
+      : filteredProperties.map((p) => p.id);
+  const allFilteredSelected =
+    filteredProperties.length > 0 &&
+    filteredProperties.every((p) => selectedProjectIdSet.has(p.id));
+
+  const toggleSelectProjectId = (id: string) => {
+    setSelectedProjectIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const handleToggleSelectAllFiltered = () => {
+    const filteredIds = filteredProperties.map((p) => p.id);
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredIds);
+      setSelectedProjectIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+      return;
+    }
+    setSelectedProjectIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+  };
+
+  const handleToggleBulkSelectMode = () => {
+    setBulkSelectMode((prev) => {
+      if (prev) setSelectedProjectIds([]);
+      return !prev;
+    });
+  };
+
+  const handleBulkToggleProjects = async (isOpen: boolean) => {
+    if (bulkBusy || bulkTargetIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await admin.bulkToggleProjects(bulkTargetIds, isOpen);
+      if (!res.ok) {
+        onNotify(res.error || 'Không thể bật/tắt dự án hàng loạt.');
+        return;
+      }
+      onNotify(
+        isVi
+          ? `Đã ${isOpen ? 'mở bán' : 'tạm đóng'} hàng loạt ${res.updatedCount} dự án & đồng bộ tức thời`
+          : `${isOpen ? 'Opened' : 'Closed'} ${res.updatedCount} projects & synced`,
+      );
+      if (bulkSelectMode) {
+        setSelectedProjectIds([]);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkUpdateProjects = async (
+    projectIds: string[],
+    patch: BulkProjectUpdatePatch,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (bulkBusy) return { ok: false, error: 'Đang xử lý yêu cầu khác.' };
+    setBulkBusy(true);
+    try {
+      const res = await admin.bulkUpdateProjects(projectIds, patch);
+      if (!res.ok) {
+        onNotify(res.error || 'Không thể sửa dự án hàng loạt.');
+        return { ok: false, error: res.error };
+      }
+      onNotify(
+        isVi
+          ? `Đã cập nhật hàng loạt thông tin cho ${res.updatedCount} dự án & đồng bộ tức thời`
+          : `Updated ${res.updatedCount} projects & synced`,
+      );
+      if (bulkSelectMode) {
+        setSelectedProjectIds([]);
+      }
+      return { ok: true };
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   // Project CRUD Handlers wired to account.admin + ANH_LEO_USER_SYNC_V1
   const handleToggleSave = (id: string) => {
@@ -1615,6 +1709,110 @@ export default function AdminPortalV2({
                 language={language}
               />
 
+              {/* Bulk Operations Toolbar: Bật/tắt & Sửa thông tin dự án hàng loạt */}
+              {filteredProperties.length > 0 && (
+                <div className="rounded-[20px] bg-[#252642] border border-white/8 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleToggleBulkSelectMode}
+                        className={`min-h-[36px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer touch-manipulation ${
+                          bulkSelectMode
+                            ? 'bg-[#584CF4] border-[#584CF4] text-white shadow-md shadow-[#584CF4]/30'
+                            : 'bg-[#191930] border-white/10 text-slate-200 hover:bg-[#2B2D4E]'
+                        }`}
+                      >
+                        {bulkSelectMode ? (
+                          <CheckSquare className="w-3.5 h-3.5" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {bulkSelectMode
+                            ? isVi
+                              ? 'Thoát chọn nhiều'
+                              : 'Exit select'
+                            : isVi
+                              ? 'Chọn nhiều dự án'
+                              : 'Select multiple'}
+                        </span>
+                      </button>
+
+                      {bulkSelectMode && (
+                        <button
+                          type="button"
+                          onClick={handleToggleSelectAllFiltered}
+                          className="min-h-[36px] px-3 rounded-xl text-xs font-semibold bg-[#191930] border border-[#38BDF8]/30 text-[#38BDF8] hover:bg-[#38BDF8]/15 transition-colors cursor-pointer touch-manipulation"
+                        >
+                          {allFilteredSelected
+                            ? isVi
+                              ? 'Bỏ chọn tất cả'
+                              : 'Deselect all'
+                            : isVi
+                              ? `Chọn tất cả (${filteredProperties.length})`
+                              : `Select all (${filteredProperties.length})`}
+                        </button>
+                      )}
+                    </div>
+
+                    <span className="text-[11px] font-medium text-slate-300/85 tabular-nums">
+                      {validSelectedProjectIds.length > 0
+                        ? isVi
+                          ? `Đã chọn ${validSelectedProjectIds.length}/${filteredProperties.length} dự án`
+                          : `Selected ${validSelectedProjectIds.length}/${filteredProperties.length}`
+                        : isVi
+                          ? `Áp dụng nhanh cho ${bulkTargetIds.length} dự án đang hiển thị`
+                          : `Applies to ${bulkTargetIds.length} visible projects`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      disabled={bulkBusy || bulkTargetIds.length === 0}
+                      onClick={() => void handleBulkToggleProjects(true)}
+                      className="min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-[#1BB97D]/15 border border-[#1BB97D]/40 text-[#1BB97D] hover:bg-[#1BB97D] hover:text-[#0B1726] disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
+                    >
+                      <Power className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {isVi
+                          ? `Bật dự án hàng loạt (${bulkTargetIds.length})`
+                          : `Open bulk (${bulkTargetIds.length})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={bulkBusy || bulkTargetIds.length === 0}
+                      onClick={() => void handleBulkToggleProjects(false)}
+                      className="min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-[#F46B5B]/15 border border-[#F46B5B]/40 text-[#F46B5B] hover:bg-[#F46B5B] hover:text-white disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
+                    >
+                      <PowerOff className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {isVi
+                          ? `Tắt dự án hàng loạt (${bulkTargetIds.length})`
+                          : `Close bulk (${bulkTargetIds.length})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={bulkBusy || bulkTargetIds.length === 0}
+                      onClick={() => setBulkEditOpen(true)}
+                      className="min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-[#584CF4] hover:bg-[#665BFF] text-white shadow-md shadow-[#584CF4]/25 disabled:opacity-50 transition-colors cursor-pointer touch-manipulation"
+                    >
+                      <PencilLine className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {isVi
+                          ? `Sửa dự án hàng loạt (${bulkTargetIds.length})`
+                          : `Bulk edit (${bulkTargetIds.length})`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Empty State */}
               {filteredProperties.length === 0 ? (
                 <div className="rounded-[24px] bg-[#252642] p-8 text-center space-y-3">
@@ -1687,6 +1885,9 @@ export default function AdminPortalV2({
                             language={language}
                             onSelect={(p) => setSelectedPropertyId(p.id)}
                             onToggleSave={handleToggleSave}
+                            selectionMode={bulkSelectMode}
+                            selected={selectedProjectIdSet.has(item.id)}
+                            onToggleSelect={toggleSelectProjectId}
                           />
                         ))}
                       </div>
@@ -1712,6 +1913,9 @@ export default function AdminPortalV2({
                               language={language}
                               onSelect={(p) => setSelectedPropertyId(p.id)}
                               onToggleSave={handleToggleSave}
+                              selectionMode={bulkSelectMode}
+                              selected={selectedProjectIdSet.has(item.id)}
+                              onToggleSelect={toggleSelectProjectId}
                             />
                           ))}
                         </div>
@@ -1729,6 +1933,9 @@ export default function AdminPortalV2({
                           language={language}
                           onSelect={(p) => setSelectedPropertyId(p.id)}
                           onToggleSave={handleToggleSave}
+                          selectionMode={bulkSelectMode}
+                          selected={selectedProjectIdSet.has(item.id)}
+                          onToggleSelect={toggleSelectProjectId}
                         />
                       ))}
                     </div>
@@ -1936,6 +2143,16 @@ export default function AdminPortalV2({
         onClose={() => setUpcomingNoticeOpen(false)}
         onSend={handleSendUpcomingProjectNotice}
         language={language}
+      />
+
+      <BulkProjectEditSheet
+        open={bulkEditOpen}
+        properties={properties}
+        initialSelectedIds={bulkTargetIds}
+        language={language}
+        busy={bulkBusy}
+        onClose={() => setBulkEditOpen(false)}
+        onSubmit={handleBulkUpdateProjects}
       />
     </div>
   );

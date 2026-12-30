@@ -119,7 +119,7 @@ const ecosystemBrands = features.filter(
 );
 
 interface AboutPageProps {
-  member: Pick<Member, 'name' | 'tier'>;
+  member: Pick<Member, 'name' | 'tier'> & { memberCode?: string };
   onBack: () => void;
   onOpenPrivileges: () => void;
   onOpenChat: () => void;
@@ -256,19 +256,29 @@ export default function AboutPage({
                     <div
                       className="absolute inset-0 rounded-2xl"
                       style={{
-                        background: `linear-gradient(10deg, ${tier.scrim}e6, transparent 42%)`,
+                        background: `linear-gradient(10deg, ${tier.scrim}f0 0%, ${tier.scrim}99 34%, transparent 58%)`,
                         boxShadow: `inset 0 0 0 1px ${tier.rim}`,
                       }}
                     />
-                    <div className="absolute right-3 bottom-2.5 left-3.5 flex items-end justify-between gap-2">
-                      <span className="truncate text-[13px] font-semibold">
-                        {tier.label}
-                      </span>
+                    <div className="absolute top-2.5 right-3 flex items-center gap-1.5">
                       {member.tier === tierId && (
-                        <span className="shrink-0 text-[11px] font-medium opacity-90">
+                        <span className="rounded-md bg-white/25 px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs">
                           Hạng hiện tại
                         </span>
                       )}
+                    </div>
+                    <div className="absolute right-3 bottom-2.5 left-3.5 flex items-end justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-bold uppercase tracking-wide">
+                          {member.name}
+                        </span>
+                        <span className="block truncate font-mono text-[10px] opacity-85 tabular-nums">
+                          {member.memberCode}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[11.5px] font-semibold opacity-95">
+                        {tier.label}
+                      </span>
                     </div>
                   </button>
                 );

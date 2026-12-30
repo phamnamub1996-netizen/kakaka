@@ -81,7 +81,14 @@ export default function ExclusiveOffersPage({
             aria-label="Hạng thẻ và tiến độ"
             className="rounded-2xl bg-white p-3.5 shadow-sm"
           >
-            <TierCardArt member={{ name: member.name, tier: member.tier, balance: member.balance }} />
+            <TierCardArt
+              member={{
+                name: member.name,
+                memberCode: member.memberCode,
+                tier: member.tier,
+                balance: member.balance,
+              }}
+            />
 
             <div className="mt-3 grid grid-cols-2 divide-x divide-brand/10 border-t border-brand/10 pt-3 text-center">
               <div>

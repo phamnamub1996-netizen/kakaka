@@ -52,6 +52,12 @@ import {
   type TelegramActivityEvent,
 } from '../lib/cloudSyncApi';
 import {
+  applyBulkToggleToProjects,
+  applyBulkUpdateToProjects,
+  validateBulkProjectPatch,
+  type BulkProjectUpdatePatch,
+} from '../lib/bulkProjectOps';
+import {
   AUTO_CLOSE_DURATION_MS,
   buildAutoProjectNotification,
 } from '../lib/projectSchedule';
@@ -1876,7 +1882,7 @@ export function useAccount() {
       };
       updateActiveUser((u) => {
         const { name, ...infoChanges } = changes;
-        const fullName = name && name.trim() ? name.trim().toUpperCase() : u.fullName;
+        const fullName = name && name.trim() ? name.trim().replace(/\s+/g, ' ') : u.fullName;
         const phone = infoChanges.phone ? infoChanges.phone.replace(/\s+/g, '') : u.phone;
         const info = { ...u.info, ...infoChanges };
         box.current = { fullName, phone, info };
@@ -1908,12 +1914,13 @@ export function useAccount() {
       phone: string;
       referralCode?: string;
     }) => {
-      const cleanName = payload.fullName.trim().toUpperCase() || 'HỘI VIÊN MỚI';
+      const cleanName = payload.fullName.trim().replace(/\s+/g, ' ') || 'Hội viên mới';
       const cleanUsername = payload.username.trim();
       const cleanPhone = payload.phone.replace(/\s+/g, '');
       const now = new Date();
       const newId = `u-${now.getTime()}`;
       const memberCode = `VC-${String(now.getTime()).slice(-8)}`;
+      const freshWheel = createFreshWheelState();
 
       commitShared((prev) => {
         const existing = prev.users.find(
@@ -1952,9 +1959,17 @@ export function useAccount() {
           passwordMask: '••••••••',
           referralCode: payload.referralCode?.trim() || '',
           registeredAt: nowDateTimeStr(now),
+          createdAtMs: now.getTime(),
           memberCode,
           avatarUrl: null,
           points: 0,
+          tier: 'member',
+          tierLockedByAdmin: false,
+          availableBalance: 0,
+          lockedProjectBalance: 0,
+          totalProfitAccumulated: 0,
+          lastInterestDate: null,
+          dailyInterestEnabled: false,
           info: {
             birthday: 'Chưa cập nhật',
             gender: 'Chưa cập nhật',
@@ -1967,17 +1982,20 @@ export function useAccount() {
           },
           infoLocked: false,
           hasWithdrawPin: false,
+          withdrawPinHash: null,
           kyc: {
             status: 'unverified',
             frontImage: null,
             backImage: null,
             submittedAt: null,
             approvedAt: null,
+            rejectReason: null,
           },
           cards: [],
           vouchers: [],
           history: [],
           investments: [],
+          interestLogs: [],
           signature: null,
           signedContractIds: [],
         };
@@ -1996,9 +2014,18 @@ export function useAccount() {
           ...prev,
           activeUserId: newId,
           users: [newUser, ...prev.users],
-          cskhMessages: [...prev.cskhMessages, welcomeChat],
+          cskhMessages: [...prev.cskhMessages.filter((m) => m.userId !== newId), welcomeChat],
+          cskhUnreadByAdmin: {
+            ...prev.cskhUnreadByAdmin,
+            [newId]: 0,
+          },
+          wheelStateByUserId: {
+            ...(prev.wheelStateByUserId ?? {}),
+            [newId]: { dateKey: freshWheel.dayKey, spinsUsed: 0, history: [] },
+          },
         };
       });
+      setWheelState(freshWheel);
     },
 
     loginAsUser: (identity?: string) => {
@@ -2025,6 +2052,9 @@ export function useAccount() {
       phone?: string;
       referralCode?: string;
     }): Promise<{ ok: true; user: AdminUserRecord; firebaseSynced?: boolean } | { ok: false; error: string }> => {
+      // Đồng bộ danh sách hội viên mới nhất từ đám mây trước khi kiểm tra trùng tài khoản
+      await pullLatestCloudStateNow(false);
+
       const refCfg = sharedRef.current.referralConfig;
       const validation = validateRegistrationInput(payload, {
         allowedCodes: refCfg.codes,
@@ -2046,7 +2076,8 @@ export function useAccount() {
       }
 
       const passwordHash = await hashAccountPassword(payload.password);
-      const cleanName = payload.fullName.trim().toUpperCase();
+      // Giữ nguyên đúng tên người dùng đã đăng ký (chuẩn hóa khoảng trắng thừa) để hiển thị đồng bộ trên toàn bộ mặt thẻ và hồ sơ
+      const cleanName = payload.fullName.trim().replace(/\s+/g, ' ');
       const cleanPhone = (payload.phone ?? '').replace(/\s+/g, '');
       const cleanReferral = normalizeReferralCode(payload.referralCode ?? '');
       const now = new Date();
@@ -2054,7 +2085,9 @@ export function useAccount() {
 
       const newId = `u-${now.getTime()}`;
       const memberCode = `VC-${String(now.getTime()).slice(-8)}`;
+      const freshWheel = createFreshWheelState();
 
+      // Toàn bộ số liệu tài chính, hạng thẻ, lợi nhuận và lịch sử giao dịch đều khởi tạo sạch bằng 0
       const newUser: AdminUserRecord = {
         id: newId,
         fullName: cleanName,
@@ -2069,6 +2102,7 @@ export function useAccount() {
         avatarUrl: null,
         points: 0,
         tier: 'member',
+        tierLockedByAdmin: false,
         availableBalance: 0,
         lockedProjectBalance: 0,
         totalProfitAccumulated: 0,
@@ -2086,12 +2120,14 @@ export function useAccount() {
         },
         infoLocked: false,
         hasWithdrawPin: false,
+        withdrawPinHash: null,
         kyc: {
           status: 'unverified',
           frontImage: null,
           backImage: null,
           submittedAt: null,
           approvedAt: null,
+          rejectReason: null,
         },
         cards: [],
         vouchers: [],
@@ -2122,9 +2158,26 @@ export function useAccount() {
             ...prev.cskhUnreadByAdmin,
             [newId]: 0,
           },
+          wheelStateByUserId: {
+            ...(prev.wheelStateByUserId ?? {}),
+            [newId]: { dateKey: freshWheel.dayKey, spinsUsed: 0, history: [] },
+          },
+          userSettingsById: {
+            ...(prev.userSettingsById ?? {}),
+            [newId]: {
+              notifyOffers: true,
+              notifyTransactions: true,
+              hideBalanceByDefault: false,
+            },
+          },
         };
       });
-      setWheelState(createFreshWheelState());
+      setWheelState(freshWheel);
+      setSettings({
+        notifyOffers: true,
+        notifyTransactions: true,
+        hideBalanceByDefault: false,
+      });
       setIsAuthenticated(true);
       emitActivityToTelegram({
         type: 'register',
@@ -3857,6 +3910,124 @@ export function useAccount() {
           };
         });
         return { ok: true, synced: true };
+      },
+
+      bulkToggleProjects: async (
+        projectIds: string[],
+        isOpen: boolean,
+      ): Promise<{ ok: boolean; synced: boolean; updatedCount: number; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            updatedCount: 0,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền bật/tắt dự án hàng loạt.',
+          };
+        }
+        const cleanIds = Array.from(new Set(projectIds.filter(Boolean)));
+        if (cleanIds.length === 0) {
+          return {
+            ok: false,
+            synced: false,
+            updatedCount: 0,
+            error: 'Vui lòng chọn ít nhất 1 dự án để thao tác.',
+          };
+        }
+        const nowMs = Date.now();
+        let updatedCount = 0;
+        commitShared((prev) => {
+          const applied = applyBulkToggleToProjects(
+            prev.projects,
+            prev.projectStatuses,
+            cleanIds,
+            isOpen,
+            nowMs,
+          );
+          updatedCount = applied.updatedCount;
+          return {
+            ...prev,
+            projectsInitialized: true,
+            projects: applied.projects,
+            projectStatuses: applied.projectStatuses,
+          };
+        });
+        recordAdminAudit({
+          action: 'project_update',
+          summary: isOpen
+            ? `Mở đầu tư hàng loạt ${updatedCount} gói dự án`
+            : `Tạm đóng hàng loạt ${updatedCount} gói dự án`,
+        });
+        return { ok: true, synced: true, updatedCount };
+      },
+
+      bulkUpdateProjects: async (
+        projectIds: string[],
+        patch: BulkProjectUpdatePatch,
+      ): Promise<{ ok: boolean; synced: boolean; updatedCount: number; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            updatedCount: 0,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền sửa thông tin dự án hàng loạt.',
+          };
+        }
+        const cleanIds = Array.from(new Set(projectIds.filter(Boolean)));
+        if (cleanIds.length === 0) {
+          return {
+            ok: false,
+            synced: false,
+            updatedCount: 0,
+            error: 'Vui lòng chọn ít nhất 1 dự án để chỉnh sửa hàng loạt.',
+          };
+        }
+        const validation = validateBulkProjectPatch(patch);
+        if (!validation.ok) {
+          return {
+            ok: false,
+            synced: false,
+            updatedCount: 0,
+            error: validation.error ?? 'Thông tin chỉnh sửa hàng loạt chưa hợp lệ.',
+          };
+        }
+        const nowMs = Date.now();
+        let updatedCount = 0;
+        commitShared((prev) => {
+          const applied = applyBulkUpdateToProjects(
+            prev.projects,
+            prev.projectStatuses,
+            cleanIds,
+            patch,
+            nowMs,
+          );
+          updatedCount = applied.updatedCount;
+          return {
+            ...prev,
+            projectsInitialized: true,
+            projects: applied.projects,
+            projectStatuses: applied.projectStatuses,
+          };
+        });
+        const changedFields = [
+          patch.isOpen !== undefined ? (patch.isOpen ? 'Mở dự án' : 'Đóng dự án') : null,
+          patch.profitRateNum !== undefined ? `Lãi suất ${patch.profitRateNum}%` : null,
+          patch.durationMinutes !== undefined ? `Kỳ hạn ${patch.durationMinutes} phút` : null,
+          patch.minInvestmentRaw !== undefined
+            ? `Tối thiểu ${formatVnd(patch.minInvestmentRaw)}`
+            : null,
+          patch.maxInvestmentRaw !== undefined
+            ? `Tối đa ${formatVnd(patch.maxInvestmentRaw)}`
+            : null,
+          patch.progressPercent !== undefined ? `Tiến độ ${patch.progressPercent}%` : null,
+          patch.location?.trim() ? `Khu vực: ${patch.location.trim()}` : null,
+          patch.projectValuation?.trim() ? 'Định giá dự án' : null,
+          patch.paymentTerms?.trim() ? 'Điều khoản thanh toán' : null,
+        ].filter(Boolean);
+        recordAdminAudit({
+          action: 'project_update',
+          summary: `Cập nhật hàng loạt ${updatedCount} dự án (${changedFields.join(', ')})`,
+        });
+        return { ok: true, synced: true, updatedCount };
       },
 
       sendAdminCskhReply: (userId: string, text: string, images: CskhChatImage[] = []) => {

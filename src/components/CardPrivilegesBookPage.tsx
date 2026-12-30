@@ -391,6 +391,7 @@ export default function CardPrivilegesBookPage({
                     <TierCardArt
                       member={{
                         name: account.member.name,
+                        memberCode: account.member.memberCode,
                         tier: currentTier,
                         balance: account.member.balance,
                       }}

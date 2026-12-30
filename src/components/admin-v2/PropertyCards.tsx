@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Bookmark,
   Building2,
+  Check,
   Clock,
   FileCheck2,
   MapPin,
@@ -16,6 +17,9 @@ interface CardProps {
   language: AppLanguage;
   onSelect: (property: PropertyItem) => void;
   onToggleSave: (id: string) => void;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
 }
 
 function PropertyPhoto({
@@ -72,24 +76,40 @@ export function CarouselPropertyCard({
   language,
   onSelect,
   onToggleSave,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: CardProps) {
   const t = COPY[language];
   const durationMinutes = property.vinclub?.durationMinutes ?? property.sqft;
   const profitRate = property.vinclub?.profitRate ?? `+${property.beds}%`;
   const isOpen = property.status === 'active' || property.status === 'rented';
 
+  const handleCardActivate = () => {
+    if (selectionMode && onToggleSelect) {
+      onToggleSelect(property.id);
+      return;
+    }
+    onSelect(property);
+  };
+
   return (
     <article
-      onClick={() => onSelect(property)}
+      onClick={handleCardActivate}
       role="button"
       tabIndex={0}
+      aria-pressed={selectionMode ? selected : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onSelect(property);
+          handleCardActivate();
         }
       }}
-      className="w-[242px] sm:w-[258px] lg:w-full shrink-0 snap-start rounded-[22px] bg-[#252642] hover:bg-[#2B2D4E] p-3.5 transition-colors cursor-pointer touch-manipulation group relative"
+      className={`w-[242px] sm:w-[258px] lg:w-full shrink-0 snap-start rounded-[22px] p-3.5 transition-all cursor-pointer touch-manipulation group relative ${
+        selectionMode && selected
+          ? 'bg-[#2D2F57] ring-2 ring-[#584CF4]'
+          : 'bg-[#252642] hover:bg-[#2B2D4E]'
+      }`}
     >
       <div className="relative mb-3">
         <PropertyPhoto
@@ -108,21 +128,34 @@ export function CarouselPropertyCard({
         >
           {t.statuses[property.status]}
         </span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSave(property.id);
-          }}
-          aria-label="Toggle save project"
-          className="absolute top-2 right-2 w-10 h-10 rounded-xl bg-[#191930]/75 backdrop-blur-sm flex items-center justify-center text-white hover:bg-[#584CF4] active:scale-95 transition-all cursor-pointer"
-        >
-          <Bookmark
-            className={`w-4 h-4 ${
-              property.saved ? 'fill-[#F46B5B] text-[#F46B5B]' : 'text-white'
+        {selectionMode ? (
+          <span
+            aria-hidden="true"
+            className={`absolute top-2 right-2 w-8 h-8 rounded-xl border-2 flex items-center justify-center backdrop-blur-sm transition-all ${
+              selected
+                ? 'bg-[#584CF4] border-[#8B83FF] text-white shadow-lg shadow-[#584CF4]/40'
+                : 'bg-[#191930]/75 border-white/40 text-transparent'
             }`}
-          />
-        </button>
+          >
+            <Check className="w-4 h-4 stroke-[3]" />
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSave(property.id);
+            }}
+            aria-label="Toggle save project"
+            className="absolute top-2 right-2 w-10 h-10 rounded-xl bg-[#191930]/75 backdrop-blur-sm flex items-center justify-center text-white hover:bg-[#584CF4] active:scale-95 transition-all cursor-pointer"
+          >
+            <Bookmark
+              className={`w-4 h-4 ${
+                property.saved ? 'fill-[#F46B5B] text-[#F46B5B]' : 'text-white'
+              }`}
+            />
+          </button>
+        )}
       </div>
 
       <div className="flex items-baseline justify-between gap-2 mb-2">
@@ -164,29 +197,59 @@ export function FeaturedPropertyRowCard({
   language,
   onSelect,
   onToggleSave,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: CardProps) {
   const t = COPY[language];
   const durationMinutes = property.vinclub?.durationMinutes ?? property.sqft;
   const profitRate = property.vinclub?.profitRate ?? `+${property.beds}%`;
 
+  const handleCardActivate = () => {
+    if (selectionMode && onToggleSelect) {
+      onToggleSelect(property.id);
+      return;
+    }
+    onSelect(property);
+  };
+
   return (
     <article
-      onClick={() => onSelect(property)}
+      onClick={handleCardActivate}
       role="button"
       tabIndex={0}
+      aria-pressed={selectionMode ? selected : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onSelect(property);
+          handleCardActivate();
         }
       }}
-      className="rounded-[22px] bg-[#252642] hover:bg-[#2B2D4E] p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer touch-manipulation"
+      className={`rounded-[22px] p-3.5 flex items-center gap-3.5 transition-all cursor-pointer touch-manipulation ${
+        selectionMode && selected
+          ? 'bg-[#2D2F57] ring-2 ring-[#584CF4]'
+          : 'bg-[#252642] hover:bg-[#2B2D4E]'
+      }`}
     >
-      <PropertyPhoto
-        src={property.imageUrl}
-        alt={property.title}
-        className="w-[84px] h-[84px] sm:w-[92px] sm:h-[92px] rounded-[16px] object-cover shrink-0"
-      />
+      <div className="relative shrink-0">
+        <PropertyPhoto
+          src={property.imageUrl}
+          alt={property.title}
+          className="w-[84px] h-[84px] sm:w-[92px] sm:h-[92px] rounded-[16px] object-cover"
+        />
+        {selectionMode && (
+          <span
+            aria-hidden="true"
+            className={`absolute top-1.5 left-1.5 w-6 h-6 rounded-lg border-2 flex items-center justify-center backdrop-blur-sm transition-all ${
+              selected
+                ? 'bg-[#584CF4] border-[#8B83FF] text-white'
+                : 'bg-[#191930]/80 border-white/40 text-transparent'
+            }`}
+          >
+            <Check className="w-3.5 h-3.5 stroke-[3]" />
+          </span>
+        )}
+      </div>
 
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
@@ -220,21 +283,23 @@ export function FeaturedPropertyRowCard({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSave(property.id);
-            }}
-            aria-label="Toggle save project"
-            className="w-9 h-9 -mr-1 rounded-xl flex items-center justify-center text-slate-300 hover:text-white cursor-pointer shrink-0"
-          >
-            <Bookmark
-              className={`w-4 h-4 ${
-                property.saved ? 'fill-[#F46B5B] text-[#F46B5B]' : 'text-slate-400'
-              }`}
-            />
-          </button>
+          {!selectionMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSave(property.id);
+              }}
+              aria-label="Toggle save project"
+              className="w-9 h-9 -mr-1 rounded-xl flex items-center justify-center text-slate-300 hover:text-white cursor-pointer shrink-0"
+            >
+              <Bookmark
+                className={`w-4 h-4 ${
+                  property.saved ? 'fill-[#F46B5B] text-[#F46B5B]' : 'text-slate-400'
+                }`}
+              />
+            </button>
+          )}
         </div>
       </div>
     </article>
@@ -249,24 +314,40 @@ export function ShowcasePropertyCard({
   language,
   onSelect,
   onToggleSave,
+  selectionMode = false,
+  selected = false,
+  onToggleSelect,
 }: CardProps) {
   const t = COPY[language];
   const durationMinutes = property.vinclub?.durationMinutes ?? property.sqft;
   const profitRate = property.vinclub?.profitRate ?? `+${property.beds}%`;
   const brandLabel = property.vinclub?.brand || t.categories[property.category];
 
+  const handleCardActivate = () => {
+    if (selectionMode && onToggleSelect) {
+      onToggleSelect(property.id);
+      return;
+    }
+    onSelect(property);
+  };
+
   return (
     <article
-      onClick={() => onSelect(property)}
+      onClick={handleCardActivate}
       role="button"
       tabIndex={0}
+      aria-pressed={selectionMode ? selected : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onSelect(property);
+          handleCardActivate();
         }
       }}
-      className="rounded-[26px] bg-[#252642] hover:bg-[#2B2D4E] p-4 transition-colors cursor-pointer touch-manipulation"
+      className={`rounded-[26px] p-4 transition-all cursor-pointer touch-manipulation ${
+        selectionMode && selected
+          ? 'bg-[#2D2F57] ring-2 ring-[#584CF4]'
+          : 'bg-[#252642] hover:bg-[#2B2D4E]'
+      }`}
     >
       <div className="relative mb-3.5">
         <PropertyPhoto
@@ -277,21 +358,34 @@ export function ShowcasePropertyCard({
         <span className="absolute top-3 left-3 px-3 py-1 rounded-xl bg-[#191930]/80 backdrop-blur-md text-[11px] font-bold text-white">
           {brandLabel}
         </span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSave(property.id);
-          }}
-          aria-label="Toggle save project"
-          className="absolute top-3 right-3 w-11 h-11 rounded-2xl bg-[#191930]/75 backdrop-blur-md flex items-center justify-center text-white hover:bg-[#584CF4] active:scale-95 transition-all cursor-pointer"
-        >
-          <Bookmark
-            className={`w-5 h-5 ${
-              property.saved ? 'fill-[#F46B5B] text-[#F46B5B]' : 'text-white'
+        {selectionMode ? (
+          <span
+            aria-hidden="true"
+            className={`absolute top-3 right-3 w-9 h-9 rounded-2xl border-2 flex items-center justify-center backdrop-blur-md transition-all ${
+              selected
+                ? 'bg-[#584CF4] border-[#8B83FF] text-white shadow-lg shadow-[#584CF4]/40'
+                : 'bg-[#191930]/75 border-white/40 text-transparent'
             }`}
-          />
-        </button>
+          >
+            <Check className="w-5 h-5 stroke-[3]" />
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSave(property.id);
+            }}
+            aria-label="Toggle save project"
+            className="absolute top-3 right-3 w-11 h-11 rounded-2xl bg-[#191930]/75 backdrop-blur-md flex items-center justify-center text-white hover:bg-[#584CF4] active:scale-95 transition-all cursor-pointer"
+          >
+            <Bookmark
+              className={`w-5 h-5 ${
+                property.saved ? 'fill-[#F46B5B] text-[#F46B5B]' : 'text-white'
+              }`}
+            />
+          </button>
+        )}
       </div>
 
       <div className="flex items-baseline justify-between gap-3 mb-2">

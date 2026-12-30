@@ -128,9 +128,16 @@ export default function MemberCard({
                 </span>
               )}
             </span>
-            <h1 className="min-w-0 truncate text-[clamp(0.875rem,3.8vw,0.975rem)] font-semibold">
-              {member.name}
-            </h1>
+            <div className="min-w-0 flex-1">
+              <h1 className="min-w-0 truncate text-[clamp(0.875rem,3.8vw,0.975rem)] leading-tight font-bold">
+                {member.name}
+              </h1>
+              {member.memberCode && (
+                <p className="truncate font-mono text-[10.5px] leading-tight text-white/75 tabular-nums">
+                  {member.memberCode}
+                </p>
+              )}
+            </div>
           </div>
           <div
             className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold backdrop-blur-[2px] transition-all duration-300 ${

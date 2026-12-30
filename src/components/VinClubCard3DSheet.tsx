@@ -79,6 +79,7 @@ interface CardFaceProps {
 
 interface CardBackFaceProps {
   theme: Card3DTierTheme;
+  memberName: string;
   memberCode: string;
   balance?: string;
   revealed?: boolean;
@@ -290,6 +291,7 @@ function CardFrontFace({
 /** Mặt sau thẻ VinClub: dải từ + dải CVV/EXP + số dư khả dụng & lợi nhuận lũy kế + tóm tắt quyền lợi. */
 function CardBackFace({
   theme,
+  memberName,
   memberCode,
   balance,
   revealed = false,
@@ -311,10 +313,10 @@ function CardBackFace({
         boxShadow: `inset 0 0 0 1px ${theme.rimColor}, 0 22px 44px -16px ${theme.shadowColor}`,
       }}
     >
-      {/* Dải từ trên mặt sau + CVV & EXP chuẩn tabular-nums */}
+      {/* Dải từ trên mặt sau + tên chủ thẻ + CVV & EXP chuẩn tabular-nums */}
       <div className="mt-2.5 flex h-7 w-full shrink-0 items-center justify-between gap-2 bg-black/60 px-3.5 sm:mt-3 sm:px-5">
-        <span className="truncate text-[10.5px] font-semibold text-white/85">
-          VinClub · {theme.label}
+        <span className="truncate text-[10.5px] font-semibold uppercase tracking-wide text-white/90">
+          {memberName || `VinClub · ${theme.label}`}
         </span>
         <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums">
           <span className="text-white/75">EXP {creds.expiry}</span>
@@ -387,9 +389,9 @@ function CardBackFace({
       </div>
 
       {/* Dòng chân thẻ */}
-      <div className="flex shrink-0 items-center justify-between border-t border-white/12 px-3.5 py-1.5 text-[10px] text-white/65 sm:px-5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/12 px-3.5 py-1.5 text-[10px] text-white/65 sm:px-5">
         <span className="truncate font-mono tabular-nums">
-          {revealed ? creds.fullNumber : creds.maskedNumber}
+          {revealed ? creds.fullNumber : creds.maskedNumber} · {memberCode}
         </span>
         <span className="ml-2 shrink-0 font-bold text-white/90">
           {locked ? 'Đang khóa' : theme.label}
@@ -432,6 +434,7 @@ function Card2DFallback({
       {flipped ? (
         <CardBackFace
           theme={theme}
+          memberName={memberName}
           memberCode={memberCode}
           balance={balance}
           revealed={revealed}
@@ -624,6 +627,7 @@ function InteractiveCard3DStage({
         >
           <CardBackFace
             theme={theme}
+            memberName={memberName}
             memberCode={memberCode}
             balance={balance}
             revealed={revealed}
