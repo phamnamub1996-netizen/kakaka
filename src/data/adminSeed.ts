@@ -39,11 +39,25 @@ export interface VinClubSharedState {
   projectStatuses: Record<string, boolean>;
   cskhMessages: CskhChatMessage[];
   cskhUnreadByAdmin: Record<string, number>;
+  cskhClearedAt?: Record<string, number>;
+  deletedCskhMessageIds?: string[];
   customerCskhQuickReplies: string[];
   adminCskhQuickReplies: string[];
   referralConfig: ReferralConfig;
   adminAuditLogs: AdminAuditLogRecord[];
   directMessages: DirectInboxMessage[];
+  /** Cấu hình & ghi chú giao diện Quản trị viên đồng bộ giữa mọi thiết bị của Admin */
+  adminPrefs?: Record<string, unknown> | null;
+  /** Tùy chọn cá nhân từng hội viên (thông báo, ẩn số dư) đồng bộ đa thiết bị */
+  userSettingsById?: Record<
+    string,
+    { notifyOffers: boolean; notifyTransactions: boolean; hideBalanceByDefault: boolean }
+  >;
+  /** Trạng thái vòng quay may mắn từng hội viên đồng bộ đa thiết bị */
+  wheelStateByUserId?: Record<
+    string,
+    { dateKey: string; spinsUsed: number; history: unknown[] }
+  >;
 }
 
 export function buildDefaultProjectStatuses(

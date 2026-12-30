@@ -748,7 +748,8 @@ export default function App() {
       region="VN"
       libraries={['places', 'marker', 'routes']}
     >
-      <div className="fixed inset-0 w-full overflow-hidden bg-canvas font-sans text-ink">
+      <div className="fixed inset-0 h-dvh w-full overflow-hidden bg-canvas font-sans text-ink md:bg-[#dfeef2]">
+        <div className="vinclub-device-shell relative flex flex-col overflow-hidden">
         {mapsQuotaExceeded && (
           <div className="sticky top-0 z-[95] border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900 shadow-sm md:text-sm">
             <span>
@@ -793,7 +794,7 @@ export default function App() {
             )}
           </div>
         )}
-        <div className="relative h-full w-full overflow-hidden">
+        <div className="relative min-h-0 flex-1 w-full overflow-hidden">
         {!account.isAuthenticated ? (
           <AuthPortal
             onLogin={account.loginWithCredentials}
@@ -1329,6 +1330,7 @@ export default function App() {
             </Suspense>
           </RouteSectionErrorBoundary>
         )}
+        </div>
         </div>
       </div>
     </APIProvider>

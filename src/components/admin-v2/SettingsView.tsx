@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -8,6 +8,7 @@ import {
   Cloud,
   Coins,
   Copy,
+  ExternalLink,
   Globe,
   History,
   KeyRound,
@@ -19,11 +20,20 @@ import {
   Mail,
   MessageSquare,
   Plus,
+  RefreshCw,
+  Send,
   Trash2,
   UserCheck,
   Wallet,
 } from 'lucide-react';
 import { formatVnd } from '../../lib/format';
+import {
+  fetchTelegramStatus,
+  sendTelegramTestNotification,
+  TELEGRAM_BOT_URL,
+  TELEGRAM_BOT_USERNAME,
+  type TelegramStatusResponse,
+} from '../../lib/cloudSyncApi';
 import type { ReferralConfig } from '../../types';
 import type {
   AppLanguage,
@@ -84,6 +94,53 @@ export function SettingsView({
   const [copiedContract, setCopiedContract] = useState(false);
   const [newReferralCode, setNewReferralCode] = useState('');
   const [savingReferral, setSavingReferral] = useState(false);
+  const [tgStatus, setTgStatus] = useState<TelegramStatusResponse | null>(null);
+  const [tgLoading, setTgLoading] = useState(false);
+  const [tgTesting, setTgTesting] = useState(false);
+  const [tgFeedback, setTgFeedback] = useState<string | null>(null);
+
+  const refreshTelegramStatus = async () => {
+    setTgLoading(true);
+    try {
+      const res = await fetchTelegramStatus();
+      setTgStatus(res);
+    } finally {
+      setTgLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshTelegramStatus();
+  }, []);
+
+  const handleTestTelegram = async () => {
+    if (tgTesting) return;
+    setTgTesting(true);
+    setTgFeedback(null);
+    try {
+      const res = await sendTelegramTestNotification();
+      if (res.ok && (res.delivered ?? 0) > 0) {
+        setTgFeedback(
+          isVi
+            ? `Đã gửi thông báo thử tới ${res.delivered} tài khoản Telegram Super Admin!`
+            : `Sent test notification to ${res.delivered} Telegram Super Admin chat(s)!`,
+        );
+      } else if (res.pendingAdminConnect) {
+        setTgFeedback(
+          isVi
+            ? `Chưa có Telegram Admin kết nối. Hãy mở @${TELEGRAM_BOT_USERNAME} và gửi /auth leo1102 <mật_khẩu>.`
+            : `No Telegram Admin linked yet. Open @${TELEGRAM_BOT_USERNAME} and send /auth leo1102 <password>.`,
+        );
+      } else {
+        setTgFeedback(
+          isVi ? 'Không thể gửi tin nhắn thử tới Telegram.' : 'Could not send Telegram test.',
+        );
+      }
+      await refreshTelegramStatus();
+    } finally {
+      setTgTesting(false);
+    }
+  };
 
   const syncChannels: {
     key: SyncChannelKey;
@@ -311,7 +368,7 @@ export function SettingsView({
                 Super Admin
               </span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1BB97D]/20 text-[#1BB97D]">
-                {isVi ? 'Đồng bộ trực tiếp' : 'Live Sync'}
+                {isVi ? 'Đồng bộ đa thiết bị' : 'Cloud Sync'}
               </span>
             </div>
             <p className="text-xs text-slate-400">{t.adminRole}</p>
@@ -321,6 +378,138 @@ export function SettingsView({
             </p>
           </div>
         </div>
+      </div>
+
+      {/* Telegram Bot (@troli44444_bot) & Cross-Device Cloud Sync Card */}
+      <div className="rounded-[24px] bg-[#252642] border border-[#38BDF8]/30 p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Send className="w-4 h-4 text-[#38BDF8] shrink-0" />
+              <span className="text-sm font-bold text-white">
+                {isVi
+                  ? `Tích hợp Telegram Bot (@${TELEGRAM_BOT_USERNAME})`
+                  : `Telegram Bot Integration (@${TELEGRAM_BOT_USERNAME})`}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  (tgStatus?.connectedAdminCount ?? 0) > 0
+                    ? 'bg-[#1BB97D]/20 text-[#1BB97D]'
+                    : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {(tgStatus?.connectedAdminCount ?? 0) > 0
+                  ? isVi
+                    ? `Đã kết nối (${tgStatus?.connectedAdminCount} Admin)`
+                    : `Connected (${tgStatus?.connectedAdminCount})`
+                  : isVi
+                    ? 'Chờ kích hoạt trên Telegram'
+                    : 'Awaiting Telegram Auth'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {isVi
+                ? 'Tự động thông báo mọi hoạt động của hội viên (đăng ký, đăng nhập, nạp/rút, KYC, đầu tư, tin nhắn CSKH) và cho phép Super Admin bấm Phê duyệt / Từ chối & vuốt trả lời CSKH trực tiếp tại Telegram.'
+                : 'Real-time notifications for every user activity with 1-tap Approve/Reject and 2-way CSKH replies directly inside Telegram.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={tgLoading}
+            onClick={() => void refreshTelegramStatus()}
+            aria-label="Refresh Telegram status"
+            className="w-9 h-9 rounded-xl bg-[#1C1D35] hover:bg-[#2F3154] text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${tgLoading ? 'animate-spin text-[#38BDF8]' : ''}`} />
+          </button>
+        </div>
+
+        <div className="rounded-2xl bg-[#1C1D35] border border-white/8 p-3 space-y-1.5 text-xs text-slate-300">
+          <p className="font-semibold text-white">
+            {isVi ? 'Cách kết nối Super Admin trên Telegram:' : 'How to link Super Admin on Telegram:'}
+          </p>
+          <p>
+            1. Mở bot{' '}
+            <a
+              href={TELEGRAM_BOT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono font-bold text-[#38BDF8] underline"
+            >
+              @{TELEGRAM_BOT_USERNAME}
+            </a>{' '}
+            và nhấn <b>Start</b>.
+          </p>
+          <p>
+            2. Gửi lệnh:{' '}
+            <code className="px-1.5 py-0.5 rounded bg-[#141529] text-[#1BB97D] font-mono">
+              /auth leo1102 &lt;mật_khẩu&gt;
+            </code>{' '}
+            (tin nhắn mật khẩu sẽ tự xóa ngay).
+          </p>
+          <p>
+            3. Dùng <code className="font-mono text-[#38BDF8]">/pending</code> để duyệt nạp/rút/KYC,{' '}
+            <code className="font-mono text-[#38BDF8]">/users</code> xem hội viên, hoặc{' '}
+            <b>vuốt trả lời (Reply)</b> để chat CSKH 2 chiều.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={TELEGRAM_BOT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-9 px-3.5 rounded-xl bg-[#38BDF8] hover:bg-[#56C9FA] text-[#0E1726] text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>{isVi ? `Mở @${TELEGRAM_BOT_USERNAME}` : `Open @${TELEGRAM_BOT_USERNAME}`}</span>
+          </a>
+          <button
+            type="button"
+            disabled={tgTesting}
+            onClick={() => void handleTestTelegram()}
+            className="h-9 px-3.5 rounded-xl bg-[#1C1D35] hover:bg-[#2F3154] border border-white/10 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5 text-[#1BB97D]" />
+            <span>
+              {tgTesting
+                ? isVi
+                  ? 'Đang gửi...'
+                  : 'Sending...'
+                : isVi
+                  ? 'Gửi thông báo thử'
+                  : 'Send Test Alert'}
+            </span>
+          </button>
+        </div>
+
+        {tgFeedback && (
+          <p className="text-xs font-medium text-[#38BDF8]">{tgFeedback}</p>
+        )}
+
+        {tgStatus?.recentEvents && tgStatus.recentEvents.length > 0 && (
+          <div className="pt-2 border-t border-white/8 space-y-1.5">
+            <p className="text-[11px] font-semibold text-slate-400">
+              {isVi ? 'Hoạt động gần nhất đồng bộ tới Telegram:' : 'Latest synced Telegram events:'}
+            </p>
+            <div className="space-y-1">
+              {tgStatus.recentEvents.slice(0, 4).map((ev) => (
+                <div
+                  key={ev.id}
+                  className="text-[11px] text-slate-300 flex items-center justify-between gap-2 bg-[#191930] rounded-xl px-2.5 py-1.5"
+                >
+                  <span className="truncate">{ev.summary}</span>
+                  <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                    {new Date(ev.created_at).toLocaleTimeString('vi-VN', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Referral Codes Config (e.g. V-ECU) */}
@@ -442,8 +631,8 @@ export function SettingsView({
             </div>
             <p className="text-xs text-slate-400">
               {isVi
-                ? 'Đã kết nối trực tiếp với ứng dụng hội viên VinClub qua BroadcastChannel + LocalStorage Realtime.'
-                : 'Connected live to the VinClub member app via BroadcastChannel + LocalStorage Realtime.'}
+                ? 'Đã kết nối đồng bộ đa thiết bị thời gian thực qua Supabase Cloud + Telegram Bot (@troli44444_bot) + BroadcastChannel.'
+                : 'Connected live across all devices via Supabase Cloud + Telegram Bot (@troli44444_bot) + BroadcastChannel.'}
             </p>
           </div>
           <button

@@ -26,15 +26,24 @@
 }
 
 @layer base {
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+  }
   *, *::before, *::after {
     box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
   }
   html, body {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     max-width: 100%;
     background-color: var(--color-canvas);
     overflow-x: clip;
+    overscroll-behavior-y: none;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     -webkit-font-smoothing: antialiased;
@@ -43,10 +52,19 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     max-width: 100%;
     overflow-x: clip;
   }
-  /* Ngăn tràn ngang cho các khối bố cục flex/grid trên màn hình mobile 360px–414px */
+  /* Ngăn iOS Safari tự phóng to màn hình khi chạm vào ô nhập liệu */
+  @media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    textarea,
+    select {
+      font-size: max(16px, 1em);
+    }
+  }
+  /* Ngăn tràn ngang cho các khối bố cục flex/grid trên màn hình mobile nhỏ 320px–430px */
   main, section, article, aside, header, footer, nav, form, fieldset, figure, dl, ul, ol, li {
     min-width: 0;
   }
@@ -66,6 +84,21 @@
     touch-action: manipulation;
   }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+}
+
+@utility vinclub-device-shell {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+  background-color: var(--color-canvas);
+  @media (min-width: 768px) {
+    max-width: 520px;
+    box-shadow: 0 0 60px rgba(8, 58, 86, 0.14);
+    border-left: 1px solid rgba(7, 125, 142, 0.12);
+    border-right: 1px solid rgba(7, 125, 142, 0.12);
+  }
 }
 
 @utility bg-aurora-light {

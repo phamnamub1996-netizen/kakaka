@@ -46,6 +46,12 @@ import {
 } from '../lib/cskhAutoClear';
 import { recoverInterruptedCskh } from '../lib/cskhDelivery';
 import {
+  notifyTelegramActivity,
+  pullCloudState,
+  pushCloudState,
+  type TelegramActivityEvent,
+} from '../lib/cloudSyncApi';
+import {
   AUTO_CLOSE_DURATION_MS,
   buildAutoProjectNotification,
 } from '../lib/projectSchedule';
@@ -401,6 +407,13 @@ function normalizeState(raw: unknown): VinClubSharedState {
       obj.cskhUnreadByAdmin && typeof obj.cskhUnreadByAdmin === 'object'
         ? obj.cskhUnreadByAdmin
         : fallback.cskhUnreadByAdmin,
+    cskhClearedAt:
+      obj.cskhClearedAt && typeof obj.cskhClearedAt === 'object'
+        ? obj.cskhClearedAt
+        : {},
+    deletedCskhMessageIds: Array.isArray(obj.deletedCskhMessageIds)
+      ? obj.deletedCskhMessageIds.filter((x): x is string => typeof x === 'string').slice(-500)
+      : [],
     customerCskhQuickReplies: sanitizeReplies(
       obj.customerCskhQuickReplies,
       DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES,
@@ -412,6 +425,18 @@ function normalizeState(raw: unknown): VinClubSharedState {
     referralConfig,
     adminAuditLogs: Array.isArray(obj.adminAuditLogs) ? obj.adminAuditLogs.slice(0, 120) : [],
     directMessages: Array.isArray(obj.directMessages) ? obj.directMessages : fallback.directMessages,
+    adminPrefs:
+      obj.adminPrefs && typeof obj.adminPrefs === 'object'
+        ? (obj.adminPrefs as Record<string, unknown>)
+        : null,
+    userSettingsById:
+      obj.userSettingsById && typeof obj.userSettingsById === 'object'
+        ? obj.userSettingsById
+        : {},
+    wheelStateByUserId:
+      obj.wheelStateByUserId && typeof obj.wheelStateByUserId === 'object'
+        ? obj.wheelStateByUserId
+        : {},
   };
 }
 
@@ -477,16 +502,25 @@ function writePersistedAdminSession(active: boolean): void {
   }
 }
 
-/** Trạng thái tài khoản & hệ thống dùng chung, đồng bộ thời gian thực qua BroadcastChannel + localStorage. */
+/** Trạng thái tài khoản & hệ thống dùng chung, đồng bộ thời gian thực đa thiết bị (Supabase Cloud + BroadcastChannel + localStorage). */
 export function useAccount() {
   const [shared, setShared] = useState<VinClubSharedState>(() => loadSharedState());
   const sharedRef = useRef<VinClubSharedState>(shared);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const cloudRevisionRef = useRef<number>(0);
+  const cloudPushTimerRef = useRef<number | null>(null);
+  const cloudPushInFlightRef = useRef<Promise<void> | null>(null);
+  const cloudDirtyRef = useRef<boolean>(false);
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => readPersistedAdminSession());
   const [isLocalAdminSession, setIsLocalAdminSession] = useState(() =>
     readPersistedAdminSession(),
   );
+  const isLocalAdminSessionRef = useRef<boolean>(isLocalAdminSession);
+  useEffect(() => {
+    isLocalAdminSessionRef.current = isLocalAdminSession;
+  }, [isLocalAdminSession]);
+
   const [, setFocusedAdminUserId] = useState<string | null>(null);
   const processedProjectEventsRef = useRef<Set<string>>(new Set());
   const autoInterestCheckedRef = useRef<Set<string>>(new Set());
@@ -498,69 +532,21 @@ export function useAccount() {
   });
   const [wheelState, setWheelState] = useState<LuckyWheelDailyState>(() => createFreshWheelState());
 
-  // Đồng bộ liên tab theo thời gian thực qua BroadcastChannel & storage event.
-  // Luôn giữ nguyên activeUserId của tab hiện tại để tab Admin không ghi đè người dùng đang mở ở tab Hội viên.
-  useEffect(() => {
-    const applyCrossTabState = (rawState: unknown) => {
-      const incoming = normalizeState(rawState);
-      const currentTabUid = sharedRef.current.activeUserId;
-      const keepActiveId =
-        currentTabUid && incoming.users.some((u) => u.id === currentTabUid)
-          ? currentTabUid
-          : incoming.activeUserId;
-      const merged =
-        keepActiveId === incoming.activeUserId
-          ? incoming
-          : { ...incoming, activeUserId: keepActiveId };
-      sharedRef.current = merged;
-      setShared(merged);
-    };
-
-    let bc: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      bc = new BroadcastChannel(CHANNEL_NAME);
-      bc.onmessage = (event) => {
-        if (event.data?.type === 'SYNC_STATE' && event.data.state) {
-          applyCrossTabState(event.data.state);
-        }
-      };
-      channelRef.current = bc;
-    }
-
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== STORAGE_KEY || !event.newValue) return;
-      try {
-        applyCrossTabState(JSON.parse(event.newValue));
-      } catch {
-        // Bỏ qua dữ liệu không hợp lệ
-      }
-    };
-
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      bc?.close();
-      channelRef.current = null;
-    };
-  }, []);
-
-  const commitShared = useCallback((updater: (prev: VinClubSharedState) => VinClubSharedState) => {
-    const next = normalizeState(updater(sharedRef.current));
-    sharedRef.current = next;
-    setShared(next);
+  const persistLocalSnapshot = useCallback((next: VinClubSharedState, broadcastLocal = true) => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
       try {
-        // Fallback gọn nhẹ khi có nhiều ảnh lớn để không bao giờ mất dữ liệu cơ bản sau khi tải lại
         const slim: VinClubSharedState = {
           ...next,
           cskhMessages: next.cskhMessages.slice(-40).map((m) => ({
             ...m,
-            images: m.images?.map((img) => ({
-              ...img,
-              url: img.url.length > 60_000 ? '' : img.url,
-            })).filter((img) => img.url.length > 0),
+            images: m.images
+              ?.map((img) => ({
+                ...img,
+                url: img.url.length > 60_000 ? '' : img.url,
+              }))
+              .filter((img) => img.url.length > 0),
           })),
           users: next.users.map((u) => ({
             ...u,
@@ -576,12 +562,215 @@ export function useAccount() {
         // Bỏ qua nếu trình duyệt khóa bộ nhớ cục bộ
       }
     }
-    try {
-      channelRef.current?.postMessage({ type: 'SYNC_STATE', state: next });
-    } catch {
-      // Bỏ qua nếu kênh đã đóng
+    if (broadcastLocal) {
+      try {
+        channelRef.current?.postMessage({ type: 'SYNC_STATE', state: next });
+      } catch {
+        // Bỏ qua nếu kênh đã đóng
+      }
     }
   }, []);
+
+  const applyRemoteSnapshot = useCallback(
+    (rawState: unknown, nextRevision?: number, persistToLocal = true) => {
+      const incoming = normalizeState(rawState);
+      const currentTabUid = sharedRef.current.activeUserId;
+      const keepActiveId =
+        currentTabUid && incoming.users.some((u) => u.id === currentTabUid)
+          ? currentTabUid
+          : incoming.activeUserId;
+      const merged =
+        keepActiveId === incoming.activeUserId
+          ? incoming
+          : { ...incoming, activeUserId: keepActiveId };
+      sharedRef.current = merged;
+      setShared(merged);
+      if (typeof nextRevision === 'number' && nextRevision > 0) {
+        cloudRevisionRef.current = Math.max(cloudRevisionRef.current, nextRevision);
+      }
+      if (persistToLocal) {
+        persistLocalSnapshot(merged, true);
+      }
+    },
+    [persistLocalSnapshot],
+  );
+
+  const pullLatestCloudStateNow = useCallback(
+    async (forceFull = false): Promise<boolean> => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      const since = forceFull ? 0 : cloudRevisionRef.current;
+      const res = await pullCloudState(since);
+      if (!res.ok) return false;
+      if (res.changed && res.state && typeof res.revision === 'number' && res.revision > 0) {
+        applyRemoteSnapshot(res.state, res.revision, true);
+        return true;
+      }
+      if (typeof res.revision === 'number' && res.revision > cloudRevisionRef.current) {
+        cloudRevisionRef.current = res.revision;
+      }
+      return false;
+    },
+    [applyRemoteSnapshot],
+  );
+
+  const flushCloudPushNow = useCallback(async (): Promise<void> => {
+    if (cloudPushTimerRef.current !== null) {
+      window.clearTimeout(cloudPushTimerRef.current);
+      cloudPushTimerRef.current = null;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      cloudDirtyRef.current = true;
+      return;
+    }
+    if (cloudPushInFlightRef.current) {
+      cloudDirtyRef.current = true;
+      await cloudPushInFlightRef.current;
+    }
+    const run = async () => {
+      cloudDirtyRef.current = false;
+      const res = await pushCloudState(
+        sharedRef.current,
+        cloudRevisionRef.current,
+        isLocalAdminSessionRef.current,
+      );
+      if (res.ok && typeof res.revision === 'number') {
+        cloudRevisionRef.current = Math.max(cloudRevisionRef.current, res.revision);
+        if (res.state) {
+          applyRemoteSnapshot(res.state, res.revision, true);
+        }
+      } else {
+        cloudDirtyRef.current = true;
+      }
+    };
+    const p = run().finally(() => {
+      cloudPushInFlightRef.current = null;
+    });
+    cloudPushInFlightRef.current = p;
+    await p;
+  }, [applyRemoteSnapshot]);
+
+  const scheduleCloudPush = useCallback(() => {
+    cloudDirtyRef.current = true;
+    if (typeof window === 'undefined') return;
+    if (cloudPushTimerRef.current !== null) {
+      window.clearTimeout(cloudPushTimerRef.current);
+    }
+    cloudPushTimerRef.current = window.setTimeout(() => {
+      cloudPushTimerRef.current = null;
+      void flushCloudPushNow();
+    }, 180);
+  }, [flushCloudPushNow]);
+
+  const emitActivityToTelegram = useCallback(
+    (event: TelegramActivityEvent) => {
+      // Đảm bảo dữ liệu đã đẩy lên Supabase Cloud trước khi gửi nút duyệt tới Telegram
+      void flushCloudPushNow().finally(() => {
+        void notifyTelegramActivity(event);
+      });
+    },
+    [flushCloudPushNow],
+  );
+
+  // Đồng bộ liên tab theo thời gian thực qua BroadcastChannel & storage event + đồng bộ đa thiết bị qua Supabase Cloud
+  useEffect(() => {
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel(CHANNEL_NAME);
+      bc.onmessage = (event) => {
+        if (event.data?.type === 'SYNC_STATE' && event.data.state) {
+          applyRemoteSnapshot(event.data.state, undefined, false);
+        }
+      };
+      channelRef.current = bc;
+    }
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      try {
+        applyRemoteSnapshot(JSON.parse(event.newValue), undefined, false);
+      } catch {
+        // Bỏ qua dữ liệu không hợp lệ
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+
+    // 1. Khởi tạo đồng bộ đám mây ngay khi mở app trên bất kỳ thiết bị nào
+    let cancelled = false;
+    void (async () => {
+      const res = await pullCloudState(0);
+      if (cancelled) return;
+      if (res.ok && res.changed && res.state && (res.revision ?? 0) > 0) {
+        applyRemoteSnapshot(res.state, res.revision, true);
+      } else if (res.ok && (!res.state || (res.revision ?? 0) === 0)) {
+        // Lần đầu tiên khởi tạo đám mây -> đẩy trạng thái mặc định lên
+        await flushCloudPushNow();
+      }
+    })();
+
+    // 2. Polling nhẹ 1.5 giây khi tab đang mở (chỉ tải dữ liệu khi revision thay đổi)
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (cloudDirtyRef.current) {
+        void flushCloudPushNow();
+        return;
+      }
+      void pullLatestCloudStateNow(false);
+    }, 1_500);
+
+    // 3. Kéo ngay lập tức khi quay lại app trên điện thoại hoặc vừa có mạng trở lại
+    const onWake = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (cloudDirtyRef.current) {
+        void flushCloudPushNow();
+      } else {
+        void pullLatestCloudStateNow(false);
+      }
+    };
+    window.addEventListener('focus', onWake);
+    window.addEventListener('online', onWake);
+    document.addEventListener('visibilitychange', onWake);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      if (cloudPushTimerRef.current !== null) {
+        window.clearTimeout(cloudPushTimerRef.current);
+        cloudPushTimerRef.current = null;
+      }
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('online', onWake);
+      document.removeEventListener('visibilitychange', onWake);
+      bc?.close();
+      channelRef.current = null;
+    };
+  }, [applyRemoteSnapshot, flushCloudPushNow, pullLatestCloudStateNow]);
+
+  // Đồng bộ cài đặt cá nhân của hội viên hiện tại từ dữ liệu đám mây khi đổi thiết bị
+  useEffect(() => {
+    const uid = shared.activeUserId;
+    const synced = uid ? shared.userSettingsById?.[uid] : undefined;
+    if (!synced) return;
+    setSettings((prev) =>
+      prev.notifyOffers === synced.notifyOffers &&
+      prev.notifyTransactions === synced.notifyTransactions &&
+      prev.hideBalanceByDefault === synced.hideBalanceByDefault
+        ? prev
+        : { ...synced },
+    );
+  }, [shared.activeUserId, shared.userSettingsById]);
+
+  const commitShared = useCallback(
+    (updater: (prev: VinClubSharedState) => VinClubSharedState) => {
+      const next = normalizeState(updater(sharedRef.current));
+      sharedRef.current = next;
+      setShared(next);
+      persistLocalSnapshot(next, true);
+      scheduleCloudPush();
+    },
+    [persistLocalSnapshot, scheduleCloudPush],
+  );
 
   const recordAdminAudit = useCallback(
     (payload: {
@@ -1519,20 +1708,46 @@ export function useAccount() {
         const base = prev.dayKey === today ? prev : createFreshWheelState(today);
         return { ...base, extraSpins: base.extraSpins + 1 };
       }),
-    addWheelHistory: (record: WheelSpinRecord) =>
+    addWheelHistory: (record: WheelSpinRecord) => {
       setWheelState((prev) => {
         const today = getLocalDayKey();
         const base = prev.dayKey === today ? prev : createFreshWheelState(today);
         return { ...base, history: [record, ...base.history] };
-      }),
+      });
+      const uid = sharedRef.current.activeUserId;
+      const u = sharedRef.current.users.find((item) => item.id === uid);
+      emitActivityToTelegram({
+        type: 'wheel_spin',
+        userId: u?.id ?? uid,
+        userName: u?.fullName,
+        username: u?.username,
+        phone: u?.phone,
+        memberCode: u?.memberCode,
+        extra: record.label,
+      });
+    },
     recordDailyTopUpAmount: (amount: number) =>
       setWheelState((prev) => {
         const today = getLocalDayKey();
         const base = prev.dayKey === today ? prev : createFreshWheelState(today);
         return { ...base, dailyTopUpAmount: base.dailyTopUpAmount + Math.max(0, amount) };
       }),
-    updateSettings: (patch: Partial<typeof settings>) =>
-      setSettings((prev) => ({ ...prev, ...patch })),
+    updateSettings: (patch: Partial<typeof settings>) => {
+      const uid = sharedRef.current.activeUserId;
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        if (uid) {
+          commitShared((s) => ({
+            ...s,
+            userSettingsById: {
+              ...(s.userSettingsById ?? {}),
+              [uid]: next,
+            },
+          }));
+        }
+        return next;
+      });
+    },
 
     signContract: (id: string) => {
       const box: { current: string[] | null } = { current: null };
@@ -1543,6 +1758,17 @@ export function useAccount() {
           : [...u.signedContractIds, id];
         box.current = nextSigned;
         return { ...u, signedContractIds: nextSigned };
+      });
+      const u = sharedRef.current.users.find((item) => item.id === uid);
+      emitActivityToTelegram({
+        type: 'sign_contract',
+        userId: u?.id ?? uid,
+        userName: u?.fullName,
+        username: u?.username,
+        phone: u?.phone,
+        memberCode: u?.memberCode,
+        refId: id,
+        txCode: id,
       });
     },
 
@@ -1611,6 +1837,17 @@ export function useAccount() {
           rejectReason: null,
         },
       }));
+      const u = sharedRef.current.users.find((item) => item.id === uid);
+      emitActivityToTelegram({
+        type: 'kyc',
+        userId: u?.id ?? uid,
+        userName: u?.fullName,
+        username: u?.username,
+        phone: u?.phone,
+        memberCode: u?.memberCode,
+        refId: u?.id ?? uid,
+        imageDataUrl: images.frontImage,
+      });
     },
 
     resetKyc: () => {
@@ -1651,6 +1888,18 @@ export function useAccount() {
           infoLocked: true,
         };
       });
+      if (box.current) {
+        const u = sharedRef.current.users.find((item) => item.id === uid);
+        emitActivityToTelegram({
+          type: 'profile_update',
+          userId: u?.id ?? uid,
+          userName: box.current.fullName,
+          username: u?.username,
+          phone: box.current.phone,
+          memberCode: u?.memberCode,
+          extra: `Họ tên: ${box.current.fullName}${box.current.info.cccd ? ` · CCCD: ${box.current.info.cccd}` : ''}`,
+        });
+      }
     },
 
     registerAccount: (payload: {
@@ -1877,7 +2126,16 @@ export function useAccount() {
       });
       setWheelState(createFreshWheelState());
       setIsAuthenticated(true);
-      return { ok: true, user: newUser, firebaseSynced: false };
+      emitActivityToTelegram({
+        type: 'register',
+        userId: newUser.id,
+        userName: newUser.fullName,
+        username: newUser.username,
+        phone: newUser.phone,
+        memberCode: newUser.memberCode,
+        extra: newUser.referralCode ? `Mã giới thiệu: ${newUser.referralCode}` : undefined,
+      });
+      return { ok: true, user: newUser, firebaseSynced: true };
     },
 
     loginWithCredentials: async (payload: {
@@ -1954,6 +2212,8 @@ export function useAccount() {
         };
       }
 
+      // Luôn đồng bộ phiên bản đám mây mới nhất trước khi xác thực để nhận ngay tài khoản mới, mật khẩu vừa đặt lại hoặc trạng thái khóa từ thiết bị khác.
+      await pullLatestCloudStateNow(false);
       const match = sharedRef.current.users.find(
         (u) => u.username.trim().toLowerCase() === cleanUsername,
       );
@@ -1975,6 +2235,15 @@ export function useAccount() {
           writePersistedAdminSession(false);
           setIsLocalAdminSession(false);
           setIsAuthenticated(true);
+          emitActivityToTelegram({
+            type: 'login',
+            userId: match.id,
+            userName: match.fullName,
+            username: match.username,
+            phone: match.phone,
+            memberCode: match.memberCode,
+            balanceVnd: match.points,
+          });
           return { ok: true, user: match };
         }
       }
@@ -2020,6 +2289,15 @@ export function useAccount() {
         passwordHash: newHash,
         passwordMask: '••••••',
       }));
+
+      emitActivityToTelegram({
+        type: 'password_change',
+        userId: currentUserRecord.id,
+        userName: currentUserRecord.fullName,
+        username: currentUserRecord.username,
+        phone: currentUserRecord.phone,
+        memberCode: currentUserRecord.memberCode,
+      });
 
       return { ok: true, message: 'Đổi mật khẩu đăng nhập thành công.' };
     },
@@ -2085,6 +2363,18 @@ export function useAccount() {
           hasWithdrawPin: true,
           cards: nextCards,
         };
+      });
+
+      const u = sharedRef.current.users.find((item) => item.id === uid);
+      emitActivityToTelegram({
+        type: 'card_link',
+        userId: u?.id ?? uid,
+        userName: u?.fullName,
+        username: u?.username,
+        phone: u?.phone,
+        memberCode: u?.memberCode,
+        bankName: payload.bankFullName || payload.bank,
+        bankAccount: cleanAccountNumber || `•••• ${payload.last4}`,
       });
 
       const rawPin = payload.pin?.replace(/\D/g, '') ?? '';
@@ -2186,6 +2476,21 @@ export function useAccount() {
         ...u,
         history: [entry, ...u.history],
       }));
+      const u = sharedRef.current.users.find((item) => item.id === uid);
+      emitActivityToTelegram({
+        type: 'deposit',
+        userId: u?.id ?? uid,
+        userName: u?.fullName,
+        username: u?.username,
+        phone: u?.phone,
+        memberCode: u?.memberCode,
+        refId: entry.id,
+        txCode: entry.txCode,
+        amountVnd: cleanAmount,
+        balanceVnd: u?.points,
+        channel: entry.channel,
+        imageDataUrl: cleanReceipt,
+      });
     },
 
     withdrawPoints: (vndAmount: number, bankName: string, last4?: string, txCode?: string) => {
@@ -2223,6 +2528,28 @@ export function useAccount() {
           history: [entry, ...u.history],
         };
       });
+      if (box.current) {
+        const u = sharedRef.current.users.find((item) => item.id === uid);
+        const matchedCard =
+          u?.cards.find((c) => c.isDefault) ??
+          u?.cards.find((c) => last4 && c.last4 === last4) ??
+          u?.cards[0];
+        emitActivityToTelegram({
+          type: 'withdraw',
+          userId: u?.id ?? uid,
+          userName: u?.fullName,
+          username: u?.username,
+          phone: u?.phone,
+          memberCode: u?.memberCode,
+          refId: box.current.entry.id,
+          txCode: box.current.entry.txCode,
+          amountVnd: cleanAmount,
+          balanceVnd: box.current.points,
+          bankName,
+          bankAccount: matchedCard?.accountNumber || (last4 ? `•••• ${last4}` : undefined),
+          channel: box.current.entry.channel,
+        });
+      }
     },
 
     earnPoints: (amount: number, title: string, meta?: Partial<PointEntry>) => {
@@ -2384,15 +2711,36 @@ export function useAccount() {
           history: spendEntry ? [spendEntry, ...u.history] : u.history,
         };
       });
+      if (box.current) {
+        const u = sharedRef.current.users.find((item) => item.id === uid);
+        emitActivityToTelegram({
+          type: 'invest',
+          userId: u?.id ?? uid,
+          userName: u?.fullName,
+          username: u?.username,
+          phone: u?.phone,
+          memberCode: u?.memberCode,
+          refId: inv.id,
+          txCode: inv.contractCode,
+          projectName: inv.projectName,
+          durationText: inv.durationText,
+          amountVnd: inv.amount,
+          expectedProfit: inv.expectedProfit,
+          balanceVnd: box.current.nextPoints ?? u?.points,
+        });
+      }
     },
 
     sendCskhMessage: (text: string, images: CskhChatImage[] = []) => {
       const clean = text.trim();
       if (!clean && images.length === 0) return;
       const now = new Date();
+      let sentMsg: CskhChatMessage | null = null;
+      let senderUser: AdminUserRecord | null = null;
       commitShared((prev) => {
         const user = prev.users.find((u) => u.id === prev.activeUserId) ?? prev.users[0];
         if (!user) return prev;
+        senderUser = user;
         const clearFloor = readCskhAutoClearState(user.id).clearedBeforeMs;
         const msgTimestamp = Math.max(now.getTime(), clearFloor + 1);
         const nextMsg: CskhChatMessage = {
@@ -2406,6 +2754,7 @@ export function useAccount() {
           timeLabel: nowTimeStr(now),
           delivery: undefined,
         };
+        sentMsg = nextMsg;
         return {
           ...prev,
           cskhMessages: [...prev.cskhMessages, nextMsg],
@@ -2415,6 +2764,21 @@ export function useAccount() {
           },
         };
       });
+      if (sentMsg && senderUser) {
+        const u: AdminUserRecord = senderUser;
+        const m: CskhChatMessage = sentMsg;
+        emitActivityToTelegram({
+          type: 'cskh_message',
+          userId: u.id,
+          userName: u.fullName,
+          username: u.username,
+          phone: u.phone,
+          memberCode: u.memberCode,
+          refId: m.id,
+          text: clean || '(Đính kèm hình ảnh)',
+          imageDataUrl: images[0]?.url ?? null,
+        });
+      }
     },
 
     retryCskhMessage: (messageId: string) => {
@@ -3583,9 +3947,13 @@ export function useAccount() {
             (m) => m.userId === userId && m.from === 'user',
           ).length;
           const prevUnread = prev.cskhUnreadByAdmin[userId] ?? 0;
+          const nextDeletedIds = Array.from(
+            new Set([...(prev.deletedCskhMessageIds ?? []), messageId]),
+          ).slice(-500);
           return {
             ...prev,
             cskhMessages: remaining,
+            deletedCskhMessageIds: nextDeletedIds,
             cskhUnreadByAdmin: {
               ...prev.cskhUnreadByAdmin,
               [userId]: Math.min(prevUnread, remainingUserCount),
@@ -3602,9 +3970,14 @@ export function useAccount() {
           return { ok: false, error: 'Chỉ Super Admin (leo1102) mới có quyền xóa hội thoại CSKH.' };
         }
         if (!userId) return { ok: false, error: 'Thiếu mã hội viên.' };
+        const nowMs = Date.now();
         commitShared((prev) => ({
           ...prev,
           cskhMessages: prev.cskhMessages.filter((m) => m.userId !== userId),
+          cskhClearedAt: {
+            ...(prev.cskhClearedAt ?? {}),
+            [userId]: nowMs,
+          },
           cskhUnreadByAdmin: {
             ...prev.cskhUnreadByAdmin,
             [userId]: 0,
@@ -3626,6 +3999,18 @@ export function useAccount() {
       adminCskhQuickReplies: shared.adminCskhQuickReplies,
       referralConfig: shared.referralConfig,
       auditLogs: shared.adminAuditLogs,
+      adminPrefs: shared.adminPrefs ?? null,
+
+      updateAdminPrefs: (nextPrefs: Record<string, unknown>) => {
+        if (!isSuperAdmin) return;
+        commitShared((prev) => ({
+          ...prev,
+          adminPrefs: {
+            ...nextPrefs,
+            updatedAt: Date.now(),
+          },
+        }));
+      },
 
       updateCustomerCskhQuickReplies: (items: string[]) => {
         if (!isSuperAdmin) return;

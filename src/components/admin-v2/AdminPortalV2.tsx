@@ -250,26 +250,109 @@ export default function AdminPortalV2({
     };
   }, [activeConversationId, admin.setFocusedUserId]);
 
-  // Persist local UI preferences cleanly
+  const lastAppliedCloudPrefsTsRef = useRef<number>(0);
+  const skipNextCloudPrefsPushRef = useRef<boolean>(false);
+
+  // Nhận tự động ghi chú hội viên, logo, con dấu, mẫu văn bản PDF, ngôn ngữ & bố cục khi Admin đổi thiết bị
   useEffect(() => {
+    const remote = admin.adminPrefs as (Partial<PersistedAdminPrefs> & { updatedAt?: number }) | null;
+    if (!remote || typeof remote !== 'object') return;
+    const ts = typeof remote.updatedAt === 'number' ? remote.updatedAt : 0;
+    if (ts <= 0 || ts <= lastAppliedCloudPrefsTsRef.current) return;
+    lastAppliedCloudPrefsTsRef.current = ts;
+    skipNextCloudPrefsPushRef.current = true;
+
+    if (remote.uiMeta && typeof remote.uiMeta === 'object') {
+      setUiMeta((prev) => ({
+        featuredIds: Array.isArray(remote.uiMeta?.featuredIds)
+          ? remote.uiMeta.featuredIds
+          : prev.featuredIds,
+        savedIds: Array.isArray(remote.uiMeta?.savedIds) ? remote.uiMeta.savedIds : prev.savedIds,
+        userNotes:
+          remote.uiMeta?.userNotes && typeof remote.uiMeta.userNotes === 'object'
+            ? remote.uiMeta.userNotes
+            : prev.userNotes,
+        deletedMailIds: Array.isArray(remote.uiMeta?.deletedMailIds)
+          ? remote.uiMeta.deletedMailIds
+          : prev.deletedMailIds,
+        letterMetaById:
+          remote.uiMeta?.letterMetaById && typeof remote.uiMeta.letterMetaById === 'object'
+            ? remote.uiMeta.letterMetaById
+            : prev.letterMetaById,
+      }));
+    }
+    if (Array.isArray(remote.pdfTemplates) && remote.pdfTemplates.length > 0) {
+      setPdfTemplates(remote.pdfTemplates);
+    }
+    if (remote.adminLogo !== undefined) {
+      setAdminLogo(typeof remote.adminLogo === 'string' ? remote.adminLogo : null);
+    }
+    if (typeof remote.adminLogoScale === 'number') {
+      setAdminLogoScale(remote.adminLogoScale);
+    }
+    if (remote.adminSeal !== undefined) {
+      setAdminSeal(typeof remote.adminSeal === 'string' ? remote.adminSeal : null);
+    }
+    if (typeof remote.adminSealScale === 'number') {
+      setAdminSealScale(remote.adminSealScale);
+    }
+    if (remote.quickBlueChecks && typeof remote.quickBlueChecks === 'object') {
+      setQuickBlueChecks({
+        slot1: Boolean(remote.quickBlueChecks.slot1),
+        slot2: Boolean(remote.quickBlueChecks.slot2),
+      });
+    }
+    if (Array.isArray(remote.readNotificationIds)) {
+      setReadNotificationIds(remote.readNotificationIds);
+    }
+    if (Array.isArray(remote.dismissedNotificationIds)) {
+      setDismissedNotificationIds(remote.dismissedNotificationIds);
+    }
+    if (remote.language === 'vi' || remote.language === 'en') {
+      setLanguage(remote.language);
+    }
+    if (remote.layoutMode === 'overview' || remote.layoutMode === 'feed') {
+      setLayoutMode(remote.layoutMode);
+    }
+  }, [admin.adminPrefs]);
+
+  // Persist local UI preferences & push lên đám mây để đồng bộ khi Admin đổi thiết bị
+  useEffect(() => {
+    const payload: PersistedAdminPrefs = {
+      uiMeta,
+      pdfTemplates,
+      adminLogo,
+      adminLogoScale,
+      adminSeal,
+      adminSealScale,
+      quickBlueChecks,
+      readNotificationIds: readNotificationIds.slice(-200),
+      dismissedNotificationIds: dismissedNotificationIds.slice(-200),
+      language,
+      layoutMode,
+    };
     try {
-      const payload: PersistedAdminPrefs = {
-        uiMeta,
-        pdfTemplates,
-        adminLogo,
-        adminLogoScale,
-        adminSeal,
-        adminSealScale,
-        quickBlueChecks,
-        readNotificationIds: readNotificationIds.slice(-200),
-        dismissedNotificationIds: dismissedNotificationIds.slice(-200),
-        language,
-        layoutMode,
-      };
       localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
+    if (skipNextCloudPrefsPushRef.current) {
+      skipNextCloudPrefsPushRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const nextTs = Date.now();
+      lastAppliedCloudPrefsTsRef.current = nextTs;
+      admin.updateAdminPrefs({
+        ...payload,
+        adminLogo:
+          payload.adminLogo && payload.adminLogo.length <= 240_000 ? payload.adminLogo : null,
+        adminSeal:
+          payload.adminSeal && payload.adminSeal.length <= 240_000 ? payload.adminSeal : null,
+        updatedAt: nextTs,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [
     uiMeta,
     pdfTemplates,
