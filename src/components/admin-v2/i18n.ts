@@ -85,7 +85,7 @@ export const COPY: Record<
 > = {
   vi: {
     greeting: 'Xin chào!',
-    adminRole: 'Quản trị viên VinClub',
+    adminRole: 'Super Admin · Toàn quyền hệ thống (leo1102)',
     searchPlaceholder: 'Tìm dự án, khu vực, thương hiệu...',
     filters: 'Bộ lọc',
     allProperty: 'Tất cả dự án',
@@ -144,7 +144,7 @@ export const COPY: Record<
   },
   en: {
     greeting: 'Hello!',
-    adminRole: 'VinClub Portfolio Admin',
+    adminRole: 'Super Admin · Supreme Authority (leo1102)',
     searchPlaceholder: 'Search projects, locations, brands...',
     filters: 'Filters',
     allProperty: 'All Projects',

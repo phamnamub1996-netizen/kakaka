@@ -9,8 +9,40 @@ const PBKDF2_ITERATIONS = 120_000;
 const SALT_BYTES = 16;
 const HASH_BITS = 256;
 
-export const ADMIN_LOGIN_USERNAME = 'leo1102';
+export const SUPER_ADMIN_USERNAME = 'leo1102';
+export const SUPER_ADMIN_ROLE = 'super_admin' as const;
+export const SUPER_ADMIN_DISPLAY_NAME = 'Super Admin (leo1102)';
+
+/** Danh sách toàn quyền tối cao của tài khoản Super Admin duy nhất trong hệ thống. */
+export const SUPER_ADMIN_PERMISSIONS = [
+  'all',
+  'approve_deposit',
+  'reject_deposit',
+  'approve_withdraw',
+  'reject_withdraw',
+  'adjust_balance',
+  'manage_daily_interest',
+  'run_daily_interest_batch',
+  'manage_tiers',
+  'manage_kyc',
+  'manage_users',
+  'delete_users',
+  'lock_accounts',
+  'lock_withdraw',
+  'manage_projects',
+  'manage_contracts',
+  'manage_cskh',
+  'send_broadcast',
+  'manage_referral_codes',
+  'view_audit_logs',
+] as const;
+
+export type SuperAdminPermission = (typeof SUPER_ADMIN_PERMISSIONS)[number];
+export type AccountAuthorityRole = typeof SUPER_ADMIN_ROLE | 'member';
+
+export const ADMIN_LOGIN_USERNAME = SUPER_ADMIN_USERNAME;
 export const REQUIRED_REFERRAL_CODE = 'V-ECU';
+/** Băm PBKDF2-SHA256 (120.000 vòng) của mật khẩu Super Admin leo1102 — không lưu mật khẩu thuần. */
 const ADMIN_CREDENTIAL_HASH =
   'pbkdf2_sha256$28e1dcf7c92f282102c2117613802541$3b224e856eab8ac1653f534f72d8d7fbc3cd174f4b11a513ca4e631b0219cafb';
 
@@ -157,13 +189,30 @@ export function validatePasswordChangeInput(
   return { ok: true };
 }
 
+export function isSuperAdminUsername(raw: string): boolean {
+  return normalizeUsername(raw) === SUPER_ADMIN_USERNAME;
+}
+
+export function hasSuperAdminPrivilege(
+  role: string | null | undefined,
+  username?: string | null,
+): boolean {
+  if (role !== SUPER_ADMIN_ROLE) return false;
+  if (username !== undefined && username !== null) {
+    return isSuperAdminUsername(username);
+  }
+  return true;
+}
+
 export async function verifyAdminCredentials(
   username: string,
   password: string,
 ): Promise<boolean> {
-  if (!isReservedAdminUsername(username) || !password) return false;
+  if (!isSuperAdminUsername(username) || !password) return false;
   return verifyAccountPassword(password, ADMIN_CREDENTIAL_HASH);
 }
+
+export const verifySuperAdminCredentials = verifyAdminCredentials;
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)

@@ -60,10 +60,10 @@ export function AdminAuthGate({ account, onClose, onNotify }: AdminAuthGateProps
           />
           <div className="min-w-0">
             <h1 className="text-[17px] leading-snug font-extrabold text-white">
-              Cổng Quản trị viên VinClub
+              Cổng Super Admin VinClub
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Đăng nhập bằng tài khoản Quản trị viên hệ thống
+              Đăng nhập tài khoản Super Admin tối cao (toàn quyền hệ thống)
             </p>
           </div>
         </div>

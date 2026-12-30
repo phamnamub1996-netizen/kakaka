@@ -307,6 +307,9 @@ export function SettingsView({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-lg font-bold text-white truncate">{ADMIN_NAME}</h3>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#584CF4]/25 text-[#B4AEFF] border border-[#584CF4]/40">
+                Super Admin
+              </span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1BB97D]/20 text-[#1BB97D]">
                 {isVi ? 'Đồng bộ trực tiếp' : 'Live Sync'}
               </span>

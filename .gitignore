@@ -43,3 +43,4 @@ firebase-adminsdk*.json
 
 # Binary tải tạm khi chạy CI migration
 cloud-sql-proxy
+.vercel

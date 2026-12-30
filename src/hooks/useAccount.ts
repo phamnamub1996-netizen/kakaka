@@ -21,14 +21,20 @@ import { member as baseMember } from '../data/content.js';
 import { sanitizeId } from '../lib/presence';
 import {
   ADMIN_LOGIN_USERNAME,
+  SUPER_ADMIN_DISPLAY_NAME,
+  SUPER_ADMIN_PERMISSIONS,
+  SUPER_ADMIN_ROLE,
+  SUPER_ADMIN_USERNAME,
   hashAccountPassword,
   isReservedAdminUsername,
+  isSuperAdminUsername,
   normalizeReferralCode,
   normalizeUsername,
   validatePasswordChangeInput,
   validateRegistrationInput,
   verifyAccountPassword,
   verifyAdminCredentials,
+  type AccountAuthorityRole,
 } from '../lib/passwordAuth';
 import { hashWithdrawPin, verifyWithdrawPinHash } from '../lib/pinHash';
 import {
@@ -430,10 +436,18 @@ function loadSharedState(): VinClubSharedState {
 }
 
 const ADMIN_LOCAL_SESSION_KEY = 'vinclub.admin.local_session.v1';
+const SUPER_ADMIN_SESSION_KEY = 'vinclub.super_admin.session.v1';
 
 function readPersistedAdminSession(): boolean {
   if (typeof window === 'undefined') return false;
   try {
+    const rawSuper = window.sessionStorage.getItem(SUPER_ADMIN_SESSION_KEY);
+    if (rawSuper) {
+      const parsed = JSON.parse(rawSuper) as { role?: string; username?: string };
+      if (parsed.role === SUPER_ADMIN_ROLE && isSuperAdminUsername(parsed.username ?? '')) {
+        return true;
+      }
+    }
     return window.sessionStorage.getItem(ADMIN_LOCAL_SESSION_KEY) === '1';
   } catch {
     return false;
@@ -445,8 +459,17 @@ function writePersistedAdminSession(active: boolean): void {
   try {
     if (active) {
       window.sessionStorage.setItem(ADMIN_LOCAL_SESSION_KEY, '1');
+      window.sessionStorage.setItem(
+        SUPER_ADMIN_SESSION_KEY,
+        JSON.stringify({
+          role: SUPER_ADMIN_ROLE,
+          username: SUPER_ADMIN_USERNAME,
+          grantedAt: Date.now(),
+        }),
+      );
     } else {
       window.sessionStorage.removeItem(ADMIN_LOCAL_SESSION_KEY);
+      window.sessionStorage.removeItem(SUPER_ADMIN_SESSION_KEY);
     }
   } catch {
     // Bỏ qua nếu trình duyệt chặn sessionStorage
@@ -570,8 +593,8 @@ export function useAccount() {
       const record: AdminAuditLogRecord = {
         id: `audit-${now}-${Math.random().toString(36).slice(2, 6)}`,
         action: payload.action,
-        actorName: 'leo1102 (Quản trị viên)',
-        actorEmail: 'local-admin',
+        actorName: SUPER_ADMIN_DISPLAY_NAME,
+        actorEmail: `${SUPER_ADMIN_USERNAME}@superadmin.vinclub`,
         targetUserId: payload.targetUserId ?? null,
         targetLabel: payload.targetLabel ?? null,
         summary: payload.summary.slice(0, 500),
@@ -1306,7 +1329,10 @@ export function useAccount() {
     );
   };
 
-  const isAdminAccess = isLocalAdminSession;
+  const isSuperAdmin = isLocalAdminSession;
+  const isAdminAccess = isSuperAdmin;
+  const adminRole: AccountAuthorityRole = isSuperAdmin ? SUPER_ADMIN_ROLE : 'member';
+  const adminUsername = isSuperAdmin ? SUPER_ADMIN_USERNAME : null;
   const canChangePassword = Boolean(activeUser.passwordHash);
 
   return {
@@ -1315,7 +1341,11 @@ export function useAccount() {
     isAuthenticated,
     isFirebaseAdmin: false,
     isLocalAdminSession,
+    isSuperAdmin,
     isAdminAccess,
+    adminRole,
+    adminUsername,
+    superAdminPermissions: isSuperAdmin ? SUPER_ADMIN_PERMISSIONS : [],
     canChangePassword,
     isFirebaseSyncedUser: false,
     signInWithGoogle: async () => undefined,
@@ -2412,6 +2442,13 @@ export function useAccount() {
         userId: string,
         entryId: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền phê duyệt nạp/rút tiền.',
+          };
+        }
         const targetUser = sharedRef.current.users.find((u) => u.id === userId);
         const targetEntry = targetUser?.history.find((h) => h.id === entryId);
         if (!targetUser || !targetEntry || targetEntry.status !== 'pending') {
@@ -2431,10 +2468,11 @@ export function useAccount() {
         const dateStr = todayIso();
         const txCode = targetEntry.txCode ?? targetEntry.id;
         const note = isDeposit
-          ? `Quản trị viên đã phê duyệt nạp +${formatVnd(absAmount)} (${timeStr} ${dateStr})`
-          : `Quản trị viên đã phê duyệt rút -${formatVnd(absAmount)} về tài khoản liên kết (${timeStr})`;
+          ? `Super Admin đã phê duyệt nạp +${formatVnd(absAmount)} (${timeStr} ${dateStr})`
+          : `Super Admin đã phê duyệt rút -${formatVnd(absAmount)} về tài khoản liên kết (${timeStr})`;
         const preserveTier =
           targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null;
+        const nextTier = preserveTier ?? seed.getTierForPoints(nextPoints);
 
         const approveSms = formatBalanceAlertMessage({
           fullName: targetUser.fullName,
@@ -2469,6 +2507,7 @@ export function useAccount() {
               ...u,
               points: nextPoints,
               availableBalance: nextPoints,
+              tier: nextTier,
               history: u.history.map((h) =>
                 h.id === entryId ? { ...h, status: 'completed' as const, note } : h,
               ),
@@ -2496,6 +2535,13 @@ export function useAccount() {
         entryId: string,
         reason?: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền từ chối giao dịch nạp/rút.',
+          };
+        }
         const targetUser = sharedRef.current.users.find((u) => u.id === userId);
         const targetEntry = targetUser?.history.find((h) => h.id === entryId);
         if (!targetUser || !targetEntry || targetEntry.status !== 'pending') {
@@ -2593,6 +2639,13 @@ export function useAccount() {
         nextPoints?: number;
         txCode?: string;
       }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền điều chỉnh số dư hội viên.',
+          };
+        }
         if (!Number.isFinite(deltaVnd) || deltaVnd === 0) {
           return { ok: false, synced: false, error: 'Số tiền điều chỉnh không hợp lệ.' };
         }
@@ -2623,12 +2676,14 @@ export function useAccount() {
           const cleanReason =
             reason.trim() ||
             (actualDelta > 0
-              ? 'Quản trị viên cộng tiền trực tiếp'
-              : 'Quản trị viên khấu trừ số dư');
+              ? 'Super Admin cộng tiền trực tiếp'
+              : 'Super Admin khấu trừ số dư');
           const txCode = makeTxCode('ADM', now);
           const absAmount = Math.abs(actualDelta);
-          const sign = actualDelta > 0 ? '+' : '-';
           const nextPoints = Math.max(0, prevBalance + actualDelta);
+          const preserveTier =
+            targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null;
+          const nextTier = preserveTier ?? seed.getTierForPoints(nextPoints);
 
           const entry: PointEntry = {
             id: `adm-${now.getTime()}`,
@@ -2676,7 +2731,7 @@ export function useAccount() {
           box.current = {
             prevBalance,
             nextPoints,
-            preserveTier: targetUser.tierLockedByAdmin && targetUser.tier ? targetUser.tier : null,
+            preserveTier,
             entry,
             notice,
           };
@@ -2689,6 +2744,7 @@ export function useAccount() {
                     ...u,
                     points: nextPoints,
                     availableBalance: nextPoints,
+                    tier: nextTier,
                     history: [entry, ...u.history],
                   }
                 : u,
@@ -2716,6 +2772,13 @@ export function useAccount() {
       approveKyc: async (
         userId: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền phê duyệt KYC.',
+          };
+        }
         const targetUser = sharedRef.current.users.find((u) => u.id === userId);
         if (!targetUser) {
           return { ok: false, synced: false, error: 'Không tìm thấy hội viên cần duyệt KYC.' };
@@ -2729,7 +2792,7 @@ export function useAccount() {
           targetUserId: userId,
           targetUserName: targetUser.fullName,
           title: 'Hồ sơ định danh CCCD đã được duyệt',
-          body: 'Quản trị viên VinClub đã đối chiếu và xác thực thành công ảnh CCCD 2 mặt của bạn. Tài khoản đã đạt trạng thái định danh đầy đủ.',
+          body: 'Super Admin VinClub đã đối chiếu và xác thực thành công ảnh CCCD 2 mặt của bạn. Tài khoản đã đạt trạng thái định danh đầy đủ.',
           sender: 'Bộ phận Thẩm định VinClub',
           createdAt: approvedAt,
           date: todayIso(),
@@ -2769,6 +2832,13 @@ export function useAccount() {
         userId: string,
         reason?: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền từ chối KYC.',
+          };
+        }
         const targetUser = sharedRef.current.users.find((u) => u.id === userId);
         if (!targetUser) {
           return { ok: false, synced: false, error: 'Không tìm thấy hội viên cần từ chối KYC.' };
@@ -2824,6 +2894,13 @@ export function useAccount() {
         userId: string,
         investmentId: string,
       ): Promise<{ ok: boolean; synced: boolean; creditVnd?: number; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền tất toán hợp đồng đầu tư.',
+          };
+        }
         const now = new Date();
         const settledAt = now.getTime();
         const box: {
@@ -2950,6 +3027,12 @@ export function useAccount() {
         summary?: ContractAutoPayoutSummary;
         error?: string;
       }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền chạy quét tất toán hợp đồng.',
+          };
+        }
         try {
           const vn = getVietnamTimeInfo();
           const localRes = settleMaturedContractsLocal();
@@ -2989,6 +3072,13 @@ export function useAccount() {
         isOpen: boolean,
         options?: { autoNotify?: boolean },
       ): Promise<{ ok: boolean; synced: boolean; error?: string; autoCloseAt?: number | null }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền mở/đóng dự án.',
+          };
+        }
         const target = sharedRef.current.projects.find((p) => p.id === projectId);
         const nowMs = Date.now();
         const openedAt = isOpen ? nowMs : target?.openedAt ?? null;
@@ -3030,6 +3120,13 @@ export function useAccount() {
         scheduledOpenAt: number,
         autoNotifyOnToggle = false,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền hẹn giờ mở dự án.',
+          };
+        }
         const target = sharedRef.current.projects.find((p) => p.id === projectId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy gói dự án để hẹn giờ.' };
@@ -3068,6 +3165,13 @@ export function useAccount() {
       cancelProjectSchedule: async (
         projectId: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền hủy lịch dự án.',
+          };
+        }
         const target = sharedRef.current.projects.find((p) => p.id === projectId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy gói dự án.' };
@@ -3087,6 +3191,13 @@ export function useAccount() {
         projectId: string,
         enabled: boolean,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền cài đặt thông báo dự án.',
+          };
+        }
         const target = sharedRef.current.projects.find((p) => p.id === projectId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy gói dự án.' };
@@ -3105,6 +3216,13 @@ export function useAccount() {
       createProject: async (
         input: InvestmentProjectInput,
       ): Promise<{ ok: boolean; project?: InvestmentProject; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền tạo gói dự án mới.',
+          };
+        }
         const name = input.name.trim();
         const location = input.location.trim();
         const scaleText = input.scaleText.trim();
@@ -3195,6 +3313,13 @@ export function useAccount() {
         projectId: string,
         input: InvestmentProjectInput,
       ): Promise<{ ok: boolean; project?: InvestmentProject; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền chỉnh sửa gói dự án.',
+          };
+        }
         const existing = sharedRef.current.projects.find((p) => p.id === projectId);
         if (!existing) {
           return { ok: false, synced: false, error: 'Không tìm thấy gói dự án cần cập nhật.' };
@@ -3314,6 +3439,13 @@ export function useAccount() {
         projectId: string,
         images: { image?: string; panoramaImage?: string | null },
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền cập nhật ảnh dự án.',
+          };
+        }
         const existing = sharedRef.current.projects.find((p) => p.id === projectId);
         if (!existing) {
           return { ok: false, synced: false, error: 'Không tìm thấy gói dự án để thay ảnh.' };
@@ -3342,6 +3474,13 @@ export function useAccount() {
       deleteProject: async (
         projectId: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền xóa gói dự án.',
+          };
+        }
         commitShared((prev) => {
           const nextStatuses = { ...prev.projectStatuses };
           delete nextStatuses[projectId];
@@ -3356,6 +3495,7 @@ export function useAccount() {
       },
 
       sendAdminCskhReply: (userId: string, text: string, images: CskhChatImage[] = []) => {
+        if (!isSuperAdmin) return;
         const clean = text.trim();
         if (!clean && images.length === 0) return;
         const now = new Date();
@@ -3363,7 +3503,7 @@ export function useAccount() {
           id: `cskh-adm-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
           userId,
           from: 'admin',
-          senderName: 'CSKH VinClub (Admin)',
+          senderName: 'CSKH VinClub (Super Admin)',
           text: clean,
           images: images.length > 0 ? images : undefined,
           timestamp: now.getTime(),
@@ -3422,6 +3562,7 @@ export function useAccount() {
       },
 
       retryAdminCskhReply: (userId: string, messageId: string) => {
+        if (!isSuperAdmin) return;
         recoverFailedCskhMessage(userId, messageId, 'admin');
       },
 
@@ -3429,6 +3570,9 @@ export function useAccount() {
         userId: string,
         messageId: string,
       ): Promise<{ ok: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return { ok: false, error: 'Chỉ Super Admin (leo1102) mới có quyền xóa tin nhắn CSKH.' };
+        }
         if (!userId || !messageId) return { ok: false, error: 'Thiếu thông tin tin nhắn.' };
         commitShared((prev) => {
           const remaining = prev.cskhMessages.filter(
@@ -3453,6 +3597,9 @@ export function useAccount() {
       clearAdminCskhThread: async (
         userId: string,
       ): Promise<{ ok: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return { ok: false, error: 'Chỉ Super Admin (leo1102) mới có quyền xóa hội thoại CSKH.' };
+        }
         if (!userId) return { ok: false, error: 'Thiếu mã hội viên.' };
         commitShared((prev) => ({
           ...prev,
@@ -3480,13 +3627,13 @@ export function useAccount() {
       auditLogs: shared.adminAuditLogs,
 
       updateCustomerCskhQuickReplies: (items: string[]) => {
+        if (!isSuperAdmin) return;
         const cleaned = items
           .map((item) => item.trim().slice(0, 120))
           .filter((item) => item.length > 0)
           .slice(0, 12);
         const nextCustomer =
           cleaned.length > 0 ? cleaned : [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES];
-        const currentAdmin = sharedRef.current.adminCskhQuickReplies;
         commitShared((prev) => ({
           ...prev,
           customerCskhQuickReplies: nextCustomer,
@@ -3498,13 +3645,13 @@ export function useAccount() {
       },
 
       updateAdminCskhQuickReplies: (items: string[]) => {
+        if (!isSuperAdmin) return;
         const cleaned = items
           .map((item) => item.trim().slice(0, 240))
           .filter((item) => item.length > 0)
           .slice(0, 12);
         const nextAdmin =
           cleaned.length > 0 ? cleaned : [...DEFAULT_ADMIN_CSKH_QUICK_REPLIES];
-        const currentCustomer = sharedRef.current.customerCskhQuickReplies;
         commitShared((prev) => ({
           ...prev,
           adminCskhQuickReplies: nextAdmin,
@@ -3516,6 +3663,7 @@ export function useAccount() {
       },
 
       resetCskhQuickReplies: (target: 'customer' | 'admin') => {
+        if (!isSuperAdmin) return;
         const nextCustomer =
           target === 'customer'
             ? [...DEFAULT_CUSTOMER_CSKH_QUICK_REPLIES]
@@ -3538,6 +3686,13 @@ export function useAccount() {
       updateReferralConfig: async (
         nextConfig: ReferralConfig,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền cấu hình mã giới thiệu.',
+          };
+        }
         const cleanedCodes = Array.from(
           new Set(
             nextConfig.codes
@@ -3579,6 +3734,13 @@ export function useAccount() {
         contractCode?: string;
         idPrefix?: string;
       }): Promise<{ ok: boolean; synced: boolean; error?: string; message?: DirectInboxMessage }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền gửi thông báo/hòm thư hệ thống.',
+          };
+        }
         const now = new Date();
         const title = payload.title.trim();
         const body = payload.body.trim();
@@ -3656,6 +3818,13 @@ export function useAccount() {
         tierLockedByAdmin?: boolean;
         error?: string;
       }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền thay đổi hạng thẻ hội viên.',
+          };
+        }
         const target = sharedRef.current.users.find((u) => u.id === userId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
@@ -3716,12 +3885,30 @@ export function useAccount() {
         locked: boolean,
         reason?: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền khóa/mở khóa tài khoản.',
+          };
+        }
         const target = sharedRef.current.users.find((u) => u.id === userId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
         }
+        if (
+          locked &&
+          (isSuperAdminUsername(target.username ?? '') ||
+            target.id === `admin-${SUPER_ADMIN_USERNAME}`)
+        ) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Không thể khóa tài khoản Super Admin tối cao (leo1102).',
+          };
+        }
         const cleanReason = locked
-          ? reason?.trim() || 'Tài khoản đang được tạm khóa bởi Quản trị viên để rà soát bảo mật.'
+          ? reason?.trim() || 'Tài khoản đang được tạm khóa bởi Super Admin để rà soát bảo mật.'
           : null;
 
         commitShared((prev) => ({
@@ -3748,9 +3935,26 @@ export function useAccount() {
       deleteUser: async (
         userId: string,
       ): Promise<{ ok: boolean; synced: boolean; deletedName?: string; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền xóa tài khoản người dùng.',
+          };
+        }
         const target = sharedRef.current.users.find((u) => u.id === userId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy tài khoản người dùng.' };
+        }
+        if (
+          isSuperAdminUsername(target.username ?? '') ||
+          target.id === `admin-${SUPER_ADMIN_USERNAME}`
+        ) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Không thể xóa tài khoản Super Admin tối cao (leo1102).',
+          };
         }
 
         commitShared((prev) => {
@@ -3787,9 +3991,27 @@ export function useAccount() {
         locked: boolean,
         reason?: string,
       ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền khóa/mở khóa rút tiền.',
+          };
+        }
         const target = sharedRef.current.users.find((u) => u.id === userId);
         if (!target) {
           return { ok: false, synced: false, error: 'Không tìm thấy tài khoản hội viên.' };
+        }
+        if (
+          locked &&
+          (isSuperAdminUsername(target.username ?? '') ||
+            target.id === `admin-${SUPER_ADMIN_USERNAME}`)
+        ) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Không thể khóa rút tiền của tài khoản Super Admin tối cao (leo1102).',
+          };
         }
         const cleanReason = locked
           ? reason?.trim() || 'Tính năng rút tiền đang tạm khóa để kiểm tra đối soát. Vui lòng liên hệ CSKH.'
@@ -3837,6 +4059,12 @@ export function useAccount() {
         userId: string,
         enabled: boolean,
       ): Promise<{ ok: boolean; synced?: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền bật/tắt tính lãi tự động.',
+          };
+        }
         const target = sharedRef.current.users.find((u) => u.id === userId);
         if (!target) {
           return { ok: false, error: 'Không tìm thấy tài khoản hội viên.' };
@@ -3893,10 +4121,10 @@ export function useAccount() {
         dateKey?: string;
         forceBeforeCutoff?: boolean;
       }): Promise<{ ok: boolean; summary?: DailyInterestBatchSummary; error?: string }> => {
-        if (!isAdminAccess) {
+        if (!isSuperAdmin) {
           return {
             ok: false,
-            error: 'Chỉ Quản trị viên đã đăng nhập mới có quyền chạy chốt lãi toàn hệ thống.',
+            error: 'Chỉ Super Admin (leo1102) đã đăng nhập mới có quyền chạy chốt lãi toàn hệ thống.',
           };
         }
         try {
