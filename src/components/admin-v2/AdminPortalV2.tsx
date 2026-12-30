@@ -959,6 +959,23 @@ export default function AdminPortalV2({
     onNotify(locked ? 'Đã vô hiệu hóa (khóa) tài khoản hội viên' : 'Đã mở khóa tài khoản hội viên');
   };
 
+  const handleResetUserPassword = async (
+    userId: string,
+    newPassword: string,
+    confirmPassword: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await admin.resetUserPassword(userId, newPassword, confirmPassword);
+    if (!res.ok) {
+      onNotify(res.error || 'Không thể thay đổi mật khẩu đăng nhập của hội viên.');
+      return { ok: false, error: res.error };
+    }
+    const conv = conversations.find((c) => c.id === userId);
+    onNotify(
+      `Đã cập nhật mật khẩu đăng nhập mới cho ${conv?.userName || userId}`,
+    );
+    return { ok: true };
+  };
+
   const handleDeleteUser = async (userId: string): Promise<boolean> => {
     const res = await admin.deleteUser(userId);
     if (!res.ok) {
@@ -1682,6 +1699,7 @@ export default function AdminPortalV2({
               }
               onAdjustBalance={handleAdjustBalance}
               onToggleAccountLock={handleToggleAccountLock}
+              onResetUserPassword={handleResetUserPassword}
               onDeleteUser={handleDeleteUser}
               onToggleKyc={handleToggleKyc}
               onUpdateUserTier={handleUpdateUserTier}

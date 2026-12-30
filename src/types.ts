@@ -324,6 +324,7 @@ export type AdminAuditAction =
   | 'update_tier'
   | 'toggle_account_lock'
   | 'toggle_withdraw_lock'
+  | 'reset_user_password'
   | 'delete_user'
   | 'project_update'
   | 'broadcast_message'

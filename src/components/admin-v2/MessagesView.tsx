@@ -47,6 +47,11 @@ interface MessagesViewProps {
   onSaveUserAdminNote: (conversationId: string, note: string) => void;
   onAdjustBalance: (userId: string, deltaVnd: number, reason: string) => Promise<void> | void;
   onToggleAccountLock: (userId: string, locked: boolean) => Promise<void> | void;
+  onResetUserPassword?: (
+    userId: string,
+    newPassword: string,
+    confirmPassword: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   onDeleteUser: (userId: string) => Promise<boolean> | boolean;
   onToggleKyc: (userId: string, approve: boolean) => Promise<void> | void;
   onUpdateUserTier: (userId: string, tier: CardTier | 'auto') => Promise<void> | void;
@@ -103,6 +108,7 @@ export function MessagesView({
   onSaveUserAdminNote,
   onAdjustBalance,
   onToggleAccountLock,
+  onResetUserPassword,
   onDeleteUser,
   onToggleKyc,
   onUpdateUserTier,
@@ -1083,6 +1089,7 @@ export function MessagesView({
           onSaveAdminNote={onSaveUserAdminNote}
           onAdjustBalance={onAdjustBalance}
           onToggleAccountLock={onToggleAccountLock}
+          onResetUserPassword={onResetUserPassword}
           onDeleteUser={async (uid) => {
             const ok = await onDeleteUser(uid);
             if (ok) {

@@ -9,6 +9,7 @@ import {
   SUPER_ADMIN_PERMISSIONS,
   SUPER_ADMIN_ROLE,
   SUPER_ADMIN_USERNAME,
+  validateAdminPasswordResetInput,
   validateRegistrationInput,
   verifyAccountPassword,
   verifySuperAdminCredentials,
@@ -67,6 +68,7 @@ test('Super Admin sở hữu toàn bộ quyền hạn tối cao trên hệ thố
     'manage_tiers',
     'manage_kyc',
     'manage_users',
+    'reset_user_password',
     'delete_users',
     'lock_accounts',
     'lock_withdraw',
@@ -81,4 +83,29 @@ test('Super Admin sở hữu toàn bộ quyền hạn tối cao trên hệ thố
   for (const perm of required) {
     assert.ok(SUPER_ADMIN_PERMISSIONS.includes(perm), `Thiếu quyền ${perm}`);
   }
+});
+
+test('kiểm tra hợp lệ & thay thế mật khẩu đăng nhập 6 chữ số của hội viên bởi Quản trị viên', async () => {
+  assert.equal(
+    validateAdminPasswordResetInput({ newPassword: '12345', confirmPassword: '12345' }).ok,
+    false,
+  );
+  assert.equal(
+    validateAdminPasswordResetInput({ newPassword: 'abcdef', confirmPassword: 'abcdef' }).ok,
+    false,
+  );
+  assert.equal(
+    validateAdminPasswordResetInput({ newPassword: '246810', confirmPassword: '135790' }).ok,
+    false,
+  );
+  assert.equal(
+    validateAdminPasswordResetInput({ newPassword: '246810', confirmPassword: '246810' }).ok,
+    true,
+  );
+
+  const oldHash = await hashAccountPassword('112233');
+  const newHash = await hashAccountPassword('246810');
+  assert.notEqual(newHash, oldHash);
+  assert.equal(await verifyAccountPassword('112233', newHash), false);
+  assert.equal(await verifyAccountPassword('246810', newHash), true);
 });

@@ -11,9 +11,11 @@ import {
   Crown,
   Download,
   Eye,
+  EyeOff,
   FileCheck2,
   FileSignature,
   History,
+  KeyRound,
   Landmark,
   Lock,
   Mail,
@@ -21,12 +23,17 @@ import {
   Phone,
   Plus,
   Printer,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react';
 import { formatVnd } from '../../lib/format';
+import {
+  sanitizeSixDigitPassword,
+  validateAdminPasswordResetInput,
+} from '../../lib/passwordAuth';
 import {
   DAILY_INTEREST_RATES,
   DAILY_INTEREST_TIER_LABELS,
@@ -58,6 +65,11 @@ interface UserProfilePageProps {
     reason: string,
   ) => Promise<void> | void;
   onToggleAccountLock: (userId: string, locked: boolean) => Promise<void> | void;
+  onResetUserPassword?: (
+    userId: string,
+    newPassword: string,
+    confirmPassword: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   onDeleteUser?: (userId: string) => Promise<boolean> | boolean;
   onToggleKyc: (userId: string, approve: boolean) => Promise<void> | void;
   onUpdateUserTier: (userId: string, tier: CardTier | 'auto') => Promise<void> | void;
@@ -101,6 +113,7 @@ export function UserProfilePage({
   onSaveAdminNote,
   onAdjustBalance,
   onToggleAccountLock,
+  onResetUserPassword,
   onDeleteUser,
   onToggleKyc,
   onUpdateUserTier,
@@ -146,9 +159,77 @@ export function UserProfilePage({
   const [balanceReasonInput, setBalanceReasonInput] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [showTierSelector, setShowTierSelector] = useState(false);
+  const [showPasswordResetForm, setShowPasswordResetForm] = useState(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [passwordResetError, setPasswordResetError] = useState<string | null>(null);
+  const [passwordResetSuccess, setPasswordResetSuccess] = useState<string | null>(null);
   const [showKycImages, setShowKycImages] = useState(kyc?.status === 'pending');
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const handleGenerateRandomPassword = () => {
+    const arr = new Uint32Array(1);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(arr);
+    } else {
+      arr[0] = Math.floor(Math.random() * 1_000_000);
+    }
+    const generated = String(arr[0] % 1_000_000).padStart(6, '0');
+    setNewPasswordInput(generated);
+    setConfirmPasswordInput(generated);
+    setShowNewPassword(true);
+    setPasswordResetError(null);
+    setPasswordResetSuccess(null);
+  };
+
+  const handleSubmitPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onResetUserPassword || busyAction) return;
+    const validation = validateAdminPasswordResetInput({
+      newPassword: newPasswordInput,
+      confirmPassword: confirmPasswordInput,
+    });
+    if (!validation.ok) {
+      setPasswordResetError(validation.error ?? 'Mật khẩu mới không hợp lệ.');
+      return;
+    }
+
+    setBusyAction(true);
+    setPasswordResetError(null);
+    setPasswordResetSuccess(null);
+    try {
+      const res = await onResetUserPassword(
+        conversation.id,
+        newPasswordInput,
+        confirmPasswordInput,
+      );
+      if (!res.ok) {
+        setPasswordResetError(res.error || 'Không thể cập nhật mật khẩu đăng nhập.');
+        return;
+      }
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setShowNewPassword(false);
+      setPasswordResetSuccess(
+        isVi
+          ? 'Đã thay đổi mật khẩu đăng nhập thành công. Hội viên có thể đăng nhập bằng mật khẩu mới ngay lập tức.'
+          : 'Login password updated successfully.',
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  useEffect(() => {
+    setShowPasswordResetForm(false);
+    setNewPasswordInput('');
+    setConfirmPasswordInput('');
+    setShowNewPassword(false);
+    setPasswordResetError(null);
+    setPasswordResetSuccess(null);
+  }, [conversation.id]);
 
   const formatBalanceVnd = (amount: number) =>
     `${new Intl.NumberFormat('vi-VN').format(amount)} đ`;
@@ -884,11 +965,14 @@ export function UserProfilePage({
               )}
             </div>
 
-            {/* 3 Wired VinClub Member Action Buttons: Hạng thẻ, Lãi 09:00, Khóa rút */}
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            {/* 4 Wired VinClub Member Action Buttons: Hạng thẻ, Lãi 09:00, Khóa rút, Đổi mật khẩu */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowTierSelector((prev) => !prev)}
+                onClick={() => {
+                  setShowTierSelector((prev) => !prev);
+                  setShowPasswordResetForm(false);
+                }}
                 className={`min-h-[42px] px-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer touch-manipulation ${
                   showTierSelector
                     ? 'bg-[#584CF4] border-[#584CF4] text-white'
@@ -934,6 +1018,30 @@ export function UserProfilePage({
                   {withdrawLocked ? 'Rút: Khóa' : 'Rút: Mở'}
                 </span>
               </button>
+
+              {onResetUserPassword && (
+                <button
+                  type="button"
+                  data-user-hook="reset_password"
+                  disabled={busyAction}
+                  onClick={() => {
+                    setShowPasswordResetForm((prev) => !prev);
+                    setShowTierSelector(false);
+                    setPasswordResetError(null);
+                    setPasswordResetSuccess(null);
+                  }}
+                  className={`min-h-[42px] px-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer touch-manipulation ${
+                    showPasswordResetForm
+                      ? 'bg-[#584CF4] border-[#584CF4] text-white'
+                      : 'bg-[#1D1E36] hover:bg-[#28294A] border-[#38BDF8]/40 text-[#38BDF8]'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {isVi ? 'Đổi mật khẩu' : 'Password'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {showTierSelector && (
@@ -970,6 +1078,134 @@ export function UserProfilePage({
                   })}
                 </div>
               </div>
+            )}
+
+            {showPasswordResetForm && onResetUserPassword && (
+              <form
+                onSubmit={(e) => void handleSubmitPasswordReset(e)}
+                className="rounded-2xl bg-[#1D1E36] border border-[#38BDF8]/30 p-3.5 space-y-2.5 animate-fade-in"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <KeyRound className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                    <p className="text-xs font-bold text-white truncate">
+                      {isVi
+                        ? 'Đặt lại mật khẩu đăng nhập (6 chữ số)'
+                        : 'Reset Member Login Password (6 digits)'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPasswordResetForm(false);
+                      setNewPasswordInput('');
+                      setConfirmPasswordInput('');
+                      setPasswordResetError(null);
+                      setPasswordResetSuccess(null);
+                    }}
+                    aria-label="Close"
+                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="relative">
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={6}
+                      autoComplete="new-password"
+                      value={newPasswordInput}
+                      onChange={(e) => {
+                        setNewPasswordInput(sanitizeSixDigitPassword(e.target.value));
+                        setPasswordResetError(null);
+                        setPasswordResetSuccess(null);
+                      }}
+                      placeholder={isVi ? 'Mật khẩu mới (6 số)' : 'New 6-digit password'}
+                      className="w-full h-10 pl-3 pr-9 rounded-xl bg-[#191930] border border-white/10 text-sm font-mono tracking-widest text-white placeholder:text-slate-500 placeholder:tracking-normal focus:outline-none focus:border-[#38BDF8]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      {showNewPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoComplete="new-password"
+                    value={confirmPasswordInput}
+                    onChange={(e) => {
+                      setConfirmPasswordInput(sanitizeSixDigitPassword(e.target.value));
+                      setPasswordResetError(null);
+                      setPasswordResetSuccess(null);
+                    }}
+                    placeholder={isVi ? 'Nhập lại mật khẩu mới' : 'Confirm 6-digit password'}
+                    className="w-full h-10 px-3 rounded-xl bg-[#191930] border border-white/10 text-sm font-mono tracking-widest text-white placeholder:text-slate-500 placeholder:tracking-normal focus:outline-none focus:border-[#38BDF8]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleGenerateRandomPassword}
+                      className="h-8 px-2.5 rounded-lg bg-[#252642] hover:bg-[#313358] text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-[#38BDF8]" />
+                      <span>{isVi ? 'Tạo ngẫu nhiên' : 'Random'}</span>
+                    </button>
+                    {newPasswordInput.length === 6 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(newPasswordInput, 'newPassword')}
+                        className="h-8 px-2.5 rounded-lg bg-[#252642] hover:bg-[#313358] text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>
+                          {copiedLabel === 'newPassword'
+                            ? isVi
+                              ? 'Đã chép'
+                              : 'Copied'
+                            : isVi
+                              ? 'Chép mật khẩu'
+                              : 'Copy'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busyAction || newPasswordInput.length !== 6 || confirmPasswordInput.length !== 6}
+                    className="h-9 px-4 rounded-xl bg-[#38BDF8] hover:bg-[#56C9FA] text-[#0E1726] text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isVi ? 'Lưu mật khẩu mới' : 'Save New Password'}
+                  </button>
+                </div>
+
+                {passwordResetError && (
+                  <p className="text-[11px] font-medium text-[#F46B5B]">
+                    {passwordResetError}
+                  </p>
+                )}
+                {passwordResetSuccess && (
+                  <p className="text-[11px] font-medium text-[#1BB97D]">
+                    {passwordResetSuccess}
+                  </p>
+                )}
+              </form>
             )}
           </div>
 

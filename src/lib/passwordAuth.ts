@@ -26,6 +26,7 @@ export const SUPER_ADMIN_PERMISSIONS = [
   'manage_tiers',
   'manage_kyc',
   'manage_users',
+  'reset_user_password',
   'delete_users',
   'lock_accounts',
   'lock_withdraw',
@@ -185,6 +186,19 @@ export function validatePasswordChangeInput(
   }
   if (input.newPassword !== input.confirmPassword) {
     return { ok: false, error: 'Xác nhận mật khẩu mới chưa trùng khớp.' };
+  }
+  return { ok: true };
+}
+
+export function validateAdminPasswordResetInput(input: {
+  newPassword: string;
+  confirmPassword: string;
+}): ValidationResult {
+  if (!isValidSixDigitPassword(input.newPassword)) {
+    return { ok: false, error: 'Mật khẩu đăng nhập mới phải gồm đúng 6 chữ số.' };
+  }
+  if (input.newPassword !== input.confirmPassword) {
+    return { ok: false, error: 'Mật khẩu xác nhận chưa trùng khớp.' };
   }
   return { ok: true };
 }

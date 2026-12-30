@@ -30,6 +30,7 @@ import {
   isSuperAdminUsername,
   normalizeReferralCode,
   normalizeUsername,
+  validateAdminPasswordResetInput,
   validatePasswordChangeInput,
   validateRegistrationInput,
   verifyAccountPassword,
@@ -3927,6 +3928,85 @@ export function useAccount() {
           summary: locked
             ? `Khóa tài khoản hội viên${cleanReason ? ` — Lý do: ${cleanReason}` : ''}`
             : 'Mở khóa tài khoản hội viên',
+        });
+
+        return { ok: true, synced: true };
+      },
+
+      resetUserPassword: async (
+        userId: string,
+        newPassword: string,
+        confirmPassword?: string,
+      ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+        if (!isSuperAdmin) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Chỉ Super Admin (leo1102) mới có quyền thay đổi mật khẩu đăng nhập của người dùng.',
+          };
+        }
+        const target = sharedRef.current.users.find((u) => u.id === userId);
+        if (!target) {
+          return { ok: false, synced: false, error: 'Không tìm thấy tài khoản người dùng.' };
+        }
+        if (
+          isSuperAdminUsername(target.username ?? '') ||
+          target.id === `admin-${SUPER_ADMIN_USERNAME}`
+        ) {
+          return {
+            ok: false,
+            synced: false,
+            error: 'Không thể đặt lại mật khẩu tài khoản Super Admin tối cao tại đây.',
+          };
+        }
+
+        const validation = validateAdminPasswordResetInput({
+          newPassword,
+          confirmPassword: confirmPassword ?? newPassword,
+        });
+        if (!validation.ok) {
+          return {
+            ok: false,
+            synced: false,
+            error: validation.error ?? 'Mật khẩu mới không hợp lệ.',
+          };
+        }
+
+        const newHash = await hashAccountPassword(newPassword);
+        const now = new Date();
+        const notice: DirectInboxMessage = {
+          id: `dm-pwreset-${now.getTime()}`,
+          kind: 'notification',
+          targetUserId: userId,
+          targetUserName: target.fullName,
+          title: 'Mật khẩu đăng nhập đã được cập nhật',
+          body: 'Quản trị viên VinClub đã thay đổi mật khẩu đăng nhập cho tài khoản của bạn. Vui lòng sử dụng mật khẩu mới được cấp để đăng nhập và đổi lại mật khẩu trong mục Cài đặt nếu cần.',
+          sender: 'Ban Quản trị VinClub',
+          createdAt: now.getTime(),
+          date: todayIso(),
+          time: nowTimeStr(now),
+          readByUserIds: [],
+        };
+
+        commitShared((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === userId
+              ? {
+                  ...u,
+                  passwordHash: newHash,
+                  passwordMask: '••••••',
+                }
+              : u,
+          ),
+          directMessages: [notice, ...prev.directMessages],
+        }));
+
+        recordAdminAudit({
+          action: 'reset_user_password',
+          targetUserId: userId,
+          targetLabel: target.fullName,
+          summary: `Đặt lại mật khẩu đăng nhập cho hội viên ${target.fullName} (@${target.username})`,
         });
 
         return { ok: true, synced: true };
